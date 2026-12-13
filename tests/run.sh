@@ -40,8 +40,8 @@ sh ../../cli.sh "$tmp"
 for suite in orm modern; do
     cd "$root/tests/projects/$suite"
     case $suite in
-        orm) tests='RecoveryTest DepthTest ObservationTest AdapterTest ToolsTest KernelTest DoctrineReadsTest' ;;
-        modern) tests='IsolationTest EcosystemTest LazyDatabaseTest CakeOrmTest PestFileTest LaravelReadsTest' ;;
+        orm) tests='RecoveryTest DepthTest ObservationTest AdapterTest ToolsTest KernelTest DoctrineReadsTest FoundryCascadeTest' ;;
+        modern) tests='IsolationTest EcosystemTest LazyDatabaseTest CakeOrmTest PestFileTest LaravelReadsTest LaravelCascadeTest' ;;
     esac
     for test in $tests; do
         runner=vendor/bin/phpunit

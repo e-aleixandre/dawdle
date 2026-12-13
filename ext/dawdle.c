@@ -41,9 +41,16 @@ typedef int64_t ns;
 #define HANDLES (1u << 18)
 #define SQL_SLOTS 4096
 #define REPEATED_READS 5
+#define MAX_FACTORIES 64
+static struct factory_stats {
+    zend_class_entry *ce;
+    unsigned top, nested, active;
+    ns inclusive;
+} factories[MAX_FACTORIES];
 static struct {
     zend_execute_data *frame;
     int group;
+    int factory;
     ns start;
 } stack[MAX_DEPTH];
 static struct {
@@ -81,6 +88,8 @@ static struct {
     struct reads body, request, worst_request;
     ns lazy;
     char lazy_site[1024];
+    unsigned classes, top, nested, factory_depth, max_depth, cascade;
+    ns factory_ns, cascade_ns;
 } context;
 static int (*old_gc)(void);
 
@@ -182,6 +191,24 @@ static void write_case(ns elapsed)
         number(context.lazy);
         field(context.lazy_site);
         byte('\n');
+    }
+    if (context.top) {
+        byte('F');
+        number(context.top);
+        number(context.nested);
+        number(context.max_depth);
+        number(context.factory_ns);
+        number(context.cascade_ns);
+        byte('\n');
+        for (unsigned i = 0; !clipped && context.nested && i < context.classes; ++i) {
+            struct factory_stats *s = &factories[i];
+            byte('C');
+            field(s->ce ? ZSTR_VAL(s->ce->name) : "<anonymous>");
+            number(s->top);
+            number(s->nested);
+            number(s->inclusive);
+            byte('\n');
+        }
     }
     for (int i = 0; i < COUNT; i++)
         if (calls[i] || exclusive[i]) {
@@ -408,6 +435,84 @@ static void begin_case(zend_execute_data *e, ns t)
     in_test = 1;
 }
 
+static int persistent_foundry(zend_string *name)
+{
+    return zend_string_equals_literal(name, "Zenstruck\\Foundry\\Persistence\\PersistentObjectFactory") ||
+           zend_string_equals_literal(name, "Zenstruck\\Foundry\\Persistence\\PersistentProxyObjectFactory");
+}
+
+/* Count logical builds without changing the existing Factory/Foundry events.
+ * Laravel delegates create -> make and re-enters with state applied. Foundry
+ * collections fan out to individual creates; persistent layers call parent. */
+static int factory_begin(int g, zend_execute_data *e)
+{
+    if (Z_TYPE(e->This) != IS_OBJECT)
+        return -1;
+    zend_function *f = e->func;
+    zend_function *caller = e->prev_execute_data ? e->prev_execute_data->func : NULL;
+    if (g == Foundry) {
+        zend_string *base = f->common.scope->name;
+        if (!zend_string_equals_literal(f->common.function_name, "create") ||
+            !(zend_string_equals_literal(base, "Zenstruck\\Foundry\\ObjectFactory") || persistent_foundry(base)))
+            return -1;
+    }
+    if (caller && caller->common.scope && caller->common.function_name) {
+        zend_string *name = caller->common.function_name;
+        if (g == Factory && caller->common.scope == f->common.scope &&
+            (zend_string_equals_literal(name, "create") || zend_string_equals_literal(name, "make")))
+            return -1;
+        if (g == Foundry && persistent_foundry(caller->common.scope->name) &&
+            (zend_string_equals_literal(name, "doCreate") || zend_string_equals_literal(name, "create")))
+            return -1;
+    }
+
+    /* Preserve depth, counts and timing even when class attribution clips. */
+    if (context.factory_depth) {
+        ++context.nested;
+        context.cascade = 1;
+    } else {
+        ++context.top;
+        context.cascade = 0;
+    }
+    if (++context.factory_depth > context.max_depth)
+        context.max_depth = context.factory_depth;
+
+    /* Class entries live for the request. Never send generated class names,
+     * which can contain paths, source positions and embedded nulls. */
+    zend_class_entry *ce = Z_OBJCE(e->This);
+    if ((ce->ce_flags & ZEND_ACC_ANON_CLASS) || ce->type != ZEND_USER_CLASS ||
+        strstr(ZSTR_VAL(ce->info.user.filename), "eval()"))
+        ce = NULL;
+    unsigned i = 0;
+    while (i < context.classes && factories[i].ce != ce)
+        ++i;
+    if (i == context.classes) {
+        if (i == MAX_FACTORIES || (ce && ZSTR_LEN(ce->name) > 255)) {
+            clipped = 1;
+            return MAX_FACTORIES;
+        }
+        factories[i] = (struct factory_stats){.ce = ce};
+        ++context.classes;
+    }
+    if (context.factory_depth > 1)
+        ++factories[i].nested;
+    else
+        ++factories[i].top;
+    ++factories[i].active;
+    return (int)i;
+}
+
+static void factory_end(int i, ns elapsed)
+{
+    if (i != MAX_FACTORIES && !--factories[i].active)
+        factories[i].inclusive += elapsed;
+    if (!--context.factory_depth) {
+        context.factory_ns += elapsed;
+        if (context.cascade)
+            context.cascade_ns += elapsed;
+    }
+}
+
 static void enter(int g, zend_execute_data *e)
 {
     if (trace_fd < 0 || (!in_test && g != Case) || invalid)
@@ -448,6 +553,8 @@ static void enter(int g, zend_execute_data *e)
     }
     if (g == LazyLoad || g == DoctrineLazyLoad)
         first_site(e, context.lazy_site, sizeof context.lazy_site);
+    if (g == Factory || g == Foundry)
+        stack[depth].factory = factory_begin(g, e);
     if (g == Sleep && !sleep_file[0]) {
         zend_execute_data *p = e->prev_execute_data;
         if (p && p->func && p->func->type == ZEND_USER_FUNCTION && p->opline) {
@@ -483,6 +590,8 @@ static void leave(zend_execute_data *e, zval *value)
         inclusive[g] += t - stack[depth].start;
     if ((g == LazyLoad || g == DoctrineLazyLoad) && !active[LazyLoad] && !active[DoctrineLazyLoad])
         context.lazy += t - stack[depth].start;
+    if ((g == Factory || g == Foundry) && stack[depth].factory >= 0)
+        factory_end(stack[depth].factory, t - stack[depth].start);
     /* Do not pool unrelated HTTP calls or charge them to the winning request. */
     if (g == Request && !active[Request] && context.request.peak >= REPEATED_READS &&
         context.request.pdo > context.worst_request.pdo)

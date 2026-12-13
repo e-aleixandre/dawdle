@@ -93,7 +93,45 @@ function checkReads(array $report, string $scope, string $event, array $methods,
     ensure(array_sum(array_column($lazy, 'exposed_ns')) === $t['events'][$event]['inclusive_ns'], "$name: inclusive time");
 }
 
+function checkCascades(array $report, string $namespace, int $top, int $nested, array $expected): void
+{
+    $profile = $report['totals']['factory_profile'];
+    ensure($profile === current($report['files'])['factory_profile'], "$namespace: per-file profile");
+    ensure($profile['top_level'] === $top && $profile['nested'] === $nested && $profile['calls'] === $top + $nested
+        && $profile['max_depth'] === 3, "$namespace: profile counts, delegation or batch overhead");
+    $leads = $report['signals']['factory_cascade'] ?? [];
+    ensure(count($leads) === count($expected), "$namespace: wrong number of cascades");
+    ensure($profile['inclusive_ns'] > $profile['cascade_ns'] && $profile['cascade_ns'] === array_sum(array_column($leads, 'exposed_ns')),
+        "$namespace: cascade exposure must not include flat builds");
+    $byMethod = array_column($leads, null, 'method');
+    foreach ($expected as $method => [$roots, $children, $depth]) {
+        $s = $byMethod[$method];
+        ensure($s['top_level'] === $roots && $s['nested'] === $children && $s['max_depth'] === $depth
+            && $s['calls'] === $roots + $children && $s['exposed_ns'] > 0, "$method: logical builds");
+        $factory = "Dawdle\\Tests\\$namespace\\";
+        $root = $s['by_class'][$factory . ($depth === 3 ? 'StreetFactory' : 'CityFactory')];
+        $leaf = $s['by_class'][$factory . 'CountryFactory'];
+        ensure($root['inclusive_ns'] === $s['exposed_ns'] && $root['nested'] === 0 && $leaf['inclusive_ns'] > 0
+            && $leaf['nested'] === ($depth === 3 ? intdiv($children, 2) : $children), "$method: per-class timing and nesting");
+    }
+}
+
 $checks = [
+    'LaravelCascadeTest' => static function (string $raw, string $name): void {
+        checkCascades(validate($name, $raw, 5), 'Cascade', 8, 11, [
+            'testThreeLevelCascadeInsertsParentsFirst' => [1, 2, 3],
+            'testCascadeRepeatsPerRow' => [1, 6, 3],
+            'testRepeatedChildren' => [2, 3, 2],
+        ]);
+    },
+
+    'FoundryCascadeTest' => static function (string $raw, string $name): void {
+        checkCascades(validate($name, $raw, 3), 'FoundryCascade', 7, 8, [
+            'testThreeLevelCascade' => [1, 2, 3],
+            'testCascadeRepeatsPerObject' => [3, 6, 3],
+        ]);
+    },
+
     'DoctrineReadsTest' => static function (string $raw, string $name): void {
         checkReads(validate($name, $raw, 5), 'body', 'DoctrineLazyLoad', ['testCollections', 'testProxies'], $name);
     },
