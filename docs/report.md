@@ -24,7 +24,16 @@ To aggregate CI shards into another `dawdle/1` report, use [`dawdle merge`](merg
 
 - `runner_exit` is the test command's status. `runner_ns` measures the entire command, including bootstrap and teardown, not the module build.
 - `min_ms`: inclusive minimum for **all** signals (default 10). Zero includes any positive exposure. `signals` and `files` are objects even when empty.
-- `totals.tests` counts valid cases. `totals.invalid_tests` counts excluded cases. Their sum is the number of observed case invocations. `excluded` contains the first ten as `case_index`, `file`, `method` and `reason` (`fiber`, `stack`, `depth`, `aborted` or `process_isolation`). Excluded cases contribute no timing or signal data. With no valid cases, totals contain only the basic counts, wall time and empty layers. A missing footer or malformed stream is an error, not a partial report.
+- `totals.tests` counts valid observed invocations of `TestCase::run`, not
+  declared tests or passing tests. Add `totals.invalid_tests` (excluded
+  invocations) for the full observed count. A case marked skipped or incomplete
+  **inside** `run` can still count as valid.
+- If a suite requirement or `setUpBeforeClass` skips a class **before** `run`,
+  those cases appear in neither count, even if PHPUnit includes them in its
+  summary. Zero invalid cases does not establish full coverage. To investigate
+  a mismatch, check `--display-skipped` and individual JUnit `<testcase>` nodes
+  rather than summing nested suite totals.
+- `excluded` contains the first ten as `case_index`, `file`, `method` and `reason` (`fiber`, `stack`, `depth`, `aborted` or `process_isolation`). Excluded cases contribute no timing or signal data. With no valid cases, totals contain only the basic counts, wall time and empty layers. A missing footer or malformed stream is an error, not a partial report.
 - `slowest` lists up to ten valid cases by `wall_ns` descending. Indices are 1-based in trace order **including exclusions**, so repeated invocations remain distinguishable without exporting dataset values.
 - `scope`: by default, `TestCase::run` in one serial runner. For `php artisan test`, this is the PHPUnit or Pest child, not Artisan. `runner_ns` and `runner_exit` still describe the entire Artisan command.
 - `files`: keyed by path relative to the working directory (using `../` for external paths), sorted by `wall_ns` descending.

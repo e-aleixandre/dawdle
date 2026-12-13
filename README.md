@@ -178,6 +178,7 @@ With `--fail-on-regression` and the default thresholds, exit **1** means total c
 | Other integrations | PDO, Mockery, Prophecy, Faker, Foundry, Alice, Data Fixtures, password hashing, explicit waits, garbage collection and autoloading |
 
 - `runner_ns` includes startup, bootstrap and suite work. Case time covers `TestCase::run` including setup and teardown. Providers, class setup and `beforeAll` can run outside cases. Unobserved code belongs to its nearest observed parent.
+- `totals.tests` counts valid observed `TestCase::run` invocations, not declared tests. A suite skipped before `run` (for example in `setUpBeforeClass`) contributes neither tests nor invalid cases. See [report counts](docs/report.md).
 - Parallel coverage: ParaTest, Pest 3.8 and Laravel 12 `--parallel`, and explicit PHPUnit 9.6 / 11.5 `--process-isolation`. CLI processes only, not web SAPIs or worker threads.
 - For Artisan, `runner_ns` includes Artisan startup, but only test processes contribute cases. JSON mode adds `--without-tty` so runner output goes to stderr. If a custom command or older Symfony Process uses a shell instead of Collision's standard argument array, run `vendor/bin/phpunit` or `vendor/bin/pest` directly.
 - A Fiber switch, stack mismatch, excessive observed nesting or detected isolated test in serial mode excludes **that case**. The report lists the count and up to ten examples; valid neighbors stay in the totals. Each invocation has an index, not a dataset value.
