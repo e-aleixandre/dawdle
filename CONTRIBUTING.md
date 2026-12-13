@@ -1,6 +1,6 @@
 # Contributing to Dawdle
 
-Use Linux or native Apple Silicon with a supported PHP CLI, matching `phpize` and `php-config`, Composer 2, Git, unzip, a C compiler, autoconf and make. The integration projects need DOM/XML, SimpleXML, XMLWriter, intl, mbstring, PDO SQLite, SQLite3, cURL, OpenSSL, Sodium and Argon2id support. Transport tests use ephemeral loopback sockets, not external services. Install ext-redis locally to exercise the optional phpredis checks; CI covers Predis without requiring a Redis service. See [the workflow](https://github.com/e-aleixandre/dawdle/blob/main/.github/workflows/ci.yml) for the exact build.
+Use Linux or native Apple Silicon with a supported PHP CLI, matching `phpize` and `php-config`, Composer 2, Git, unzip, a C compiler, autoconf and make. The integration projects need DOM/XML, SimpleXML, XMLWriter, intl, mbstring, PDO SQLite, SQLite3, cURL, OpenSSL, Sodium and Argon2id support. Transport tests use ephemeral loopback sockets, not external services. Predis runs everywhere; install ext-redis for the additional phpredis checks (enabled in the PHP 8.2 CI job). See [the workflow](https://github.com/e-aleixandre/dawdle/blob/main/.github/workflows/ci.yml) for the exact build.
 
 ```sh
 composer validate --strict --no-check-lock
