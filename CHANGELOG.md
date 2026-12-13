@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Include PHPUnit `#[Before]` and `#[After]` hooks in setup and teardown. Count `PDO::prepare` in stall timings and `total_sql_ops` without increasing `sql_ops`.
 - Profile ParaTest, Pest and Artisan parallel runs and explicit PHPUnit process isolation with private per-worker traces. Count observed workers, reject incomplete traces, and keep the anonymous pipe for serial runs.
 - Combine CI shards with `dawdle merge` in PHP alone. Identify the slowest runner, estimate a file split using LPT, and compare the resulting `dawdle/1` report with `diff`.
 - Report GC yield, high-frequency or low-yield collection and net memory growth across cases. Classify sleeps as fixed or polling and point waits and sleeps to non-vendor callers when available.
