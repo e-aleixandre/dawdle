@@ -3,12 +3,8 @@
 
 declare(strict_types=1);
 
-use Illuminate\Foundation\Application;
 use Symfony\Component\Console\Input\ArgvInput;
 
-if (getenv('ARTISAN_BOOT_MARK')) {
-    file_put_contents(getenv('ARTISAN_BOOT_MARK'), 'started');
-}
 require __DIR__ . '/vendor/autoload.php';
 
 // A bootstrap helper may have an unrelated writer at the same FD number.
@@ -20,5 +16,5 @@ if (getenv('ARTISAN_HELPER')) {
     }
 }
 
-$app = Application::configure(basePath: __DIR__)->withExceptions()->create();
+$app = require __DIR__ . '/bootstrap/app.php';
 exit($app->handleCommand(new ArgvInput()));

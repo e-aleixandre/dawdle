@@ -78,24 +78,12 @@ expect 2 "$cli" php vendor/bin/phpunit
 grep -q 'Drop the leading php' "$out/stderr"
 expect 2 "$cli" php artisan test
 grep -q 'readable PHP runner' "$out/stderr"
-expect 2 "$cli" vendor/bin/paratest
-grep -q ParaTest "$out/stderr"
 expect 2 "$cli" --parallel
-grep -q 'starts workers' "$out/stderr"
-
-# Unsupported runners are refused before anything starts.
+grep -q 'Unknown option' "$out/stderr"
 printf '%s\n' '<?php file_put_contents(getenv("DAWDLE_MARK"), "ran");' >"$out/mark.php"
-cp "$out/mark.php" "$out/paratest"
 cp "$out/mark.php" "$out/artisan"
-rm -f "$out/marker"
-for bad in "$out/mark.php --parallel" "$out/mark.php -p" "$out/mark.php --processes=2" "$out/mark.php --process-isolation" \
-    "$out/paratest" "$out/artisan test --parallel" "php $out/artisan test -p" "php $out/artisan test -vp" \
-    "php $out/artisan test --processes=2" "php $out/artisan test --process-isolation" "php $out/artisan test -- --parallel"; do
-    # shellcheck disable=SC2086
-    expect 2 env DAWDLE_MARK="$out/marker" "$cli" $bad
-    grep -Eq 'serial|process isolation' "$out/stderr"
-    test ! -e "$out/marker"
-done
+expect 2 env DAWDLE_MARK="$out/marker" "$cli" php "$out/artisan" migrate
+test ! -e "$out/marker"
 # Failing before Collision spawns the runner must not hang or publish JSON.
 cp "$out/error.php" "$out/artisan"
 expect 23 "$cli" --format=json php "$out/artisan" test
@@ -105,6 +93,31 @@ rm -f "$out/marker"
 expect 2 env DAWDLE_MARK="$out/marker" "$cli" -- "$out/mark.php" -- --parallel
 test -e "$out/marker"
 grep -q 'serial, in-process' "$out/stderr"
+
+# Workers overlap inside PHPUnit even on one core. Detect lost data even if
+# the coordinator hides a SIGKILL and returns success. Clean up both ways.
+spool="$out/spool tmp"
+mkdir "$spool"
+expect 0 env TMPDIR="$spool" DAWDLE_PIPE=3 "$cli" --format=json --min-ms 0 ../../fixtures/workers.php --parallel
+php -n -r '
+    $r = json_decode(file_get_contents($argv[1]), true, flags: JSON_THROW_ON_ERROR);
+    $t = $r["totals"];
+    $ids = array_column($r["slowest"], "case_index");
+    sort($ids);
+    exit($r["workers"] === 4 && $r["runner_exit"] === 0 && $t["tests"] === 8 && !$t["invalid_tests"]
+        && $ids === range(1, 8) && count($r["signals"]["sleep"]) === 4 && $t["sleeps"] === 4
+        && count($r["files"]) === 1 && reset($r["files"])["tests"] === 8
+        && array_sum($t["layers_ns"]) === $t["wall_ns"] ? 0 : 1);' "$out/stdout"
+cp "$out/stdout" "$out/workers.json"
+expect 0 "$cli" diff "$out/workers.json" "$out/workers.json"
+expect 2 env TMPDIR="$spool" "$cli" --format=json --out "$out/truncated.json" ../../fixtures/workers.php --parallel --kill
+grep -q 'Incomplete worker trace' "$out/stderr"
+test ! -s "$out/stdout"
+test ! -e "$out/truncated.json"
+test -z "$(ls -A "$spool")"
+expect 0 "$cli" --format=json vendor/bin/phpunit --process-isolation --no-configuration "$fixture"
+php -n -r '$j=json_decode(file_get_contents($argv[1])); exit($j->workers === 1 && $j->totals->tests === 1 ? 0 : 1);' "$out/stdout"
+echo 'OK: concurrent workers, helper, signal death, cleanup, diff and PHPUnit 9 isolation'
 
 # PHP selection: --php wins over PHP_BINARY, controller and runner share it.
 real=$(php -r 'echo PHP_BINARY;')

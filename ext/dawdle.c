@@ -83,8 +83,10 @@ static ns exclusive[COUNT], inclusive[COUNT], calls[COUNT], prior, start, scan_b
 static int in_test, clipped;
 static const char *invalid; /* Reason for excluding the current case, never the suite. */
 static pid_t owner;
-/* Only the main CLI thread gets a pipe. Other threads must never touch case state. */
+/* Only the main CLI thread gets a transport. Other threads must never touch case state. */
 ZEND_TLS int trace_fd = -1;
+ZEND_TLS int spool_fd = -1;
+static int isolation_only;
 static uint32_t generation;
 static char file[1024], label[512], method[256];
 
@@ -545,6 +547,17 @@ static void switch_fiber(zend_fiber_context *from, zend_fiber_context *to)
         invalid = "fiber";
 }
 
+static int flag(zend_execute_data *e, const char *name)
+{
+    zval *value = declared_property(e, name);
+    return value && Z_TYPE_P(value) == IS_TRUE;
+}
+
+static int separate_case(zend_execute_data *e)
+{
+    return flag(e, "runTestInSeparateProcess") || flag(e, "runClassInSeparateProcess");
+}
+
 static void begin_case(zend_execute_data *e, ns t)
 {
     memset(active, 0, sizeof active);
@@ -588,9 +601,7 @@ static void begin_case(zend_execute_data *e, ns t)
             break;
         }
     }
-    zval *isolated = declared_property(e, "runTestInSeparateProcess");
-    zval *isolated_class = declared_property(e, "runClassInSeparateProcess");
-    if ((isolated && Z_TYPE_P(isolated) == IS_TRUE) || (isolated_class && Z_TYPE_P(isolated_class) == IS_TRUE))
+    if (separate_case(e) && !flag(e, "inIsolation"))
         invalid = "process_isolation";
     start = prior = t;
     in_test = 1;
@@ -829,6 +840,41 @@ static void leave(zend_execute_data *e, zval *value)
         enter(x, e);                                                                                         \
     }
 GROUPS(CALLBACK)
+
+/* The directory is pinned at startup. Create nothing for PHP helpers or the
+ * coordinator. PID reuse is harmless: never append to an earlier worker. */
+static void open_worker(void)
+{
+    char name[64];
+    owner = getpid();
+    for (unsigned i = 0; i < 1024; ++i) {
+        snprintf(name, sizeof name, "%ld-%u.trace", (long)owner, i);
+        trace_fd = openat(spool_fd, name, O_CREAT | O_EXCL | O_WRONLY | O_CLOEXEC, 0600);
+        if (trace_fd >= 0 || errno != EEXIST)
+            break;
+    }
+    close(spool_fd);
+    spool_fd = -1;
+    if (trace_fd < 0) {
+        fprintf(stderr, "Dawdle: cannot create worker trace.\n");
+        return;
+    }
+    byte('W');
+    number(1); /* Private framing version; case records and END match the pipe. */
+    byte('\n');
+    drain();
+}
+
+static void worker_case(zend_execute_data *e)
+{
+    /* PHPUnit calls run() twice for isolation. Only the child runs the test. */
+    if (!in_test && !flag(e, "inIsolation") && (isolation_only || separate_case(e)))
+        return;
+    if (spool_fd >= 0)
+        open_worker();
+    enter(Case, e);
+}
+
 /* ORM 2.20 calls loadById both for ordinary finds and from proxy initializers.
  * Zend caches the observer per function, so inspect the caller on each call. */
 static int proxy_load(zend_execute_data *e)
@@ -957,7 +1003,7 @@ static int implements_fixture(zend_class_entry *ce)
 static zend_observer_fcall_handlers init(zend_execute_data *e)
 {
     zend_function *f = e->func;
-    if (trace_fd < 0 || !f->common.function_name || (f->common.fn_flags & ZEND_ACC_GENERATOR))
+    if ((trace_fd < 0 && spool_fd < 0) || !f->common.function_name || (f->common.fn_flags & ZEND_ACC_GENERATOR))
         NIL;
     zend_class_entry *ce = f->common.scope;
     const char *n = ZSTR_VAL(f->common.function_name), *c = ce ? ZSTR_VAL(ce->name) : "";
@@ -1045,7 +1091,7 @@ static zend_observer_fcall_handlers init(zend_execute_data *e)
                 MATCH(ProphecyExpect);
             if (CL("PHPUnit\\Framework\\TestCase")) {
                 if (IS("run"))
-                    MATCH(Case);
+                    return (zend_observer_fcall_handlers){spool_fd >= 0 ? worker_case : bCase, leave};
                 if (IS("runTest"))
                     MATCH(Body);
             }
@@ -1356,37 +1402,68 @@ static int artisan_endpoint(int fd, int parent)
     return match;
 }
 
-/* Validate the controller endpoint before installing any hooks. A stray env
- * variable must not prevent an otherwise unrelated PHP CLI from starting. */
-PHP_MINIT_FUNCTION(dawdle)
+static void connect_pipe(const char *pipe)
 {
-    (void)type;
-    (void)module_number;
-    const char *pipe = getenv("DAWDLE_PIPE");
-    if (!pipe || strcmp(sapi_module.name, "cli") || !*pipe || pipe[strspn(pipe, "0123456789")])
-        return SUCCESS;
+    if (!*pipe || pipe[strspn(pipe, "0123456789")])
+        return;
     long fd = strtol(pipe, NULL, 10);
     if (fd < 3 || fd > INT_MAX)
-        return SUCCESS;
+        return;
     zend_long artisan = 0;
     struct stat status;
     if (getenv("DAWDLE_MODULE")) {
         cfg_get_long("dawdle.artisan", &artisan);
         if (!artisan_endpoint((int)fd, artisan != 0))
-            return SUCCESS;
+            return;
     } else if (fstat((int)fd, &status) != 0 || !S_ISFIFO(status.st_mode))
-        return SUCCESS;
+        return;
     int flags = fcntl((int)fd, F_GETFL);
     if (flags < 0 || (flags & O_ACCMODE) != O_WRONLY || fcntl((int)fd, F_SETFD, FD_CLOEXEC) < 0)
-        return SUCCESS;
-    owner = getpid();
+        return;
     if (artisan) {
         relay_fd = (int)fd;
         zend_observer_fcall_register(relay);
-        return SUCCESS;
+        return;
     }
     trace_fd = (int)fd;
     unsetenv("DAWDLE_PIPE");
+}
+
+static int private_spool(const char *path)
+{
+    int fd = open(path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+    if (fd < 0)
+        return -1;
+    struct stat status;
+    if (fstat(fd, &status) == 0 && status.st_uid == geteuid() && (status.st_mode & 0777) == 0700) {
+        const char *expected = getenv("DAWDLE_SPOOL_ID");
+        char id[64];
+        snprintf(id, sizeof id, "%llu:%llu", (unsigned long long)status.st_dev, (unsigned long long)status.st_ino);
+        if (!expected || !strcmp(id, expected))
+            return fd;
+    }
+    close(fd);
+    return -1;
+}
+
+/* A stray env variable must not prevent an unrelated PHP CLI from starting. */
+PHP_MINIT_FUNCTION(dawdle)
+{
+    (void)type;
+    (void)module_number;
+    if (strcmp(sapi_module.name, "cli"))
+        return SUCCESS;
+    const char *pipe = getenv("DAWDLE_PIPE");
+    const char *spool = getenv("DAWDLE_SPOOL_DIR");
+    owner = getpid();
+    if (pipe)
+        connect_pipe(pipe);
+    else if (spool && *spool) {
+        spool_fd = private_spool(spool);
+        isolation_only = getenv("DAWDLE_ISOLATION") != NULL;
+    }
+    if (trace_fd < 0 && spool_fd < 0)
+        return SUCCESS;
     zend_observer_fcall_register(init);
     zend_observer_fiber_switch_register(switch_fiber);
     old_gc = gc_collect_cycles;
@@ -1407,6 +1484,10 @@ PHP_RSHUTDOWN_FUNCTION(dawdle)
 {
     (void)type;
     (void)module_number;
+    if (spool_fd >= 0) {
+        close(spool_fd);
+        spool_fd = -1;
+    }
     if (relay_fd >= 0) {
         close(relay_fd);
         relay_fd = -1;

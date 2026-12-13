@@ -10,6 +10,8 @@ use Throwable;
 
 require __DIR__ . '/build.php';
 require __DIR__ . '/report.php';
+require __DIR__ . '/aggregate.php';
+require __DIR__ . '/runner.php';
 
 const VERSION = '0.1.0';
 
@@ -45,6 +47,20 @@ function emitJson(array $document, string $format, ?string $out): void
     }
 }
 
+/** Preserve JSON objects even when every case has been excluded.
+ * @param array<string, mixed> $doc
+ */
+function emitReport(array $doc, string $format, ?string $out): void
+{
+    if ($format !== 'json' && $out === null) {
+        return;
+    }
+    $doc['signals'] = (object) $doc['signals'];
+    $doc['files'] = (object) $doc['files'];
+    $doc['totals']['layers_ns'] = (object) $doc['totals']['layers_ns'];
+    emitJson($doc, $format, $out);
+}
+
 /**
  * Leading Dawdle options only; the first non-option is the runner.
  *
@@ -66,7 +82,6 @@ function options(array $args): array
         $parts = explode('=', $arg, 2);
         $key = $parts[0];
         $value = $parts[1] ?? null;
-        rejectWorkerFlag($key);
         if ($key === '--build' && $value === null) {
             $build = true;
             continue;
@@ -97,7 +112,7 @@ function options(array $args): array
         return ['action' => 'build', 'format' => $format, 'out' => null, 'min' => $min, 'php' => $php, 'runner' => []];
     }
     if ($args) {
-        $args = serialRunner($args);
+        $args = normalizeRunner($args);
     }
     if (!$args || !is_file($args[0]) || !is_readable($args[0])) {
         throw new InvalidArgumentException('Expected a readable PHP runner, e.g. vendor/bin/phpunit or vendor/bin/pest.');
@@ -121,85 +136,6 @@ function checkPhpChoice(?string $php): void
         throw new InvalidArgumentException('--php must be the PHP that runs Dawdle. Start Dawdle through bin/dawdle, '
             . 'and for a wrapper script pass the real binary (php -r \'echo PHP_BINARY;\').');
     }
-}
-
-function rejectWorkerFlag(string $flag): void
-{
-    if (in_array($flag, ['--parallel', '-p', '--processes', '--functional'], true)) {
-        throw new InvalidArgumentException("$flag starts workers. Remove it and run serially: dawdle vendor/bin/pest or dawdle vendor/bin/phpunit.");
-    }
-    if ($flag === '--process-isolation') {
-        throw new InvalidArgumentException('PHPUnit process isolation hides cases in child processes. Remove --process-isolation and run in-process.');
-    }
-}
-
-/**
- * @param non-empty-list<string> $runner
- * @return non-empty-list<string>
- */
-function serialRunner(array $runner): array
-{
-    $name = strtolower(basename($runner[0]));
-    if ($runner[0] === 'php' && isset($runner[1]) && basename($runner[1]) === 'artisan' && ($runner[2] ?? '') === 'test') {
-        // "php" is syntax, not a second PHP selection mechanism. --php still wins.
-        array_shift($runner);
-        $name = 'artisan';
-    } elseif (preg_match('/^php[0-9.]*$/', $name)) {
-        throw new InvalidArgumentException('Drop the leading php; use dawdle --php PATH vendor/bin/phpunit to choose the binary.');
-    }
-    if ($name === 'paratest' || $name === 'paratest.php') {
-        throw new InvalidArgumentException('ParaTest runs tests in workers. Use the serial runner directly: dawdle vendor/bin/phpunit.');
-    }
-    if ($name === 'artisan' && ($runner[1] ?? '') !== 'test') {
-        throw new InvalidArgumentException('Use php artisan test or run a serial PHPUnit or Pest runner directly.');
-    }
-    foreach (array_slice($runner, 1) as $arg) {
-        if ($arg === '--' && $name !== 'artisan') {
-            break;
-        }
-        rejectWorkerFlag(explode('=', $arg, 2)[0]);
-        if ($name === 'artisan' && preg_match('/^-[qvnhV]*p/', $arg)) {
-            rejectWorkerFlag('-p'); // Symfony also accepts combined short options, e.g. -vp.
-        }
-    }
-    return $runner;
-}
-
-/**
- * Collision invokes PHP_BINARY itself, without forwarding PHP's -d options.
- * Append one private ini to the usual scan list. An empty component means
- * PHP's compiled default; a deliberately empty variable disables it instead.
- *
- * @param non-empty-list<string> $runner
- * @return array{list<string>, array<string, string>}
- */
-function launch(array $runner, string $module, string $scratch, bool $json): array
-{
-    $entry = array_shift($runner);
-    $env = ['DAWDLE_PIPE' => '3'] + getenv();
-    unset($env['DAWDLE_MODULE'], $env['DAWDLE_ORIGINAL_SCAN'], $env['DAWDLE_PIPE_ID']);
-    $ini = "extension=$module";
-    if (strtolower(basename($entry)) === 'artisan') {
-        if (str_contains($scratch, PATH_SEPARATOR)) {
-            throw new RuntimeException('Use a TMPDIR without colons for php artisan test.');
-        }
-        // Expand at ini load time, never interpolate paths as ini syntax.
-        save("$scratch/dawdle.ini", 'extension="${DAWDLE_MODULE}"' . "\n");
-        $scan = getenv('PHP_INI_SCAN_DIR');
-        $env['PHP_INI_SCAN_DIR'] = ($scan === '' ? '' : $scan . PATH_SEPARATOR) . $scratch;
-        $env['DAWDLE_MODULE'] = $module;
-        if ($scan !== false) {
-            $env['DAWDLE_ORIGINAL_SCAN'] = $scan;
-        }
-        // Only Artisan sees this -d. It hands off the pipe, never a trace.
-        $ini = 'dawdle.artisan=1';
-        if ($json || in_array('--without-tty', $runner, true)) {
-            // Otherwise Symfony Process can bypass stderr by opening /dev/tty.
-            // Collision expects this option immediately after "test".
-            $runner = ['test', '--without-tty', ...array_diff(array_slice($runner, 1), ['--without-tty'])];
-        }
-    }
-    return [[PHP_BINARY, '-d', $ini, '-f', $entry, '--', ...$runner], $env];
 }
 
 /**
@@ -295,33 +231,8 @@ function run(array $args): int
             fwrite(STDERR, 'Dawdle: warning: ' . implode(' and ', $slow)
                 . " is active in the runner and can affect timings. Disable coverage and profiling before measuring.\n");
         }
-        // Runner argv and environment never go through a shell; keep the application's umask.
-        [$command, $env] = launch($runner, $module, $scratch, $format === 'json');
-        $streams = [STDIN, $format === 'json' ? STDERR : STDOUT, STDERR, ['pipe', 'w']];
-        umask($mask);
-        $started = hrtime(true);
-        $child = proc_open($command, $streams, $pipes, null, $env);
-        umask(0077);
-        if (!is_resource($child)) {
-            throw new RuntimeException('Failed to launch the runner.');
-        }
-        /** @var array<int, resource> $pipes */
-        // Drain concurrently. Waiting for the process first would deadlock a full pipe.
-        try {
-            $doc = readTrace($pipes[3], $min);
-        } finally {
-            $rc = proc_close($child);
-            $elapsed = hrtime(true) - $started;
-        }
-        $doc['runner_exit'] = $rc;
-        $doc['runner_ns'] = $elapsed;
-        if ($format === 'json' || $out !== null) {
-            $encoded = $doc;
-            $encoded['signals'] = (object) $doc['signals'];
-            $encoded['files'] = (object) $doc['files'];
-            $encoded['totals']['layers_ns'] = (object) $doc['totals']['layers_ns'];
-            emitJson($encoded, $format, $out);
-        }
+        $doc = profile($runner, $module, $scratch, $format === 'json', $min, $mask, $rc);
+        emitReport($doc, $format, $out);
         if ($format === 'human') {
             human($doc);
         }
@@ -335,6 +246,7 @@ function run(array $args): int
         return $rc ?: 2;
     } finally {
         umask($mask);
+        removeSpool("$scratch/workers");
         @unlink("$scratch/dawdle.ini");
         @unlink("$scratch/dawdle.so");
         @rmdir($scratch);

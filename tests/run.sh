@@ -37,6 +37,7 @@ DAWDLE_PIPE=123456 php -n -d "extension=$first" -r 'exit(extension_loaded("dawdl
 DAWDLE_PIPE=7 php -n -d "extension=$first" -r 'exit(0);' 7>&1 | grep -Fxq END
 echo 'OK: compiler, reusable private cache, phpize, pipe validation'
 sh tests/artisan.sh "$tmp"
+sh tests/parallel.sh "$tmp"
 cd "$root/tests/projects/orm"
 sh ../../cli.sh "$tmp"
 for suite in orm modern; do
@@ -64,6 +65,14 @@ for suite in orm modern; do
         php ../../integration/check.php "$test" "$tmp/$test.json"
     done
 done
+
+# Global isolation must count the executing children, not the waiting parents.
+vendor/bin/dawdle --format=json vendor/bin/phpunit --process-isolation --no-configuration \
+    --bootstrap vendor/autoload.php ../../integration/IsolationTest.php >"$tmp/isolated.json"
+php -n -r '
+    $j = json_decode(file_get_contents($argv[1]), flags: JSON_THROW_ON_ERROR);
+    exit($j->workers === 2 && $j->totals->tests === 2 && !$j->totals->invalid_tests
+        && array_sum((array) $j->totals->layers_ns) === $j->totals->wall_ns ? 0 : 1);' "$tmp/isolated.json"
 
 cd "$root"
 bin/dawdle diff --format json "$tmp/DoctrineDiagnosticsTest.json" "$tmp/LaravelDiagnosticsTest.json" >/dev/null

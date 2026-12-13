@@ -1,0 +1,67 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Dawdle;
+
+use RuntimeException;
+
+/** @return array<string, string> */
+function createSpool(string $dir): array
+{
+    if (!@mkdir($dir, 0700) || !($stat = stat($dir))) {
+        throw new RuntimeException('Cannot create a private worker spool. Check TMPDIR.');
+    }
+    return ['DAWDLE_SPOOL_DIR' => $dir, 'DAWDLE_SPOOL_ID' => $stat['dev'] . ':' . $stat['ino']];
+}
+
+/** @return array<string, mixed> */
+function workerReport(string $path, float $minMs): array
+{
+    if (is_link($path) || !is_file($path) || !($fp = @fopen($path, 'rb'))) {
+        throw new RuntimeException('Unreadable worker trace.');
+    }
+    if (fgets($fp, 16) !== "W\t1\n") {
+        fclose($fp);
+        throw new RuntimeException('Missing or invalid worker header.');
+    }
+    return readTrace($fp, $minMs);
+}
+
+/** Read only after the coordinator has waited for its workers.
+ * @return array<string, mixed>
+ */
+function readSpool(string $dir, float $minMs): array
+{
+    $names = @scandir($dir);
+    if (!$names || count($names) === 2) {
+        throw new RuntimeException('No test cases observed in workers. Check filters, PHP_INI_SCAN_DIR and worker startup.');
+    }
+    $aggregate = new Aggregate();
+    $workers = 0;
+    foreach (array_diff($names, ['.', '..']) as $name) {
+        if (!preg_match('/^\d+-\d+\.trace$/D', $name)) {
+            throw new RuntimeException('Unexpected file in worker spool.');
+        }
+        try {
+            $aggregate->append(workerReport("$dir/$name", $minMs));
+        } catch (RuntimeException $e) {
+            throw new RuntimeException("Incomplete worker trace ($name): " . $e->getMessage(), previous: $e);
+        }
+        ++$workers;
+    }
+    return ['schema' => SCHEMA, 'php' => PHP_VERSION, 'min_ms' => $minMs, 'workers' => $workers,
+        'scope' => 'Sum of TestCase::run times across workers; runner_ns is elapsed time of the outer command']
+        + $aggregate->summary();
+}
+
+function removeSpool(string $dir): void
+{
+    if (!is_dir($dir) || is_link($dir)) {
+        return;
+    }
+    foreach (array_diff(@scandir($dir) ?: [], ['.', '..']) as $name) {
+        @unlink("$dir/$name");
+    }
+    @rmdir($dir);
+}

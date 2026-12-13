@@ -494,7 +494,7 @@ function readTrace($fp, float $minMs): array
                     }
                     break;
                 case 'END':
-                    if ($case === null && $n === 0) {
+                    if ($case === null && $line === "END\n") {
                         $done = true;
                         continue 2;
                     }
@@ -568,6 +568,9 @@ function human(array $doc): void
     arsort($layers);
     printf("\nDawdle | %d %s | %.3f s in cases | %.3f s runner | exit %d\n",
         $a['tests'], $a['tests'] === 1 ? 'case' : 'cases', $time / 1e9, $doc['runner_ns'] / 1e9, $doc['runner_exit']);
+    if (isset($doc['workers'])) {
+        printf("%d observed worker(s); case times are summed across processes.\n", $doc['workers']);
+    }
     if ($a['invalid_tests']) {
         printf("WARNING: partial report; %d invalid case(s) excluded.\n", $a['invalid_tests']);
         foreach ($doc['excluded'] as $x) {

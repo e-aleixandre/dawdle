@@ -36,6 +36,27 @@ check() {
             ? 0 : 1);' "$out/stdout" "$@"
 }
 
+# --parallel must reach the real runner: observed workers, exact cases and runner exit.
+parallel() {
+    want=$1 cases=$2 workers=$3 filter=$4
+    run "$want" "$cli" --format=json --min-ms 0 php artisan test --parallel --processes=2 --filter "$filter"
+    php -n -r '
+        $j = json_decode(file_get_contents($argv[1]), flags: JSON_THROW_ON_ERROR);
+        $t = $j->totals;
+        $found = array_column($j->slowest, "method");
+        sort($found);
+        exit($j->schema === "dawdle/1" && $j->workers === (int) $argv[4] && is_string($j->scope)
+            && $j->runner_exit === (int) $argv[2] && $j->runner_ns > 0
+            && $t->tests === count($found) && !$t->invalid_tests && !$t->clipped_tests
+            && implode("|", $found) === $argv[3]
+            && $t->wall_ns > 0 && array_sum((array) $t->layers_ns) === $t->wall_ns ? 0 : 1);' \
+        "$out/stdout" "$want" "$cases" "$workers" || {
+        cat "$out/stderr" "$out/stdout" >&2
+        echo "Unexpected parallel report for $filter" >&2
+        exit 1
+    }
+}
+
 classic() {
     run 0 php artisan test --without-tty --no-ansi --filter testClassicPasses
     grep -q '1 passed' "$out/stdout"
@@ -52,10 +73,9 @@ classic() {
 }
 
 cli=vendor/bin/dawdle
-for flag in --parallel -p -vp --processes=2 --process-isolation; do
-    run 2 env ARTISAN_BOOT_MARK="$out/booted" "$cli" php artisan test "$flag"
-    test ! -e "$out/booted"
-done
+pest='__pest_evaluable_it_runs_a_Pest_dataset'
+parallel 0 "$pest|$pest|testClassicPasses" 2 'testClassicPasses|Pest dataset'
+parallel 1 'testClassicFails|testClassicPasses' 1 testClassic
 classic
 run 0 "$cli" --format=json php artisan test -ddisplay_errors=1 --filter 'runs a Pest dataset'
 check 0 2 pest
@@ -64,7 +84,7 @@ echo 'precision=13' >"$out/custom ini/custom.ini"
 scan="${PHP_INI_SCAN_DIR-}:$out/custom ini"
 run 0 env PHP_INI_SCAN_DIR="$scan" EXPECTED_SCAN="$scan" "$cli" --format=json php artisan test --filter testGrandchildIsClean
 check 0 1 testGrandchildIsClean
-echo 'OK: Laravel artisan test (Collision + Pest, filters, failure, JSON, FD handoff and worker rejection)'
+echo 'OK: Laravel artisan test (Collision + Pest, filters, failure, JSON, FD handoff and parallel workers)'
 
 # Assemble a PHPUnit-only app offline using the same installed versions. Copy
 # packages so PHPUnit's __DIR__-relative autoloader cannot pick up Pest.
@@ -78,10 +98,12 @@ php -n -r '
             ["type" => "path", "url" => $argv[1]."/*/*", "options" => ["versions" => $versions, "symlink" => false]],
             ["packagist.org" => false],
         ],
-        "require" => array_intersect_key($versions, array_flip(["laravel/framework", "nunomaduro/collision", "phpunit/phpunit"])),
+        "require" => array_intersect_key($versions, array_flip(["brianium/paratest", "laravel/framework", "nunomaduro/collision", "phpunit/phpunit"])),
     ], JSON_THROW_ON_ERROR);' "$vendor" >composer.json
 run 0 env COMPOSER_DISABLE_NETWORK=1 composer install --no-scripts --no-plugins --no-interaction --no-progress
 test ! -e vendor/pestphp/pest
 cli=$vendor/bin/dawdle
+parallel 0 testClassicPasses 1 testClassicPasses
+parallel 1 'testClassicFails|testClassicPasses' 1 testClassic
 classic
 echo 'OK: Laravel artisan test (Collision + PHPUnit)'
