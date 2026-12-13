@@ -69,7 +69,39 @@ function positive(array $t, array $events, string $name): void
     }
 }
 
+function checkReads(array $report, string $scope, string $event, array $methods, string $name): void
+{
+    $t = $report['totals'];
+    exact($t, [$event => 6 * count($methods)], $name);
+    $other = $scope === 'request' ? 'body' : 'request';
+    ensure(!isset($report['signals'][$other . '_repeated_reads']), "$name: reads leaked to $other");
+    $reads = $report['signals'][$scope . '_repeated_reads'] ?? [];
+    $lazy = $report['signals']['lazy_loading'] ?? [];
+    foreach ([$reads, $lazy] as $signals) {
+        ensure(count($signals) === count($methods), "$name: wrong number of leads");
+        ensure(!array_diff($methods, array_column($signals, 'method')), "$name: wrong methods");
+        foreach ($signals as $s) {
+            ensure($s['exposed_ns'] > 0 && preg_match("~/$name\\.php:[1-9]\\d*$~", $s['first_site']) === 1, "$name: time or site");
+        }
+    }
+    foreach ($reads as $s) {
+        ensure($s['scope'] === $scope && $s['peak_select_count'] === 6 && $s['sql_ops'] === 7, "$name: scoped counts");
+    }
+    foreach ($lazy as $s) {
+        ensure($s['calls'] === 6, "$name: lazy calls");
+    }
+    ensure(array_sum(array_column($lazy, 'exposed_ns')) === $t['events'][$event]['inclusive_ns'], "$name: inclusive time");
+}
+
 $checks = [
+    'DoctrineReadsTest' => static function (string $raw, string $name): void {
+        checkReads(validate($name, $raw, 5), 'body', 'DoctrineLazyLoad', ['testCollections', 'testProxies'], $name);
+    },
+
+    'LaravelReadsTest' => static function (string $raw, string $name): void {
+        checkReads(validate($name, $raw, 4), 'request', 'LazyLoad', ['testLazyRequest'], $name);
+    },
+
     'DepthTest' => static function (string $raw, string $name): void {
         $r = validate($name, $raw, 1);
         ensure($r['excluded'][0]['reason'] === 'depth', 'depth overflow reported');
@@ -136,6 +168,7 @@ $checks = [
         ], $name);
         ensure(calls($t, 'MockVerify') > 0 && $t['http_ns'] > 0 && $t['pest_tests'] === 0, "$name: Mockery or Testbench request not observed");
         $reads = $r['signals']['factory_repeated_reads'] ?? [];
+        ensure(!isset($r['signals']['body_repeated_reads']), "$name: factory reads in body");
         ensure(
             count($reads) === 1 && $reads[0]['method'] === 'testReadsWithinFactory'
             && $reads[0]['peak_select_count'] === 6 && $t['factory_peak_select_count'] === 6,
@@ -149,7 +182,7 @@ $checks = [
         exact($t, ['LazyRefresh' => 1, 'RefreshDatabase' => 1, 'MigrateFresh' => 1], $name);
         ensure(
             $t['factory_sql_ops'] === 1 && $t['factory_peak_select_count'] === 1
-            && !isset($r['signals']['factory_repeated_reads']),
+            && !isset($r['signals']['factory_repeated_reads']) && !isset($r['signals']['body_repeated_reads']),
             "$name: reset reads leaked into the factory scope",
         );
     },

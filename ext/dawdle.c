@@ -29,7 +29,7 @@
     X(PasswordHash) X(PasswordVerify) X(FactoryBcrypt) X(FactoryArgon) X(FactoryHash) X(MockCreate) \
     X(MockExpect) X(MockVerify) X(MockCheck) X(ProphecyCreate) X(ProphecyExpect) X(ProphecyVerify) \
     X(Faker) X(CakeTable) X(CakeQuery) X(CakeConnection) X(CakeFixture) X(Hasher) \
-    X(Twig) X(Validator) X(Serializer) X(Messenger) X(Autoload) X(Other)
+    X(Twig) X(Validator) X(Serializer) X(Messenger) X(Autoload) X(DoctrineLazyLoad) X(Other)
 /* clang-format on */
 #define ID(x) x,
 enum group { GROUPS(ID) COUNT };
@@ -40,6 +40,7 @@ typedef int64_t ns;
 #define MAX_SCANS 32768
 #define HANDLES (1u << 18)
 #define SQL_SLOTS 4096
+#define REPEATED_READS 5
 static struct {
     zend_execute_data *frame;
     int group;
@@ -55,7 +56,7 @@ static struct {
 } seen[HANDLES];
 static struct {
     uint64_t hash;
-    uint32_t count, factory_count, generation;
+    uint32_t count, factory_count, generation, body_reads, request_reads, request_id;
 } templates[SQL_SLOTS];
 static unsigned depth, active[COUNT], nscan, epoch, visits, repeated, sql_count, duplicate, sql_max;
 static ns exclusive[COUNT], inclusive[COUNT], calls[COUNT], prior, start, scan_base, in_setup, in_http;
@@ -67,10 +68,19 @@ ZEND_TLS int trace_fd = -1;
 static uint32_t generation;
 static char file[1024], label[512], method[256], sleep_file[1024];
 
+struct reads {
+    unsigned ops, peak, slot;
+    ns pdo;
+    char site[1024];
+};
 static struct {
     unsigned pest, factory_ops, factory_peak, factory_select_peak;
     ns factory_pdo;
     char hash_site[1024], factory_hash_site[1024];
+    unsigned request_id;
+    struct reads body, request, worst_request;
+    ns lazy;
+    char lazy_site[1024];
 } context;
 static int (*old_gc)(void);
 
@@ -128,6 +138,19 @@ static void number(uint64_t value)
         byte(digits[--n]);
 }
 
+static void write_reads(const char *scope, const struct reads *r)
+{
+    if (r->peak < REPEATED_READS)
+        return;
+    byte('R');
+    field(scope);
+    number(r->peak);
+    number(r->ops);
+    number(r->pdo);
+    field(r->site);
+    byte('\n');
+}
+
 static void write_case(ns elapsed)
 {
     byte('T');
@@ -152,6 +175,14 @@ static void write_case(ns elapsed)
     field(context.hash_site);
     field(context.factory_hash_site);
     byte('\n');
+    write_reads("request", &context.worst_request);
+    write_reads("body", &context.body);
+    if (context.lazy) {
+        byte('L');
+        number(context.lazy);
+        field(context.lazy_site);
+        byte('\n');
+    }
     for (int i = 0; i < COUNT; i++)
         if (calls[i] || exclusive[i]) {
             byte('G');
@@ -173,10 +204,58 @@ static void write_case(ns elapsed)
     drain();
 }
 /* The first query inside a factory can trigger an unrelated lazy schema reset. */
+static inline int resetting(void)
+{
+    return active[RefreshDatabase] || active[DatabaseMigrations] || active[MigrateFresh] || active[Migrate] ||
+           active[Rollback];
+}
+
 static inline int factory_work(void)
 {
-    return active[Factory] && !active[RefreshDatabase] && !active[DatabaseMigrations] &&
-           !active[MigrateFresh] && !active[Migrate] && !active[Rollback];
+    return active[Factory] && !resetting();
+}
+
+static inline struct reads *app_scope(void)
+{
+    if (!active[Body] || active[Setup] || active[Teardown] || active[Factory] || active[Foundry] ||
+        active[Alice] || active[DataFixtures] || active[FixtureConvention] || active[CakeFixture] ||
+        active[LazyRefresh] || active[DatabaseTransactions] || resetting())
+        return NULL;
+    return active[Request] ? &context.request : &context.body;
+}
+
+static void first_site(zend_execute_data *e, char *site, size_t size)
+{
+    zend_execute_data *p = e->prev_execute_data;
+    for (int i = 0; !site[0] && p && i < 64; i++, p = p->prev_execute_data) {
+        if (!p->func || p->func->type != ZEND_USER_FUNCTION || !p->opline)
+            continue;
+        const char *path = ZSTR_VAL(p->func->op_array.filename);
+        if (!strstr(path, "/vendor/") && !strstr(path, "eval()") && !strstr(path, "/__CG__"))
+            snprintf(site, size, "%s:%u", path, p->opline->lineno);
+    }
+}
+
+static void app_read(zend_execute_data *e, struct reads *r, unsigned slot)
+{
+    unsigned hits;
+    if (r == &context.request) {
+        if (templates[slot].request_id != context.request_id) {
+            templates[slot].request_id = context.request_id;
+            templates[slot].request_reads = 0;
+        }
+        hits = ++templates[slot].request_reads;
+    } else
+        hits = ++templates[slot].body_reads;
+    if (hits <= r->peak)
+        return;
+    r->peak = hits;
+    /* Walk callers only once a template becomes a lead, not for each prepare. */
+    if (hits >= REPEATED_READS && (hits == REPEATED_READS || r->slot != slot)) {
+        r->slot = slot;
+        r->site[0] = 0;
+        first_site(e, r->site, sizeof r->site);
+    }
 }
 /* Store only bounded, in-process equality tags. Never export SQL or its hashes. */
 static void sql(zend_execute_data *e)
@@ -194,6 +273,7 @@ static void sql(zend_execute_data *e)
             templates[slot].generation = generation;
             templates[slot].count = 0;
             templates[slot].factory_count = 0;
+            templates[slot].body_reads = templates[slot].request_id = 0;
             templates[slot].hash = hash;
         } else if (templates[slot].hash != hash)
             continue;
@@ -202,15 +282,19 @@ static void sql(zend_execute_data *e)
             duplicate++;
         if (n > sql_max)
             sql_max = n;
+        const char *q = Z_STRVAL_P(z);
+        q += strspn(q, " \r\n\t");
+        int select = !strncasecmp(q, "SELECT", 6) && q[6] && strchr(" \r\n\t", q[6]);
         if (factory_work()) {
             unsigned hits = ++templates[slot].factory_count;
             if (hits > context.factory_peak)
                 context.factory_peak = hits;
-            const char *q = Z_STRVAL_P(z);
-            q += strspn(q, " \r\n\t");
-            if (hits > context.factory_select_peak && !strncasecmp(q, "SELECT", 6) && q[6] &&
-                strchr(" \r\n\t", q[6]))
+            if (select && hits > context.factory_select_peak)
                 context.factory_select_peak = hits;
+        } else if (select) {
+            struct reads *r = app_scope();
+            if (r)
+                app_read(e, r, slot);
         }
         return;
     }
@@ -224,8 +308,15 @@ static inline void tick(ns t)
     exclusive[g] += d;
     prior = t;
     /* PDO groups form a contiguous block in GROUPS. */
-    if (g >= Prepare && g <= Transaction && factory_work())
-        context.factory_pdo += d;
+    if (g >= Prepare && g <= Transaction) {
+        if (factory_work())
+            context.factory_pdo += d;
+        else {
+            struct reads *r = app_scope();
+            if (r)
+                r->pdo += d;
+        }
+    }
     if (active[Setup])
         in_setup += d;
     if (active[Request])
@@ -342,8 +433,21 @@ static void enter(int g, zend_execute_data *e)
     }
     if (g == Direct || g == Prepare)
         sql(e);
-    if ((g == Direct || g == Execute) && factory_work())
-        context.factory_ops++;
+    if (g == Direct || g == Execute) {
+        if (factory_work())
+            context.factory_ops++;
+        else {
+            struct reads *r = app_scope();
+            if (r)
+                r->ops++;
+        }
+    }
+    if (g == Request && !active[Request]) {
+        ++context.request_id;
+        memset(&context.request, 0, sizeof context.request);
+    }
+    if (g == LazyLoad || g == DoctrineLazyLoad)
+        first_site(e, context.lazy_site, sizeof context.lazy_site);
     if (g == Sleep && !sleep_file[0]) {
         zend_execute_data *p = e->prev_execute_data;
         if (p && p->func && p->func->type == ZEND_USER_FUNCTION && p->opline) {
@@ -377,6 +481,12 @@ static void leave(zend_execute_data *e, zval *value)
     int g = stack[--depth].group;
     if (!--active[g])
         inclusive[g] += t - stack[depth].start;
+    if ((g == LazyLoad || g == DoctrineLazyLoad) && !active[LazyLoad] && !active[DoctrineLazyLoad])
+        context.lazy += t - stack[depth].start;
+    /* Do not pool unrelated HTTP calls or charge them to the winning request. */
+    if (g == Request && !active[Request] && context.request.peak >= REPEATED_READS &&
+        context.request.pdo > context.worst_request.pdo)
+        context.worst_request = context.request;
     if (g == Scan && !active[g]) {
         if (nscan >= MAX_SCANS)
             clipped = 1;
@@ -398,6 +508,27 @@ static void leave(zend_execute_data *e, zval *value)
         enter(x, e);                                                                                         \
     }
 GROUPS(CALLBACK)
+/* ORM 2.20 calls loadById both for ordinary finds and from proxy initializers.
+ * Zend caches the observer per function, so inspect the caller on each call. */
+static int proxy_load(zend_execute_data *e)
+{
+    zend_execute_data *p = e->prev_execute_data;
+    return p && p->func && p->func->common.scope &&
+           zend_string_equals_literal(p->func->common.scope->name, "Doctrine\\ORM\\Proxy\\ProxyFactory");
+}
+
+static void proxy_begin(zend_execute_data *e)
+{
+    if (proxy_load(e))
+        enter(DoctrineLazyLoad, e);
+}
+
+static void proxy_end(zend_execute_data *e, zval *value)
+{
+    if (proxy_load(e))
+        leave(e, value);
+}
+
 static void statement(zend_execute_data *e)
 {
     if (trace_fd < 0 || !in_test || invalid)
@@ -456,14 +587,7 @@ static void hashing(zend_execute_data *e)
         }
     }
     char *site = factory ? context.factory_hash_site : context.hash_site;
-    zend_execute_data *p = e->prev_execute_data;
-    for (int i = 0; !site[0] && p && i < 24; i++, p = p->prev_execute_data) {
-        if (!p->func || p->func->type != ZEND_USER_FUNCTION || !p->opline)
-            continue;
-        const char *path = ZSTR_VAL(p->func->op_array.filename);
-        if (!strstr(path, "/vendor/"))
-            snprintf(site, sizeof context.hash_site, "%s:%u", path, p->opline->lineno);
-    }
+    first_site(e, site, sizeof context.hash_site);
     enter(group, e);
 }
 /* Imported traits keep their source filename, but the scope is the consuming class. */
@@ -534,6 +658,8 @@ static zend_observer_fcall_handlers init(zend_execute_data *e)
         MATCH(RefreshDatabase);
     if (IS("runDatabaseMigrations") && testing_trait(f, "/Foundation/Testing/DatabaseMigrations.php"))
         MATCH(DatabaseMigrations);
+    if (IS("call") && testing_trait(f, "/Foundation/Testing/Concerns/MakesHttpRequests.php"))
+        MATCH(Request);
     if (IS("beginDatabaseTransaction") && (testing_trait(f, "/Foundation/Testing/DatabaseTransactions.php") ||
                                            testing_trait(f, "/Foundation/Testing/RefreshDatabase.php")))
         MATCH(DatabaseTransactions);
@@ -583,8 +709,7 @@ static zend_observer_fcall_handlers init(zend_execute_data *e)
             if (PRE("Illuminate\\") || PRE("Orchestra\\Testbench\\") || PRE("Laravel\\BrowserKitTesting\\")) {
                 if (IS("refreshApplication"))
                     MATCH(AppRefresh);
-                if (IS("call") && (testing_trait(f, "/Foundation/Testing/Concerns/MakesHttpRequests.php") ||
-                                   PRE("Laravel\\BrowserKitTesting\\")))
+                if (IS("call") && PRE("Laravel\\BrowserKitTesting\\"))
                     MATCH(Request);
                 if (CL("Illuminate\\Foundation\\Application")) {
                     if (IS("boot"))
@@ -622,6 +747,11 @@ static zend_observer_fcall_handlers init(zend_execute_data *e)
             }
             break;
         case 'D':
+            /* initialize() is also called for already hydrated JOIN FETCH results. */
+            if (CL("Doctrine\\ORM\\PersistentCollection") && IS("doInitialize"))
+                MATCH(DoctrineLazyLoad);
+            if (CL("Doctrine\\ORM\\Persisters\\Entity\\BasicEntityPersister") && IS("loadById"))
+                return (zend_observer_fcall_handlers){proxy_begin, proxy_end};
             if (CL("Doctrine\\ORM\\UnitOfWork")) {
                 if (IS("computeChangeSets"))
                     MATCH(Scan);

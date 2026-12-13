@@ -29,6 +29,30 @@ try {
         }
         throw new RuntimeException('Invalid context accepted');
     }
+
+    $base = $header . "X\t0\t0\t0\t0\t0\t\t\n";
+    $read = "R\tbody\t6\t6\t500\t\n";
+    $lazy = "L\t500\tTest.php:9\nG\tLazyLoad\t6\t0\t500\n";
+    $trace = $base . $read . $lazy . $tail;
+    file_put_contents($f, $trace);
+    $leads = analyze($f, 0.0005)['signals'];
+    if (!isset($leads['body_repeated_reads'], $leads['lazy_loading']) || isset($leads['body_repeated_reads'][0]['first_site'])
+        || analyze($f, 0.000501)['signals'] !== []) {
+        throw new RuntimeException('Scoped leads must respect min_ms and missing sites');
+    }
+    file_put_contents($f, str_replace("1000\t0", "1000\t1", $trace));
+    if (analyze($f, 0.0)['signals'] !== []) {
+        throw new RuntimeException('Clipped case produced scoped leads');
+    }
+    foreach ([$read . $read, "R\tsetup\t6\t6\t500\t\n", "R\tbody\t7\t6\t500\t\n", "R\tbody\t6\t6\t501\t\n", "L\t500\t\n"] as $bad) {
+        file_put_contents($f, $base . $bad . $tail);
+        try {
+            analyze($f);
+        } catch (RuntimeException) {
+            continue;
+        }
+        throw new RuntimeException('Invalid scoped lead accepted');
+    }
 } finally {
     unlink($f);
 }
