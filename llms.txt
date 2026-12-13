@@ -1,21 +1,33 @@
 # Dawdle
 
-> Dawdle is an MIT-licensed local profiler for PHP functional tests. Think TestProf for PHP: find slow PHPUnit and Pest cases and see time spent on operations such as Laravel migrations and Symfony/Doctrine flushes. Read the terminal summary or use `dawdle/1` JSON for analysis by developers and coding agents.
+> Dawdle v0.2.0 is a local, MIT-licensed profiler for PHP functional tests. Think TestProf for PHP. Read the terminal summary or use `dawdle/1` JSON to find slow cases and see where the time went.
 
-Dawdle runs serial tests on Linux x86-64 with PHP CLI 8.2–8.6. A small PHP extension is built locally with a C compiler and matching PHP headers. No telemetry or service is required. Only the main runner is observed; parallel and isolated workers are not traced. Database operation counts cover PDO only.
+## Installation and scope
 
-## Installation
-
-In the project's Linux test environment, install from [Packagist](https://packagist.org/packages/dawdle/dawdle) with `composer require --dev dawdle/dawdle`.
+- Use 64-bit PHP CLI 8.2–8.6 on Linux (x86-64 or ARM64) or macOS (native Apple Silicon). ZTS requires 8.6. CI covers Linux x86-64 with 8.2–8.5 NTS and 8.6 ZTS (main thread), and both ARM64 platforms with 8.4.
+- Ask before installing from [Packagist](https://packagist.org/packages/dawdle/dawdle): `composer require --dev dawdle/dawdle`. Profiling builds a native extension locally with `cc`, matching PHP headers and `php-config`.
+- PHPUnit 9–11, Pest 2–3 and `php artisan test`. For [worker profiling](https://github.com/e-aleixandre/dawdle/blob/main/docs/report.md#parallel-runners), run ParaTest, use `--parallel` with Pest or Artisan (verified on Pest 3.8 and Laravel 12), or pass PHPUnit `--process-isolation` explicitly. Each observed worker writes its own trace to a private local spool. `totals.wall_ns` sums case times across workers and can exceed `runner_ns`.
+- No telemetry or network requests by Dawdle. Tests retain their own side effects. Keep reports and test output local: paths and test names can be sensitive. SQL counts cover PDO only. Reports omit SQL text, SQL hashes and parameters.
 
 ## Coding agents
 
 - [Copy the agent prompt](https://dawdle.run/#agents): Preview or copy instructions for Claude Code, Codex or Cursor.
 - [JSON report](https://github.com/e-aleixandre/dawdle/blob/main/docs/report.md): The `dawdle/1` schema, attribution and limits.
 
-Run `vendor/bin/dawdle --format=json` followed directly by `vendor/bin/phpunit` or `vendor/bin/pest` and a representative test selection. Use one process with Xdebug, pcov and coverage off. Keep the report local. Read stdout and check `runner_exit`, `totals.invalid_tests` (excluded cases) and `totals.clipped_tests` (incomplete signals). Use `layers_ns` for exclusive time. Never sum inclusive `events` or overlapping signals. `exposed_ns` is not guaranteed savings.
+1. Disable Xdebug, pcov and coverage. Run `vendor/bin/dawdle --format=json --out base.json` followed directly by `vendor/bin/phpunit`, `vendor/bin/pest`, `vendor/bin/paratest` or `php artisan test`. Keep a representative selection and the usual runner flags (e.g. `--parallel` where applicable). If either `base.json` or `head.json` exists, substitute fresh local paths throughout.
+2. For each profile require `dawdle/1` on stdout and `runner_exit` 0. Check `totals.tests` (valid) plus `totals.invalid_tests` (excluded) against the runner. Cases skipped before execution can be absent. Flag gaps, exclusions and `totals.clipped_tests` (incomplete signals) before drawing conclusions.
+3. Check `slowest` and `signals` against the source. Use `totals.layers_ns` for exclusive time. Never sum inclusive `events` or overlapping signals. `exposed_ns` is not guaranteed savings.
+4. Propose one change with evidence. Preserve assertions and isolation. With approval, time repeated runs of the same selection before and after the change without Dawdle or coverage. Report medians and verify the same tests and assertions pass.
+5. Separately, repeat the profile as `head.json` with the same PHP version, working directory, database state, filters, worker settings and signal threshold. Run `vendor/bin/dawdle diff base.json head.json` and check warnings before interpreting deltas.
 
-Check the source and propose one high-impact change at a time. Preserve assertions and isolation. With approval, compare repeated runs of the same tests before and after, without the profiler or coverage. Report median times and verify the same tests and assertions pass.
+[Signals](https://github.com/e-aleixandre/dawdle/blob/main/docs/report.md#signals): Repeated reads in one HTTP request or the rest of the test body suggest, but do not prove, N+1 queries. Check Eloquent or Doctrine lazy loading and Laravel or Foundry factory cascades. Other leads include GC thrashing, retained memory, destructive database resets, debug collectors (`profiler_in_test`), outbound HTTP and Redis calls.
+
+## CI commands
+
+Both read local reports in pure PHP without a compiler or native extension.
+
+- [dawdle diff](https://github.com/e-aleixandre/dawdle/blob/main/docs/diff.md): Compare two runs. `--fail-on-regression` gates total case time and PDO operation counts, not signals. Warnings do not fail CI. JSON output uses `dawdle-diff/1`.
+- [dawdle merge](https://github.com/e-aleixandre/dawdle/blob/main/docs/merge.md): `vendor/bin/dawdle merge --out suite.json shard-*.json` combines disjoint shards of one run into `dawdle/1`. It identifies the slowest shard by runner time and suggests a file split using longest processing time first (LPT). This is an estimate, not a CI configuration change. Check each shard’s exit status separately.
 
 ## Start here
 
@@ -27,6 +39,6 @@ Check the source and propose one high-impact change at a time. Preserve assertio
 ## Project
 
 - [Source code](https://github.com/e-aleixandre/dawdle): PHP CLI and native C observer.
-- [Releases](https://github.com/e-aleixandre/dawdle/releases): Versions and release notes.
+- [v0.2.0 release notes](https://github.com/e-aleixandre/dawdle/releases/tag/v0.2.0)
 - [Security and support](https://github.com/e-aleixandre/dawdle/blob/main/SECURITY.md): Supported versions and private reporting.
 - [MIT license](https://github.com/e-aleixandre/dawdle/blob/main/LICENSE)

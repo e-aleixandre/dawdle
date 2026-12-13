@@ -62,9 +62,9 @@ const promptText = document.getElementById('agent-prompt');
 const preview = promptText.closest('details');
 let resetCopy;
 
-function copyWithTextarea() {
+function copyWithTextarea(text) {
   const field = document.createElement('textarea');
-  field.value = promptText.textContent;
+  field.value = text;
   field.readOnly = true;
   field.style.cssText = 'position:fixed;top:0;left:0;opacity:0';
   document.body.append(field);
@@ -81,12 +81,13 @@ function copyWithTextarea() {
 
 copy.hidden = false;
 copy.addEventListener('click', async () => {
+  const text = promptText.textContent.trim();
   let copied;
   try {
-    await navigator.clipboard.writeText(promptText.textContent);
+    await navigator.clipboard.writeText(text);
     copied = true;
   } catch {
-    copied = copyWithTextarea();
+    copied = copyWithTextarea(text);
   }
   if (!copied) {
     preview.open = true;
