@@ -25,7 +25,8 @@ function workerReport(string $path, float $minMs): array
         fclose($fp);
         throw new RuntimeException('Missing or invalid worker header.');
     }
-    return readTrace($fp, $minMs);
+    // A PHPUnit isolation parent may hand off every case. Still require END.
+    return readTrace($fp, $minMs, allowEmpty: true);
 }
 
 /** Read only after the coordinator has waited for its workers.
@@ -34,8 +35,8 @@ function workerReport(string $path, float $minMs): array
 function readSpool(string $dir, float $minMs): array
 {
     $names = @scandir($dir);
-    if (!$names || count($names) === 2) {
-        throw new RuntimeException('No test cases observed in workers. Check filters, PHP_INI_SCAN_DIR and worker startup.');
+    if (!$names) {
+        throw new RuntimeException('Cannot read the worker spool.');
     }
     $aggregate = new Aggregate();
     $workers = 0;
@@ -44,11 +45,17 @@ function readSpool(string $dir, float $minMs): array
             throw new RuntimeException('Unexpected file in worker spool.');
         }
         try {
-            $aggregate->append(workerReport("$dir/$name", $minMs));
+            $worker = workerReport("$dir/$name", $minMs);
+            if ($worker) {
+                $aggregate->append($worker);
+                ++$workers;
+            }
         } catch (RuntimeException $e) {
             throw new RuntimeException("Incomplete worker trace ($name): " . $e->getMessage(), previous: $e);
         }
-        ++$workers;
+    }
+    if (!$workers) {
+        throw new RuntimeException('No test cases observed in workers. Check filters, PHP_INI_SCAN_DIR and worker startup.');
     }
     return ['schema' => SCHEMA, 'php' => PHP_VERSION, 'min_ms' => $minMs, 'workers' => $workers,
         'scope' => 'Sum of TestCase::run times across workers; runner_ns is elapsed time of the outer command']

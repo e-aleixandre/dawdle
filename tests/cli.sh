@@ -92,7 +92,7 @@ grep -q 'Incomplete report' "$out/stderr"
 rm -f "$out/marker"
 expect 2 env DAWDLE_MARK="$out/marker" "$cli" -- "$out/mark.php" -- --parallel
 test -e "$out/marker"
-grep -q 'serial, in-process' "$out/stderr"
+grep -q 'No test cases observed' "$out/stderr"
 
 # Workers overlap inside PHPUnit even on one core. Detect lost data even if
 # the coordinator hides a SIGKILL and returns success. Clean up both ways.

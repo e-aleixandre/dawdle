@@ -352,7 +352,7 @@ function ranked(array $entries, string $by = 'exposed_ns'): array
  * @param resource $fp The reader owns this stream and closes it on every exit.
  * @return array<string, mixed>
  */
-function readTrace($fp, float $minMs): array
+function readTrace($fp, float $minMs, bool $allowEmpty = false): array
 {
     if (!is_finite($minMs) || $minMs < 0) {
         fclose($fp);
@@ -539,7 +539,10 @@ function readTrace($fp, float $minMs): array
         throw new \RuntimeException('Incomplete report: check runner startup, module loading and termination');
     }
     if (!$index) {
-        throw new \RuntimeException('No test cases observed. Check filters and use a serial, in-process PHPUnit or Pest runner.');
+        if ($allowEmpty) {
+            return [];
+        }
+        throw new \RuntimeException('No test cases observed. Check filters and runner startup.');
     }
     // Even an entirely excluded selection must explain what happened.
     $total['invalid_tests'] = $invalid;
@@ -569,7 +572,7 @@ function human(array $doc): void
     printf("\nDawdle | %d %s | %.3f s in cases | %.3f s runner | exit %d\n",
         $a['tests'], $a['tests'] === 1 ? 'case' : 'cases', $time / 1e9, $doc['runner_ns'] / 1e9, $doc['runner_exit']);
     if (isset($doc['workers'])) {
-        printf("%d observed worker(s); case times are summed across processes.\n", $doc['workers']);
+        printf("%d observed test process(es); case times are summed across processes.\n", $doc['workers']);
     }
     if ($a['invalid_tests']) {
         printf("WARNING: partial report; %d invalid case(s) excluded.\n", $a['invalid_tests']);

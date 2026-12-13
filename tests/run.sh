@@ -74,6 +74,14 @@ php -n -r '
     exit($j->workers === 2 && $j->totals->tests === 2 && !$j->totals->invalid_tests
         && array_sum((array) $j->totals->layers_ns) === $j->totals->wall_ns ? 0 : 1);' "$tmp/isolated.json"
 
+printf '%s\n' '<phpunit processIsolation="true"/>' >"$tmp/isolated.xml"
+vendor/bin/dawdle --format=json vendor/bin/phpunit -c "$tmp/isolated.xml" \
+    --bootstrap vendor/autoload.php ../../integration/IsolationTest.php >"$tmp/parent.json"
+php -n -r '
+    $j = json_decode(file_get_contents($argv[1]), flags: JSON_THROW_ON_ERROR);
+    exit($j->totals->tests === 0 && $j->totals->invalid_tests === 2
+        && array_column($j->excluded, "reason") === ["process_isolation", "process_isolation"] ? 0 : 1);' "$tmp/parent.json"
+
 cd "$root"
 bin/dawdle diff --format json "$tmp/DoctrineDiagnosticsTest.json" "$tmp/LaravelDiagnosticsTest.json" >/dev/null
 TMPDIR="$tmp" php -n tests/diff.php "$tmp"

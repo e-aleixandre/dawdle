@@ -77,16 +77,13 @@ function launch(array $runner, string $module, string $scratch, bool $json, bool
     $artisan = strtolower(basename($entry)) === 'artisan';
     $env = getenv();
     unset($env['DAWDLE_MODULE'], $env['DAWDLE_ORIGINAL_SCAN'], $env['DAWDLE_PIPE_ID'], $env['DAWDLE_PIPE'],
-        $env['DAWDLE_SPOOL_DIR'], $env['DAWDLE_SPOOL_ID'], $env['DAWDLE_ISOLATION']);
+        $env['DAWDLE_SPOOL_DIR'], $env['DAWDLE_SPOOL_ID']);
     if ($artisan || $workers) {
         injectModule($env, $module, $scratch);
     }
     $command = [PHP_BINARY];
     if ($workers) {
         $env += createSpool("$scratch/workers");
-        if (in_array('--process-isolation', $runner, true)) {
-            $env['DAWDLE_ISOLATION'] = '1';
-        }
     } else {
         $env['DAWDLE_PIPE'] = '3';
         // Only serial Artisan hands a pipe off to Collision's child.

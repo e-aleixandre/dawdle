@@ -86,7 +86,7 @@ static pid_t owner;
 /* Only the main CLI thread gets a transport. Other threads must never touch case state. */
 ZEND_TLS int trace_fd = -1;
 ZEND_TLS int spool_fd = -1;
-static int isolation_only;
+static int spooling;
 static uint32_t generation;
 static char file[1024], label[512], method[256];
 
@@ -547,17 +547,6 @@ static void switch_fiber(zend_fiber_context *from, zend_fiber_context *to)
         invalid = "fiber";
 }
 
-static int flag(zend_execute_data *e, const char *name)
-{
-    zval *value = declared_property(e, name);
-    return value && Z_TYPE_P(value) == IS_TRUE;
-}
-
-static int separate_case(zend_execute_data *e)
-{
-    return flag(e, "runTestInSeparateProcess") || flag(e, "runClassInSeparateProcess");
-}
-
 static void begin_case(zend_execute_data *e, ns t)
 {
     memset(active, 0, sizeof active);
@@ -601,8 +590,6 @@ static void begin_case(zend_execute_data *e, ns t)
             break;
         }
     }
-    if (separate_case(e) && !flag(e, "inIsolation"))
-        invalid = "process_isolation";
     start = prior = t;
     in_test = 1;
 }
@@ -867,12 +854,22 @@ static void open_worker(void)
 
 static void worker_case(zend_execute_data *e)
 {
-    /* PHPUnit calls run() twice for isolation. Only the child runs the test. */
-    if (!in_test && !flag(e, "inIsolation") && (isolation_only || separate_case(e)))
-        return;
     if (spool_fd >= 0)
         open_worker();
     enter(Case, e);
+}
+
+/* Observe the actual handoff, not configuration flags: XML, attributes and
+ * CLI options all reach this point. Only the child executes the test. */
+static void isolation_parent(zend_execute_data *e)
+{
+    (void)e;
+    if (trace_fd < 0 || !in_test || invalid)
+        return;
+    if (spooling)
+        depth = in_test = 0;
+    else
+        invalid = "process_isolation";
 }
 
 /* ORM 2.20 calls loadById both for ordinary finds and from proxy initializers.
@@ -1089,6 +1086,10 @@ static zend_observer_fcall_handlers init(zend_execute_data *e)
             }
             if (CL("Prophecy\\Prophecy\\MethodProphecy") && (IS("should") || IS("shouldHave")))
                 MATCH(ProphecyExpect);
+            if ((IS("run") && CL("PHPUnit\\Framework\\SeparateProcessTestRunner")) ||
+                (IS("runInSeparateProcess") && CL("PHPUnit\\Framework\\TestRunner")) ||
+                (IS("runTestJob") && CL("PHPUnit\\Util\\PHP\\AbstractPhpProcess")))
+                return (zend_observer_fcall_handlers){isolation_parent, NULL};
             if (CL("PHPUnit\\Framework\\TestCase")) {
                 if (IS("run"))
                     return (zend_observer_fcall_handlers){spool_fd >= 0 ? worker_case : bCase, leave};
@@ -1439,7 +1440,7 @@ static int private_spool(const char *path)
         const char *expected = getenv("DAWDLE_SPOOL_ID");
         char id[64];
         snprintf(id, sizeof id, "%llu:%llu", (unsigned long long)status.st_dev, (unsigned long long)status.st_ino);
-        if (!expected || !strcmp(id, expected))
+        if (expected ? !strcmp(id, expected) : !getenv("DAWDLE_MODULE"))
             return fd;
     }
     close(fd);
@@ -1460,7 +1461,7 @@ PHP_MINIT_FUNCTION(dawdle)
         connect_pipe(pipe);
     else if (spool && *spool) {
         spool_fd = private_spool(spool);
-        isolation_only = getenv("DAWDLE_ISOLATION") != NULL;
+        spooling = spool_fd >= 0;
     }
     if (trace_fd < 0 && spool_fd < 0)
         return SUCCESS;

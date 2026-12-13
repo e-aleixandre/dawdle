@@ -51,6 +51,10 @@ alpha='tests/AlphaTest.php::testAlphaFails|tests/AlphaTest.php::testAlphaPasses'
 beta='tests/BetaTest.php::testBetaFails|tests/BetaTest.php::testBetaPasses'
 profile 0 'tests/AlphaTest.php::testAlphaPasses|tests/BetaTest.php::testBetaPasses' 2 $paratest --filter Passes
 profile 1 "$alpha|$beta" 2 $paratest
+# Workers themselves can launch isolated tests through XML. The waiting
+# parent must not contribute a second copy of the isolated case.
+sed 's/<phpunit /<phpunit processIsolation="true" /' phpunit.xml > isolated.xml
+profile 0 'tests/AlphaTest.php::testAlphaPasses|tests/BetaTest.php::testBetaPasses' 2 $paratest -c isolated.xml --filter Passes
 echo 'OK: ParaTest (2 workers, exact cases, exit codes)'
 
 # Pest takes its project root from its executable's real path; copy it, link the rest.
