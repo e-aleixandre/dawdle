@@ -77,3 +77,6 @@ php -n -r '
 cd "$root"
 bin/dawdle diff --format json "$tmp/DoctrineDiagnosticsTest.json" "$tmp/LaravelDiagnosticsTest.json" >/dev/null
 TMPDIR="$tmp" php -n tests/diff.php "$tmp"
+TMPDIR="$tmp" php -n tests/merge.php
+bin/dawdle merge --out "$tmp/merged.json" "$tmp/workers.json" "$tmp/isolated.json" "$tmp/LaravelCascadeTest.json"
+bin/dawdle diff --format json "$tmp/merged.json" "$tmp/merged.json" >/dev/null

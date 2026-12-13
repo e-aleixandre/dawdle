@@ -49,7 +49,7 @@ function runDiff(array $args): int
         throw new InvalidArgumentException('Usage: dawdle diff [options] base.json head.json');
     }
     checkOutput($out);
-    $diff = compareReports(readDiffReport($paths[0], 'base'), readDiffReport($paths[1], 'head'), $thresholds);
+    $diff = compareReports(readReport($paths[0], 'base'), readReport($paths[1], 'head'), $thresholds);
     if ($out !== null || $format === 'json') {
         $mask = umask(0077);
         try {
@@ -62,12 +62,6 @@ function runDiff(array $args): int
         humanDiff($diff);
     }
     return $fail && $diff['regressions'] ? 1 : 0;
-}
-
-/** Reports can come from other checkouts. Don't replay terminal control codes. */
-function diffLabel(string $value): string
-{
-    return (string) preg_replace('/\p{Cc}/u', '?', $value);
 }
 
 function diffValue(int $n, bool $time, bool $signed = false): string
@@ -93,7 +87,7 @@ function humanDiff(array $diff): void
     $b = $diff['head'];
     printf("Dawdle diff | base -> head | %d -> %d cases\n", $a['tests'], $b['tests']);
     foreach ($diff['warnings'] as $warning) {
-        echo 'WARNING: ', diffLabel($warning), "\n";
+        echo 'WARNING: ', reportLabel($warning), "\n";
     }
     foreach (['wall_ns' => 'Cases', 'runner_ns' => 'Runner', 'sql_ops' => 'SQL ops', 'factory_sql_ops' => 'Factory SQL',
         'sleeps' => 'Sleeps', 'gc_calls' => 'GC calls', 'kernel_inits' => 'Kernel inits'] as $key => $label) {
@@ -109,7 +103,7 @@ function humanDiff(array $diff): void
     if ($layers) {
         echo "Largest exclusive layer changes:\n";
         foreach (array_slice($layers, 0, 5, true) as $name => $c) {
-            printf("  %-16s %s\n", diffLabel((string) $name), diffDelta($c, true));
+            printf("  %-16s %s\n", reportLabel((string) $name), diffDelta($c, true));
         }
     }
     $files = (array) $diff['files'];
@@ -125,15 +119,15 @@ function humanDiff(array $diff): void
                 echo $title;
                 $title = '';
                 $status = $file['status'] === 'matched' ? '' : ' [' . $file['status'] . ']';
-                printf("  %-24s %s%s\n", diffDelta($file[$metric], $metric === 'wall_ns'), diffLabel((string) $path), $status);
+                printf("  %-24s %s%s\n", diffDelta($file[$metric], $metric === 'wall_ns'), reportLabel((string) $path), $status);
             }
         }
     }
     if ($diff['signals']) {
         echo "Signal changes (top 10 per kind only, not savings):\n";
         foreach (array_slice($diff['signals'], 0, 5) as $s) {
-            printf("  %s %s  %s  %s::%s\n", $s['status'], diffLabel($s['kind']), diffDelta($s['exposed_ns'], true),
-                diffLabel($s['file']), diffLabel($s['method']));
+            printf("  %s %s  %s  %s::%s\n", $s['status'], reportLabel($s['kind']), diffDelta($s['exposed_ns'], true),
+                reportLabel($s['file']), reportLabel($s['method']));
         }
         if (count($diff['signals']) > 5) {
             printf("  +%d more in JSON.\n", count($diff['signals']) - 5);

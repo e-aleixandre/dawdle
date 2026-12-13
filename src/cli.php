@@ -194,7 +194,13 @@ function run(array $args): int
         echo 'Dawdle ', VERSION, "\n";
         return 0;
     }
-    if ($args[0] === 'diff') {
+    if ($args[0] === 'merge' || $args[0] === 'diff') {
+        require __DIR__ . '/input.php';
+        if ($args[0] === 'merge') {
+            require __DIR__ . '/merge.php';
+            require __DIR__ . '/merge-cli.php';
+            return runMerge(array_slice($args, 1));
+        }
         require __DIR__ . '/diff.php';
         require __DIR__ . '/diff-cli.php';
         return runDiff(array_slice($args, 1));
