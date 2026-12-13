@@ -10,6 +10,12 @@ namespace Dawdle;
 
 const SCHEMA = 'dawdle/1';
 
+/** Each of these layers also has a case-local signal with a caller site. */
+const BOUNDARIES = [
+    'outbound_http' => ['OutboundHttp'], 'redis' => ['Redis'], 'crypto_kdf' => ['CryptoKdf'],
+    'mailer' => ['Mailer'], 'blade' => ['Blade'], 'bus' => ['Bus'], 'filesystem_scan' => ['FilesystemScan'],
+];
+
 /** Layer name => event names whose exclusive time belongs to it. */
 const LAYERS = [
     'managed' => ['Managed'], 'scan_other' => ['Scan', 'Insert'], 'recompute' => ['Recompute'],
@@ -27,8 +33,8 @@ const LAYERS = [
     'mockery' => ['MockCreate', 'MockExpect', 'MockVerify', 'MockCheck'], 'prophecy' => ['ProphecyCreate', 'ProphecyExpect', 'ProphecyVerify'],
     'cake_orm' => ['CakeTable', 'CakeQuery'], 'cake_db' => ['CakeConnection'], 'cake_fixtures' => ['CakeFixture'],
     'autoload' => ['Autoload'], 'setup' => ['Setup'], 'body' => ['Body'], 'teardown' => ['Teardown'],
-    'request' => ['Request'], 'other' => ['Case', 'Other'],
-];
+    'request' => ['Request'], 'http_client' => ['HttpClient'], 'other' => ['Case', 'Other'],
+] + BOUNDARIES;
 
 /** Signals whose inclusive time is the max of several nested events, not their sum. */
 const BOOT_EVENTS = ['AppRefresh', 'AppBootstrap', 'AppBoot'];
@@ -51,6 +57,13 @@ const TIPS = [
     'growing_managed_set' => 'Try batching fixture writes, then verify parity.',
     'wait_or_spawn' => 'Check child startup and synchronization.',
     'gc' => 'Check retained references before changing GC.',
+    'outbound_http' => 'Is live transport intentional? Check Http::fake(), MockHttpClient or Guzzle MockHandler.',
+    'redis' => 'Check Redis round trips and keyspace sweeps. Prefer isolated prefixes and targeted cleanup.',
+    'crypto_kdf' => 'Check repeated key generation or derivation. Use test-only fixtures, not weaker production settings.',
+    'mailer' => 'If delivery is not under test, try Mail::fake() or a null transport.',
+    'blade' => 'Check repeated Blade compilation and rendering. Is the compiled view cache being cleared?',
+    'bus' => 'If job execution is not under test, try Bus::fake() or Queue::fake().',
+    'filesystem_scan' => 'Check repeated directory scans. Can the suite build one file index instead?',
     'kernel' => 'Compare request and container lifetimes.',
     'fixtures' => 'Measure scenario construction separately from the action.',
     'hashing' => 'Separate hash creation, verification and fixture work.',
@@ -298,8 +311,37 @@ function diagnostics(array &$m, array &$leads, ?array $factory, array $classes):
         }
     }
     if ($m['clipped_tests']) {
-        $leads = [];
+        // Infrastructure timings are independent of ORM and factory counter limits.
+        $leads = array_intersect_key($leads, BOUNDARIES);
     }
+}
+
+/**
+ * @param list<string> $fields Site, then optional evidence specific to this boundary.
+ * @return array<string, int|string>
+ */
+function boundaryLead(string $kind, int $calls, int $inclusive, int $wall, array $fields): array
+{
+    $site = array_shift($fields);
+    $extras = ints($fields);
+    $expected = ($kind === 'redis' || $kind === 'outbound_http') ? 1 : 0;
+    if (!$calls || $site === null || count($extras) !== $expected) {
+        throw new \RuntimeException('Malformed boundary evidence');
+    }
+    $lead = ['calls' => $calls, 'first_site' => relative($site)];
+    if ($kind === 'redis') {
+        if ($extras[0] > $calls) {
+            throw new \RuntimeException('Unbalanced Redis measurements');
+        }
+        $lead['flush_or_keys_ops'] = $extras[0];
+    } elseif ($kind === 'outbound_http') {
+        $inclusive += $extras[0];
+    }
+    if ($inclusive > $wall) {
+        throw new \RuntimeException('Unbalanced boundary timing');
+    }
+
+    return $lead + ['exposed_ns' => $inclusive];
 }
 
 /** Candidate signals of a case: kind => exposed ns.
@@ -439,8 +481,17 @@ function readTrace($fp, float $minMs): array
                     }
                     break;
                 case 'G':
-                    if ($context !== null && $n === 4 && !isset($groups[$row[0]]) && isset(eventLayers()[$row[0]])) {
-                        [$calls, $exclusive, $inclusive] = ints(array_slice($row, 1));
+                    if ($case !== null && $context !== null && $n >= 4 && !isset($groups[$row[0]])) {
+                        $layer = eventLayers()[$row[0]] ?? null;
+                        if ($layer === null) {
+                            break;
+                        }
+                        [$calls, $exclusive, $inclusive] = ints(array_slice($row, 1, 3));
+                        if (isset(BOUNDARIES[$layer])) {
+                            $leads[$layer] = boundaryLead($layer, $calls, $inclusive, $case['wall'], array_slice($row, 4));
+                        } elseif ($n !== 4) {
+                            break;
+                        }
                         $groups[$row[0]] = compact('calls', 'exclusive', 'inclusive');
                         continue 2;
                     }
@@ -609,7 +660,13 @@ function human(array $doc): void
     echo "Investigate (overlapping exposure, not savings):\n";
     foreach (array_slice($top, 0, HUMAN_SIGNALS) as [$kind, $x]) {
         $site = $x['first_site'] ?? $x['first_nonfactory_hash_site'] ?? null;
-        printf("  %s %.3f s  %s::%s%s\n    %s\n", $kind, $x['exposed_ns'] / 1e9, $x['file'], $x['method'],
+        $counts = '';
+        if (isset(BOUNDARIES[$kind])) {
+            $label = $x['calls'] === 1 ? 'call' : 'calls';
+            $sweeps = $kind === 'redis' ? ", {$x['flush_or_keys_ops']} flush/keys" : '';
+            $counts = " ({$x['calls']} $label$sweeps)";
+        }
+        printf("  %s %.3f s%s  %s::%s%s\n    %s\n", $kind, $x['exposed_ns'] / 1e9, $counts, $x['file'], $x['method'],
             $site !== null ? " ($site)" : '', TIPS[$kind] ?? '');
     }
     if (count($top) > HUMAN_SIGNALS) {
