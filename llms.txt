@@ -1,15 +1,27 @@
 # Dawdle
 
-> Dawdle is an MIT-licensed local profiler for PHP functional tests. It shows which PHPUnit and Pest cases are slow and which framework operations explain the time.
+> Dawdle is an MIT-licensed local profiler for PHP functional tests. Think TestProf for PHP: find slow PHPUnit and Pest cases and see time spent on operations such as Laravel migrations and Symfony/Doctrine flushes. Read the terminal summary or use `dawdle/1` JSON for analysis by developers and coding agents.
 
-Dawdle runs serial tests on Linux with 64-bit PHP CLI 8.2–8.6. A small PHP extension is built locally with a C compiler and matching PHP headers. No telemetry or service is required. Only the main runner is observed; parallel and isolated workers are not traced. Database operation counts cover PDO only. Signals may overlap and are not estimates of guaranteed savings.
+Dawdle runs serial tests on Linux x86-64 with PHP CLI 8.2–8.6. A small PHP extension is built locally with a C compiler and matching PHP headers. No telemetry or service is required. Only the main runner is observed; parallel and isolated workers are not traced. Database operation counts cover PDO only.
+
+## Installation
+
+In the project's Linux test environment, install from [Packagist](https://packagist.org/packages/dawdle/dawdle) with `composer require --dev dawdle/dawdle`.
+
+## Coding agents
+
+- [Copy the agent prompt](https://dawdle.run/#agents): Preview or copy instructions for Claude Code, Codex or Cursor.
+- [JSON report](https://github.com/e-aleixandre/dawdle/blob/main/docs/report.md): The `dawdle/1` schema, attribution and limits.
+
+Run `vendor/bin/dawdle --format=json` followed directly by `vendor/bin/phpunit` or `vendor/bin/pest` and a representative test selection. Use one process with Xdebug, pcov and coverage off. Keep the report local. Read stdout and check `runner_exit`, `totals.invalid_tests` (excluded cases) and `totals.clipped_tests` (incomplete signals). Use `layers_ns` for exclusive time. Never sum inclusive `events` or overlapping signals. `exposed_ns` is not guaranteed savings.
+
+Check the source and propose one high-impact change at a time. Preserve assertions and isolation. With approval, compare repeated runs of the same tests before and after, without the profiler or coverage. Report median times and verify the same tests and assertions pass.
 
 ## Start here
 
-- [Quickstart and requirements](https://github.com/e-aleixandre/dawdle#first-run): Install from GitHub with Composer and profile a test selection.
+- [Quickstart and requirements](https://github.com/e-aleixandre/dawdle#first-run): Check the local toolchain and profile a test selection.
 - [Example profiles](https://dawdle.run/#profiles): Wallabag, Laravel.io, Kimai and CakePHP.
 - [Case studies](https://dawdle.run/#results): What changed and how the unprofiled results were measured.
-- [JSON report](https://github.com/e-aleixandre/dawdle/blob/main/docs/report.md): The dawdle/1 schema, attribution and limits.
 - [Benchmark method](https://github.com/e-aleixandre/dawdle/blob/main/bench/README.md): Measured overhead and methodology.
 
 ## Project

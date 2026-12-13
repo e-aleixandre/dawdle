@@ -53,3 +53,52 @@ select(0);
 selectHash();
 window.addEventListener('hashchange', selectHash);
 document.documentElement.classList.add('enhanced');
+
+const copy = document.querySelector('.copy');
+const label = copy.querySelector('span');
+const defaultLabel = label.textContent;
+const copyStatus = document.querySelector('.copy-status');
+const promptText = document.getElementById('agent-prompt');
+const preview = promptText.closest('details');
+let resetCopy;
+
+function copyWithTextarea() {
+  const field = document.createElement('textarea');
+  field.value = promptText.textContent;
+  field.readOnly = true;
+  field.style.cssText = 'position:fixed;top:0;left:0;opacity:0';
+  document.body.append(field);
+  field.select();
+  try {
+    return document.execCommand('copy');
+  } catch {
+    return false;
+  } finally {
+    field.remove();
+    copy.focus({preventScroll: true});
+  }
+}
+
+copy.hidden = false;
+copy.addEventListener('click', async () => {
+  let copied;
+  try {
+    await navigator.clipboard.writeText(promptText.textContent);
+    copied = true;
+  } catch {
+    copied = copyWithTextarea();
+  }
+  if (!copied) {
+    preview.open = true;
+    window.getSelection().selectAllChildren(promptText);
+  }
+  clearTimeout(resetCopy);
+  copy.classList.toggle('copied', copied);
+  label.textContent = copied ? 'Copied!' : 'Copy manually below';
+  copyStatus.textContent = label.textContent;
+  resetCopy = setTimeout(() => {
+    copy.classList.remove('copied');
+    label.textContent = defaultLabel;
+    copyStatus.textContent = '';
+  }, copied ? 2200 : 5000);
+});

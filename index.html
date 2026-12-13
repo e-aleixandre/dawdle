@@ -37,7 +37,7 @@
         "applicationCategory": "DeveloperApplication",
         "operatingSystem": "Linux",
         "softwareVersion": "0.1.0",
-        "softwareRequirements": "64-bit PHP 8.2–8.6 CLI, matching php-config, C compiler, serial PHPUnit or Pest",
+        "softwareRequirements": "Linux x86-64, PHP 8.2–8.6 CLI, matching php-config, C compiler, serial PHPUnit or Pest",
         "license": "https://opensource.org/license/mit/",
         "isAccessibleForFree": true,
         "offers": {
@@ -86,14 +86,14 @@
     <a class="brand" href="#top" aria-label="Dawdle home"><img src="assets/dawdle-siesta-logo-light.svg" width="964" height="240" alt="Dawdle"></a>
     <button class="menu" type="button" aria-controls="nav" aria-expanded="false" aria-label="Navigation menu"><svg class="icon" aria-hidden="true"><path d="M2 8H22M2 16H22"/></svg></button>
     <nav id="nav" aria-label="Main">
-      <a href="#profiles">Profiler</a><a href="#results">Case studies</a><a href="#ecosystem">Ecosystem</a><a class="status" href="#release"><span></span>Get Dawdle</a>
+      <a href="#profiles">Profiler</a><a href="#agents">AI agents</a><a href="#results">Case studies</a><a href="#ecosystem">Ecosystem</a><a class="status" href="#release"><span></span>Get Dawdle</a>
     </nav>
   </header>
   <main id="main">
     <section class="wrap hero" aria-labelledby="tagline">
       <div class="pitch">
         <h1 id="tagline">Find what's <em>dawdling</em><br> in your test suite.</h1>
-        <p>A local profiler for PHP functional tests.<br> See where PHPUnit and Pest spend their time.</p>
+        <p>A local PHP profiler for PHPUnit and Pest.<br> See what slows down Laravel and Symfony tests.</p>
         <div class="actions">
           <a class="cta" href="#profiles">Explore a profile <svg class="icon" aria-hidden="true"><use href="#arrow"/></svg></a>
           <a class="secondary" href="#results">See results <svg class="icon down" aria-hidden="true"><use href="#arrow"/></svg></a>
@@ -163,6 +163,28 @@
       </div>
       <div class="notes"><p>Top six layers from each profile. Times include test setup and teardown.</p><details><summary>About these runs</summary><p>These are formatted excerpts from real CLI reports. Each bar shows a layer’s share of time inside the selected test cases. “Other” includes application code and work outside the tracked layers. The highlighted signals can overlap; they aren’t estimates of time saved.</p></details></div>
     </section>
+    <section id="agents" class="wrap agents" aria-labelledby="agent-heading">
+      <div>
+        <p class="eyebrow"><svg aria-hidden="true" viewBox="0 0 42 36"><use href="#star" x="0" y="4" width="26" height="32"/><use href="#star" x="25" width="14" height="18"/></svg>AI agents</p>
+        <h2 id="agent-heading">Find one change worth making.</h2>
+        <p class="lead">Paste this prompt into Claude Code, Codex or Cursor to find a slow test, check the cause and measure one change without the profiler.</p>
+      </div>
+      <button type="button" class="copy" hidden>
+        <svg class="icon" aria-hidden="true"><rect x="8" y="8" width="13" height="13" rx="3"/><path d="M15 5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2"/></svg>
+        <span>Copy agent prompt</span>
+      </button>
+      <details>
+        <summary>Preview prompt</summary>
+        <p id="agent-prompt">Find one way to speed up this project's PHP tests. Keep the report local.
+
+1. In the Linux test environment, run <code>composer require --dev dawdle/dawdle</code> if Dawdle is missing. Profile a representative subset in one process, with Xdebug, pcov and coverage off. Run <code>vendor/bin/dawdle --format=json</code> followed directly by <code>vendor/bin/phpunit</code> or <code>vendor/bin/pest</code> and the test selection.
+
+2. Read <code>dawdle/1</code> from stdout. Check <code>runner_exit</code> for failures, <code>totals.invalid_tests</code> (excluded) and <code>totals.clipped_tests</code> (incomplete signals). Flag gaps before drawing conclusions. Use <code>layers_ns</code> for exclusive time. Never sum inclusive <code>events</code> or overlapping signals. <code>exposed_ns</code> is time to investigate, not guaranteed savings.
+
+3. Check the slowest cases against the source. Propose one high-impact change, citing the test and evidence. Preserve assertions and test isolation. Once approved, time the same tests repeatedly before and after the change, without the profiler or coverage. Compare medians and confirm the same tests and assertions pass.</p>
+      </details>
+      <span class="copy-status" role="status"></span>
+    </section>
     <section id="results" class="results">
       <div class="wrap">
         <p class="eyebrow">Case studies</p>
@@ -196,11 +218,11 @@
     </section>
     <section id="ecosystem" class="wrap ecosystem">
       <div><p class="eyebrow">Ecosystem</p><h2>Keep your test runner.</h2>
-        <p class="lead">A native C extension observes selected PHP calls while your tests run. A PHP analyzer turns those timings into a terminal report and local JSON.</p>
+        <p class="lead">Think TestProf for PHP. A native extension times operations like Laravel migrations and Doctrine flushes in Symfony. Read the terminal summary or explore the same timings in <code>dawdle/1</code> JSON, structured for you and your coding agent.</p>
       </div>
       <div class="compat">
         <h3>Tested with</h3><ul><li>PHPUnit 9–11</li><li>Pest 2–3</li><li>Symfony / Doctrine</li><li>Laravel / Eloquent</li><li>Mockery</li><li>CakePHP</li></ul>
-        <p>Linux, 64-bit PHP 8.2–8.6 CLI. Use NTS, or ZTS on PHP 8.6. Run tests serially: Dawdle profiles the main thread, not parallel workers or isolated processes.</p>
+        <p>Linux x86-64, PHP 8.2–8.6 CLI. Use NTS, or ZTS on PHP 8.6. Run tests serially: Dawdle profiles the main thread, not parallel workers or isolated processes.</p>
       </div>
     </section>
     <section class="wrap private">
@@ -209,7 +231,13 @@
     </section>
     <section id="release" class="release"><div class="wrap">
       <img alt="" src="assets/dawdle-siesta-mark-dark.svg" width="320" height="320" loading="lazy">
-      <div><p class="eyebrow">v0.1.0 · MIT license</p><h2><a href="https://github.com/e-aleixandre/dawdle">View on GitHub</a></h2><p>Install Dawdle with Composer, then run your usual PHPUnit or Pest command. <a href="https://github.com/e-aleixandre/dawdle#first-run">Follow the setup guide</a> or <a href="https://github.com/e-aleixandre/dawdle/releases/tag/v0.1.0">read the release notes</a>.</p></div>
+      <div>
+        <p class="eyebrow">v0.1.0 · MIT license</p>
+        <h2>Install with Composer</h2>
+        <code>composer require --dev dawdle/dawdle</code>
+        <p><a href="https://github.com/e-aleixandre/dawdle#first-run">Follow the setup guide</a> or <a href="#agents">get the agent prompt</a>.</p>
+        <p><a href="https://github.com/e-aleixandre/dawdle">GitHub</a> · <a href="https://packagist.org/packages/dawdle/dawdle">Packagist</a> · <a href="https://github.com/e-aleixandre/dawdle/releases/tag/v0.1.0">Release notes</a></p>
+      </div>
     </div></section>
   </main>
   <footer><div class="wrap"><a href="#top" aria-label="Dawdle home"><img src="assets/dawdle-siesta-logo-dark.svg" alt="Dawdle" width="964" height="240"></a><a href="#top">Back to top <svg class="icon up" aria-hidden="true"><use href="#arrow"/></svg></a></div></footer>
