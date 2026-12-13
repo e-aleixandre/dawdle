@@ -49,7 +49,7 @@ Use the tools together: narrow a suite to a few cases with Dawdle, then profile 
 
 ## A real run
 
-[Laravel.io](https://github.com/laravelio/laravel.io/tree/d523b64e153fb3cb08760c6b4cd16ff006f45e0b), PHP 8.2, Pest, SQLite. The [integration + HTTP selection](bench/README.md#method) passed 77 tests and 154 assertions. Terminal excerpt:
+[Laravel.io](https://github.com/laravelio/laravel.io/tree/d523b64e153fb3cb08760c6b4cd16ff006f45e0b), PHP 8.2, Pest, SQLite. The [integration + HTTP selection](https://github.com/e-aleixandre/dawdle/blob/main/bench/README.md#method) passed 77 tests and 154 assertions. Terminal excerpt:
 
 ```text
 Dawdle | 77 cases | 17.783 s in cases | 17.964 s runner | exit 0
@@ -71,7 +71,7 @@ Investigate (overlapping exposure, not savings):
 
 Database resets alone accounted for **4.770 s**. Before looking for slow application queries, check how often the test harness migrates the schema. Layers count time once; signals can overlap and are **not promised savings**. Try one change, then compare unprofiled runs with the same cases, assertions and isolation guarantees.
 
-[Measured overhead](bench/README.md) with a warm cache averaged +5.92% on Laravel.io and +7.75% on Spatie Activitylog. It reached +35.14% on 1,500 very short synthetic cases. These are measurements of specific builds and workloads, not a timing guarantee.
+[Measured overhead](https://github.com/e-aleixandre/dawdle/blob/main/bench/README.md) with a warm cache averaged +5.92% on Laravel.io and +7.75% on Spatie Activitylog. It reached +35.14% on 1,500 very short synthetic cases. These are measurements of specific builds and workloads, not a timing guarantee.
 
 ## CLI and CI
 

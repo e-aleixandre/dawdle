@@ -39,7 +39,7 @@ function validate(string $name, string $raw, int $tests): array
 
     $t = $r['totals'];
     ensure($t['tests'] === $tests, "$name: expected $tests cases, got {$t['tests']}");
-    ensure($t['invalid_tests'] === (in_array($name, ['RecoveryTest', 'IsolationTest'], true) ? 1 : 0), "$name: invalid cases");
+    ensure($t['invalid_tests'] === (in_array($name, ['RecoveryTest', 'IsolationTest', 'DepthTest'], true) ? 1 : 0), "$name: invalid cases");
     ensure($t['clipped_tests'] === 0, "$name: clipped cases");
     ensure(array_sum(array_column($r['files'], 'tests')) === $t['tests'], "$name: file inventory");
     foreach ([$t, ...array_values($r['files'])] as $v) {
@@ -70,6 +70,13 @@ function positive(array $t, array $events, string $name): void
 }
 
 $checks = [
+    'DepthTest' => static function (string $raw, string $name): void {
+        $r = validate($name, $raw, 1);
+        ensure($r['excluded'][0]['reason'] === 'depth', 'depth overflow reported');
+        ensure($r['slowest'][0]['method'] === 'testRecovered', 'case after overflow preserved');
+        exact($r['totals'], ['Setup' => 1, 'Sleep' => 1], $name);
+    },
+
     'IsolationTest' => static function (string $raw, string $name): void {
         $r = validate($name, $raw, 1);
         ensure($r['excluded'][0]['reason'] === 'process_isolation', 'isolated test reported');

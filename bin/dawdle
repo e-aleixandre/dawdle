@@ -10,6 +10,11 @@ while [ -L "$self" ]; do
 done
 base=$(CDPATH= cd -- "$(dirname -- "$self")/.." && pwd)
 
+# Help must work even when the binary being diagnosed is missing or malformed.
+for arg in "$@"; do
+    case $arg in --help|-h) exec cat "$base/src/help.txt" ;; esac
+done
+
 # Look only at Dawdle's own leading options; everything after belongs to the runner.
 php=${PHP_BINARY:-}
 want=

@@ -88,6 +88,7 @@ for p in tests bench .github .gitattributes; do
     test ! -e "$pkg/$p" || fail "installed package contains $p"
 done
 
+vendor/bin/dawdle --help --php /missing | grep -q -- '--min-ms' || fail 'installed help missing'
 so=$(vendor/bin/dawdle --build) || fail '--build failed'
 test -f "$so" || fail "--build did not print a module path: $so"
 case "$so" in "$tmp/cache dir"/dawdle/*.so) ;; *) fail "module outside the private cache: $so" ;; esac

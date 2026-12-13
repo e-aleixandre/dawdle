@@ -12,24 +12,6 @@ require __DIR__ . '/build.php';
 require __DIR__ . '/report.php';
 
 const VERSION = '0.1.0';
-const USAGE = <<<'HELP'
-Dawdle — Find what's dawdling in your test suite
-
-  dawdle [options] vendor/bin/phpunit [runner arguments...]
-  dawdle [options] vendor/bin/pest [runner arguments...]
-
-  --format human|json   Print a summary (default) or only JSON to stdout
-  --out PATH            Also save a new JSON file; never overwrite
-  --min-ms NUMBER       Minimum exposure per finding in ms (default 10)
-  --php PATH            PHP binary for Dawdle and the runner (default: $PHP_BINARY, then php)
-  --build               Build or validate the native module, then exit
-  --version             Print the version
-  --help                Show this help
-
-Put Dawdle options before the PHP runner. --help and --version are global.
-JSON mode sends runner output to stderr. Use a serial runner: no --parallel,
-paratest, `artisan test` or process isolation.
-HELP;
 
 /**
  * Leading Dawdle options only; the first non-option is the runner.
@@ -199,11 +181,11 @@ function supportedVersion(int $version): bool
 function run(array $args): int
 {
     if (!$args) {
-        echo USAGE, "\n";
+        readfile(__DIR__ . '/help.txt');
         return 2;
     }
     if (in_array('--help', $args, true) || in_array('-h', $args, true)) {
-        echo USAGE, "\n";
+        readfile(__DIR__ . '/help.txt');
         return 0;
     }
     if (in_array('--version', $args, true)) {

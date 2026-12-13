@@ -23,12 +23,13 @@ test "$(CC=not-a-compiler bin/dawdle --build)" = "$first"
 cp -R ext "$tmp/ext"
 (
     cd "$tmp/ext"
+    trap 'rc=$?; if [ "$rc" != 0 ]; then cat "$tmp"/*.log >&2; fi' EXIT
     phpize >"$tmp/phpize.log"
     ./configure --enable-dawdle --with-php-config="${PHP_CONFIG:-php-config}" >"$tmp/configure.log"
     make -j2 >"$tmp/make.log"
     NO_INTERACTION=1 REPORT_EXIT_STATUS=1 make test TESTS=tests/inactive.phpt >"$tmp/phpt.log"
     php -n -d extension="$tmp/ext/modules/dawdle.so" -r 'exit(phpversion("dawdle")==="0.1.0" ? 0 : 1);'
-) || { cat "$tmp"/*.log >&2; exit 1; }
+)
 DAWDLE_PIPE=123456 php -n -d "extension=$first" -r 'exit(extension_loaded("dawdle") ? 0 : 1);'
 # The controller may choose a different inherited descriptor.
 DAWDLE_PIPE=7 php -n -d "extension=$first" -r 'exit(0);' 7>&1 | grep -Fxq END
@@ -38,7 +39,7 @@ sh ../../cli.sh "$tmp"
 for suite in orm modern; do
     cd "$root/tests/projects/$suite"
     case $suite in
-        orm) tests='RecoveryTest ObservationTest AdapterTest ToolsTest KernelTest' ;;
+        orm) tests='RecoveryTest DepthTest ObservationTest AdapterTest ToolsTest KernelTest' ;;
         modern) tests='IsolationTest EcosystemTest LazyDatabaseTest CakeOrmTest PestFileTest' ;;
     esac
     for test in $tests; do

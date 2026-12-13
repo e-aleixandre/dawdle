@@ -42,6 +42,10 @@ printf '%s\n' '<?php exit(23);' >"$out/error.php"
 expect 23 "$cli" "$out/error.php"
 
 # --help/--version anywhere among Dawdle's own options, even with a runner or bad values after.
+expect 0 "$cli" --php --help /usr/bin/php vendor/bin/phpunit
+expect 0 "$cli" --help --php /missing
+expect 0 env PHP_BINARY=/missing "$cli" vendor/bin/phpunit --help
+grep -q -- '--min-ms' "$out/stdout"
 expect 0 "$cli" --help vendor/bin/phpunit
 grep -q -- '--php' "$out/stdout"
 expect 0 "$cli" --format json -h no-such-runner
