@@ -24,7 +24,7 @@
 - `min_ms`: inclusive minimum for **all** signals (default 10). Zero includes any positive exposure. `signals` and `files` are objects even when empty.
 - `totals.tests` counts valid cases. `totals.invalid_tests` counts excluded cases. Their sum is the number of observed case invocations. `excluded` contains the first ten as `case_index`, `file`, `method` and `reason` (`fiber`, `stack`, `depth`, `aborted` or `process_isolation`). Excluded cases contribute no timing or signal data. With no valid cases, totals contain only the basic counts, wall time and empty layers. A missing footer or malformed stream is an error, not a partial report.
 - `slowest` lists up to ten valid cases by `wall_ns` descending. Indices are 1-based in execution order **including exclusions**, so repeated invocations remain distinguishable without exporting dataset values.
-- `scope`: only the parent process is measured.
+- `scope`: `TestCase::run` in one serial runner. For `php artisan test`, this is the PHPUnit or Pest child, not Artisan. `runner_ns` and `runner_exit` still describe the entire Artisan command.
 - `files`: keyed by path relative to the working directory (using `../` for external paths), sorted by `wall_ns` descending.
 - `totals` and each `files` entry share these valid-case metrics. Sums, except the
   `*peak*` values, which are maxima:
@@ -72,7 +72,7 @@ descending (ties keep trace order). Entries have `file`, `method`, `case_index`
   covers all factory PDO time and does not prove N+1.
 - A clipped case (`clipped_tests > 0`) hit a counter limit: its growth and
   factory read signals are excluded and the terminal prints a warning.
-- Only the parent process is measured; only selected waits and spawn calls appear as `process` time, not child execution traces.
+- Subprocesses started by tests are not profiled; only selected waits and spawn calls appear as `process` time, not child execution traces.
 - Signal storage is bounded: only the best 10 entries per kind are kept; metrics are
   aggregated per file while reading, in a single pass.
 - Paths are reported relative to the working directory. Reports contain no SQL

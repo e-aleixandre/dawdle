@@ -1,6 +1,6 @@
 # Contributing to Dawdle
 
-Use a Linux checkout with a supported PHP CLI, matching `phpize` and `php-config`, Composer 2, Git, unzip, a C compiler, autoconf and make. The integration projects need DOM/XML, SimpleXML, XMLWriter, intl, mbstring, PDO SQLite, SQLite3 and Argon2id support. See [the workflow](https://github.com/e-aleixandre/dawdle/blob/main/.github/workflows/ci.yml) for the exact build.
+Use Linux or native Apple Silicon with a supported PHP CLI, matching `phpize` and `php-config`, Composer 2, Git, unzip, a C compiler, autoconf and make. The integration projects need DOM/XML, SimpleXML, XMLWriter, intl, mbstring, PDO SQLite, SQLite3 and Argon2id support. See [the workflow](https://github.com/e-aleixandre/dawdle/blob/main/.github/workflows/ci.yml) for the exact build.
 
 ```sh
 composer validate --strict --no-check-lock
@@ -12,7 +12,7 @@ DAWDLE_DIST_WORKTREE=1 composer test:dist
 php bench/verify.php
 ```
 
-`tests/install.sh` keeps PHPUnit 9 and Pest/PHPUnit 11 in separate Composer projects. On PHP 8.6 it uses a disposable lock with the compatible Diactoros version. The suite exercises the compiler, `phpize`, an inactive-module smoke test, real runner exit codes, case isolation, and database and framework adapters. `composer test:dist` without the environment override tests **HEAD**, not uncommitted changes. It creates a clean project, installs a local ZIP through Composer and runs the installed CLI against real PHPUnit. Do not commit generated modules, vendor trees, cache files or reports.
+`tests/install.sh` keeps PHPUnit 9 and Pest/PHPUnit 11 in separate Composer projects. On PHP 8.6 it uses a disposable lock with the compatible Diactoros version. The suite exercises the compiler, `phpize`, an inactive-module smoke test, real runner exit codes, case isolation, and database and framework adapters. `tests/artisan.sh` runs Laravel and Collision first with Pest, then with PHPUnit alone using an offline Composer project assembled from the installed packages. `composer test:dist` without the environment override tests **HEAD**, not uncommitted changes. It creates a clean project, installs a local ZIP through Composer and runs the installed CLI against real PHPUnit. Do not commit generated modules, vendor trees, cache files or reports.
 
 ## Adding an observation
 

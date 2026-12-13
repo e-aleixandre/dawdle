@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- Profile serial `php artisan test` through Laravel Collision, keeping the command’s exit code and JSON output separate from runner logs.
+- Add a local Apple Silicon module build and native CI jobs for macOS and Linux ARM64. Native runner verification is pending.
+- Add a copyable workflow for coding agents and simplify installation via Packagist.
+
 ## v0.1.0 — 2026-12-13
 
 - Profile serial PHPUnit and Pest cases locally with a native PHP CLI observer on Linux, PHP 8.2–8.6.

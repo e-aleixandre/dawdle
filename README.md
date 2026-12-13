@@ -9,33 +9,69 @@
 
 Dawdle shows **which tests are slow and what they spent time doing**. Did a factory hash 200 passwords? Did every test rerun migrations? Was the slowest database test actually waiting on `sleep()`?
 
-Run **serial PHPUnit or Pest** on **Linux, 64-bit PHP CLI 8.2–8.6**. On macOS or Windows, run inside your Linux test container. No service, telemetry, test annotations or permanent PHP configuration.
+Run **serial PHPUnit or Pest** with **64-bit PHP CLI 8.2–8.6**. See [compatibility](#compatibility-and-scope) for Linux, Apple Silicon and Laravel’s `php artisan test`. No service, telemetry, test annotations or permanent PHP configuration.
 
 [Examples](https://dawdle.run) · [GitHub](https://github.com/e-aleixandre/dawdle) · [Report fields](docs/report.md) · [MIT](LICENSE)
 
 ## First run
 
-On first use, Dawdle compiles [one C file](ext/dawdle.c) (about 830 lines) with your compiler and PHP headers. It checks the module, caches it in `~/.cache/dawdle` or `$XDG_CACHE_HOME/dawdle`, and loads it for the test process with `-d extension=…`. No `php.ini` edits. Composer installation itself does not compile or download a binary.
-
-Install **inside the environment running your tests**, with Composer 2. To install v0.1.0 directly from GitHub, configure the VCS repository first:
+Install the development dependency from Packagist **where your tests run**, using Composer 2:
 
 ```sh
-composer config repositories.dawdle vcs https://github.com/e-aleixandre/dawdle
-composer require --dev dawdle/dawdle:0.1.0
+composer require --dev dawdle/dawdle
 vendor/bin/dawdle vendor/bin/phpunit --filter Checkout
 # Or:
 vendor/bin/dawdle vendor/bin/pest tests/Feature
 ```
 
-For projects using a Composer repository that provides stable versions, use `composer require --dev dawdle/dawdle` instead. To run directly from a source checkout, use its `bin/dawdle` in place of `vendor/bin/dawdle`.
+**New in this checkout, not in v0.1.0:** serial Laravel tests and native ARM64 builds (ARM64 CI confirmation pending). If you installed v0.1.0, substitute the checkout's `bin/dawdle` for `vendor/bin/dawdle` below and run from your Laravel app directory.
+
+```sh
+vendor/bin/dawdle php artisan test --filter Checkout
+vendor/bin/dawdle --format=json php artisan test tests/Feature
+```
+
+On first use, Dawdle compiles [one C file](ext/dawdle.c) locally and checks that PHP can load it. The private cache is `$XDG_CACHE_HOME/dawdle` if set, otherwise `~/.cache/dawdle` on Linux or `~/Library/Caches/dawdle` on macOS. No permanent PHP configuration or precompiled module downloads.
 
 You need `cc` and `php-config` matching the CLI. If they're missing:
 
 | Test environment | Toolchain |
 | --- | --- |
-| Debian / Ubuntu with distro PHP | `apt-get install build-essential php8.4-dev` (substitute your PHP version) |
+| Debian / Ubuntu with distro PHP (x86-64 or ARM64) | `apt-get install build-essential php8.4-dev` (substitute your PHP version) |
+| macOS Apple Silicon (native ARM64) | Install Xcode Command Line Tools (`xcode-select --install`) and Homebrew PHP (`brew install php`). Use the `php` and `php-config` from the same installation. |
 | Official `php:*-cli-alpine` image | `apk add --no-cache $PHPIZE_DEPS` |
 | Laravel Sail | `./vendor/bin/sail root-shell`, then `apt-get update && apt-get install -y build-essential php8.4-dev` with the container's PHP minor. Put this in your development image to keep it across rebuilds. |
+
+## Using Dawdle with AI coding agents
+
+Paste this into Claude Code, Codex or Cursor. Use a local session that can keep test output private.
+
+```text
+Speed up one test safely. Ask before
+installing Dawdle:
+composer require --dev dawdle/dawdle
+
+Run serially with our usual filters:
+vendor/bin/dawdle --format=json vendor/bin/phpunit
+Or replace vendor/bin/phpunit with
+vendor/bin/pest or php artisan test
+if supported. Keep all data local.
+
+Require dawdle/1 JSON on stdout and
+runner_exit 0. Check case count,
+totals.invalid_tests and
+totals.clipped_tests. Flag failures
+or partial data. Inspect slowest,
+totals.layers_ns and signals. Never
+sum inclusive events or signals.
+exposed_ns is not guaranteed savings.
+
+Time several runs WITHOUT Dawdle.
+Make one change and repeat WITHOUT
+profiling. Preserve cases, assertions
+and isolation. Report medians and
+counts before and after.
+```
 
 ## Why Dawdle instead of Xdebug / Blackfire?
 
@@ -97,28 +133,33 @@ The runner keeps its exit status. Invalid options, setup errors, empty selection
 
 ## Compatibility and scope
 
-| Component | Tested configurations |
+| Component | Configurations and verification |
 | --- | --- |
-| Runtime | Linux x86-64, PHP CLI 8.2, 8.3, 8.4, 8.5 (NTS) and 8.6 (official ZTS CLI, main thread only) |
+| Linux x86-64 | PHP CLI 8.2, 8.3, 8.4, 8.5 (NTS) and 8.6 (official ZTS CLI, main thread only) |
+| Linux ARM64 (`aarch64`) | Native PHP 8.4 CI job configured; not yet confirmed on the ARM runner. |
+| macOS Apple Silicon (`arm64`) | Native Homebrew PHP 8.4 CI job configured; not yet confirmed on macOS. No Intel or Rosetta support. |
+| `php artisan test` | Verified on Linux x86-64 with Laravel 12, Collision 8.9, Symfony Process 7.4 and both PHPUnit 11.5 and Pest 3.8. |
 | Test runners | PHPUnit 9.6 and 11.5, Pest 3.8 in CI; PHPUnit 10.5 and Pest 2.30 in the Laravel.io example |
 | Frameworks | Laravel 12 / Eloquent, Symfony 6.4 / Doctrine ORM 2.20, CakePHP 5.4. The example uses Laravel 10. |
 | Other integrations | PDO, Mockery, Prophecy, Faker, Foundry, Alice, Data Fixtures, password hashing, explicit waits, garbage collection and autoloading |
 
 - `runner_ns` includes startup, bootstrap and suite work. Case time covers `TestCase::run` including setup and teardown. Providers, class setup and `beforeAll` can run outside cases. Unobserved code belongs to its nearest observed parent.
-- Only the serial runner is measured. Use the PHP entry point directly instead of ParaTest, `--parallel`, `php artisan test` or process isolation. No web SAPIs or worker threads.
+- Only the serial test process is measured. No ParaTest, `--parallel`, `-p`, `--processes`, `--process-isolation`, web SAPIs or worker threads.
+- For Artisan, `runner_ns` includes Artisan startup, but only its PHPUnit or Pest child contributes cases. JSON mode adds `--without-tty` so runner output goes to stderr. If a custom command or older Symfony Process uses a shell instead of Collision's standard argument array, run `vendor/bin/phpunit` or `vendor/bin/pest` directly.
 - A Fiber switch, stack mismatch, excessive observed nesting or detected isolated test excludes **that case**. The report lists the count and up to ten examples; valid neighbors stay in the totals. Each invocation has an index, not a dataset value.
 - SQL counts are **PDO only**. Native `mysqli`, `pgsql`, `sqlite3` and other drivers are not counted. Template matching uses in-memory hashes, so collisions are possible. A repeated SELECT is a lead, not proof of N+1.
 - Disable Xdebug, pcov and coverage when measuring. See the [version policy](SECURITY.md#supported-versions) before trying newer runtimes.
 
 ## Local by design
 
-Dawdle makes **no network requests**. The extension streams measurements through an anonymous pipe. There is no raw trace file. Reports omit SQL, SQL hashes, parameters, passwords, dataset values and environment contents. Paths, class or method names and Pest descriptions encoded as methods can still be sensitive. Review reports before sharing. Your test process is not sandboxed; its own output, network traffic and side effects are unchanged.
+Dawdle makes **no network requests**. The extension streams measurements through an anonymous pipe. For Artisan, a temporary private `.ini` loads the extension across the launch; only the test runner writes the trace. There is no raw trace file. Reports omit SQL, SQL hashes, parameters, passwords, dataset values and environment contents. Paths, class or method names and Pest descriptions encoded as methods can still be sensitive. Review reports before sharing. Your test process is not sandboxed; its own output, network traffic and side effects are unchanged.
 
 ## Build and troubleshooting
 
 - Compare `php -v` and `php-config --vernum`. Set `PHP_CONFIG=/path/to/php-config` to override detection. `CC` accepts one compiler executable, not shell flags.
+- On Apple Silicon, check `uname -m` and `php -r 'echo php_uname("m");'` for `arm64`. If Laravel Herd lacks matching development headers, use a Homebrew CLI compatible with your app: `vendor/bin/dawdle --php "$(brew --prefix php)/bin/php" --build`. Use the same `--php` when running tests. On Windows or Intel Macs use a Linux test container.
 - Use a private, executable cache directory. If no private cache is available, Dawdle builds in a temporary directory for the run. On `noexec` mounts choose another `XDG_CACHE_HOME` or `TMPDIR`.
 - For a manual build, copy `ext/` and run `phpize && ./configure --enable-dawdle && make`. Set `DAWDLE_SO=/absolute/path/to/modules/dawdle.so` only for a trusted module built for this PHP ABI. No `make install` is needed. This is a Composer library, not a PIE package or PHAR.
-- To uninstall, remove the development dependency and any VCS repository entry you added, then optionally delete Dawdle's cache directory.
+- To uninstall, remove the development dependency, then optionally delete Dawdle's cache directory.
 
 [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md) · [Changelog](CHANGELOG.md) · [MIT license](LICENSE)
