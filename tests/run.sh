@@ -30,7 +30,7 @@ cp -R ext "$tmp/ext"
     ./configure --enable-dawdle --with-php-config="${PHP_CONFIG:-php-config}" >"$tmp/configure.log"
     make -j2 CFLAGS="-O3 -Wall -Wextra -Werror" >"$tmp/make.log"
     NO_INTERACTION=1 REPORT_EXIT_STATUS=1 make test TESTS=tests/inactive.phpt >"$tmp/phpt.log"
-    php -n -d extension="$tmp/ext/modules/dawdle.so" -r 'exit(phpversion("dawdle")==="0.1.0" ? 0 : 1);'
+    php -n -d extension="$tmp/ext/modules/dawdle.so" -r 'exit(phpversion("dawdle")==="0.2.0" ? 0 : 1);'
 )
 DAWDLE_PIPE=123456 php -n -d "extension=$first" -r 'exit(extension_loaded("dawdle") ? 0 : 1);'
 # The controller may choose a different inherited descriptor.

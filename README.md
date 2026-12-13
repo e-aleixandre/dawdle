@@ -24,7 +24,7 @@ vendor/bin/dawdle vendor/bin/phpunit --filter Checkout
 vendor/bin/dawdle vendor/bin/pest tests/Feature
 ```
 
-**Unreleased (not in v0.1.0):** parallel runners, `php artisan test`, [`dawdle merge`](docs/merge.md), native ARM64 CI coverage, [application read and factory diagnostics](docs/report.md#signals) and [`dawdle diff`](docs/diff.md). To try these features before release, run `/path/to/checkout/bin/dawdle` instead of `vendor/bin/dawdle` from your project directory.
+**New in v0.2.0:** parallel runners, `php artisan test`, [`dawdle merge`](docs/merge.md), native ARM64 CI coverage, [application read and factory diagnostics](docs/report.md#signals) and [`dawdle diff`](docs/diff.md).
 
 ```sh
 vendor/bin/dawdle php artisan test --filter Checkout

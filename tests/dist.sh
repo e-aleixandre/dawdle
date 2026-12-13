@@ -40,7 +40,7 @@ else
     git rev-parse --verify --quiet "$treeish^{tree}" >/dev/null || fail "cannot resolve $treeish (no commit yet? use DAWDLE_DIST_WORKTREE=1)"
 fi
 
-version=0.1.0
+version=0.2.0
 mkdir "$tmp/dist" "$tmp/home dir" "$tmp/composer-home" "$tmp/composer-cache"
 zip="$tmp/dist/dawdle-$version.zip"
 git archive --format=zip -o "$zip" "$treeish"

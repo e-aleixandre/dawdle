@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## [0.2.0] - 2026-12-13
 
 - Include PHPUnit `#[Before]` and `#[After]` hooks in setup and teardown. Count `PDO::prepare` in stall timings and `total_sql_ops` without increasing `sql_ops`.
 - Profile ParaTest, Pest and Artisan parallel runs and explicit PHPUnit process isolation with private per-worker traces. Count observed workers, reject incomplete traces, and keep the anonymous pipe for serial runs.
