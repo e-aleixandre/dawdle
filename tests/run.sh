@@ -34,6 +34,7 @@ DAWDLE_PIPE=123456 php -n -d "extension=$first" -r 'exit(extension_loaded("dawdl
 # The controller may choose a different inherited descriptor.
 DAWDLE_PIPE=7 php -n -d "extension=$first" -r 'exit(0);' 7>&1 | grep -Fxq END
 echo 'OK: compiler, reusable private cache, phpize, pipe validation'
+sh tests/artisan.sh "$tmp"
 cd "$root/tests/projects/orm"
 sh ../../cli.sh "$tmp"
 for suite in orm modern; do

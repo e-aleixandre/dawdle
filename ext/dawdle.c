@@ -4,6 +4,7 @@
 #endif
 #include "php_dawdle.h"
 #include "SAPI.h"
+#include "php_ini.h"
 #include "ext/standard/info.h"
 #include <limits.h>
 #include <errno.h>
@@ -747,6 +748,75 @@ static int collect(void)
     leave(NULL, NULL);
     return n;
 }
+
+/* Collision starts [PHP_BINARY, runner, ...] via Symfony Process. Keep the
+ * writer close-on-exec for everything else, including bootstrap helpers.
+ * Artisan never installs case observers or writes a footer. */
+ZEND_TLS int relay_fd = -1;
+ZEND_TLS zend_execute_data *handoff;
+
+static void before_spawn(zend_execute_data *e)
+{
+    if (relay_fd < 0 || handoff || getpid() != owner || !ZEND_CALL_NUM_ARGS(e))
+        return;
+    zval *command = ZEND_CALL_ARG(e, 1);
+    if (Z_TYPE_P(command) != IS_ARRAY)
+        return;
+    zval *php = zend_hash_index_find(Z_ARRVAL_P(command), 0);
+    zval *script = zend_hash_index_find(Z_ARRVAL_P(command), 1);
+    if (!php || Z_TYPE_P(php) != IS_STRING || !PG(php_binary) || strcmp(Z_STRVAL_P(php), PG(php_binary)) ||
+        !script || Z_TYPE_P(script) != IS_STRING)
+        return;
+    if ((zend_string_equals_literal(Z_STR_P(script), "vendor/phpunit/phpunit/phpunit") ||
+         zend_string_equals_literal(Z_STR_P(script), "vendor/pestphp/pest/bin/pest")) &&
+        fcntl(relay_fd, F_SETFD, 0) == 0)
+        handoff = e;
+}
+
+static void after_spawn(zend_execute_data *e, zval *value)
+{
+    (void)value;
+    if (handoff == e) {
+        close(relay_fd);
+        relay_fd = -1;
+        handoff = NULL;
+    }
+}
+
+static zend_observer_fcall_handlers relay(zend_execute_data *e)
+{
+    zend_function *f = e->func;
+    if (!f->common.scope && f->common.function_name && IS("proc_open"))
+        return (zend_observer_fcall_handlers){before_spawn, after_spawn};
+    NIL;
+}
+
+/* A helper can have its own pipe at the same descriptor number. Match the
+ * original writer, not merely its number, before touching any child FD. */
+static int artisan_endpoint(int fd, int parent)
+{
+    struct stat status;
+    char id[64] = "";
+    if (fd >= 3 && fstat(fd, &status) == 0 && S_ISFIFO(status.st_mode))
+        snprintf(id, sizeof id, "%llu:%llu", (unsigned long long)status.st_dev, (unsigned long long)status.st_ino);
+    if (parent)
+        return *id && setenv("DAWDLE_PIPE_ID", id, 1) == 0;
+
+    const char *expected = getenv("DAWDLE_PIPE_ID");
+    int match = *id && expected && !strcmp(id, expected);
+    /* Restore the scan list before PHP populates $_SERVER and $_ENV. */
+    const char *original = getenv("DAWDLE_ORIGINAL_SCAN");
+    if (original)
+        setenv("PHP_INI_SCAN_DIR", original, 1);
+    else
+        unsetenv("PHP_INI_SCAN_DIR");
+    unsetenv("DAWDLE_ORIGINAL_SCAN");
+    unsetenv("DAWDLE_MODULE");
+    unsetenv("DAWDLE_PIPE_ID");
+    unsetenv("DAWDLE_PIPE");
+    return match;
+}
+
 /* Validate the controller endpoint before installing any hooks. A stray env
  * variable must not prevent an otherwise unrelated PHP CLI from starting. */
 PHP_MINIT_FUNCTION(dawdle)
@@ -757,14 +827,26 @@ PHP_MINIT_FUNCTION(dawdle)
     if (!pipe || strcmp(sapi_module.name, "cli") || !*pipe || pipe[strspn(pipe, "0123456789")])
         return SUCCESS;
     long fd = strtol(pipe, NULL, 10);
+    if (fd < 3 || fd > INT_MAX)
+        return SUCCESS;
+    zend_long artisan = 0;
     struct stat status;
-    if (fd < 3 || fd > INT_MAX || fstat((int)fd, &status) != 0 || !S_ISFIFO(status.st_mode))
+    if (getenv("DAWDLE_MODULE")) {
+        cfg_get_long("dawdle.artisan", &artisan);
+        if (!artisan_endpoint((int)fd, artisan != 0))
+            return SUCCESS;
+    } else if (fstat((int)fd, &status) != 0 || !S_ISFIFO(status.st_mode))
         return SUCCESS;
     int flags = fcntl((int)fd, F_GETFL);
     if (flags < 0 || (flags & O_ACCMODE) != O_WRONLY || fcntl((int)fd, F_SETFD, FD_CLOEXEC) < 0)
         return SUCCESS;
-    trace_fd = (int)fd;
     owner = getpid();
+    if (artisan) {
+        relay_fd = (int)fd;
+        zend_observer_fcall_register(relay);
+        return SUCCESS;
+    }
+    trace_fd = (int)fd;
     unsetenv("DAWDLE_PIPE");
     zend_observer_fcall_register(init);
     zend_observer_fiber_switch_register(switch_fiber);
@@ -786,6 +868,10 @@ PHP_RSHUTDOWN_FUNCTION(dawdle)
 {
     (void)type;
     (void)module_number;
+    if (relay_fd >= 0) {
+        close(relay_fd);
+        relay_fd = -1;
+    }
     if (trace_fd >= 0) {
         if (getpid() == owner) {
             if (in_test) {

@@ -1,0 +1,82 @@
+#!/bin/sh
+# Collision discovers Pest through Composer; test both branches of its real command.
+set -eu
+out=$1
+vendor=$PWD/tests/projects/modern/vendor
+app=$out/artisan-app
+cp -R tests/fixtures/artisan "$app"
+cd "$app"
+mkdir -p bootstrap/cache storage/logs
+ln -s "$vendor" vendor
+
+run() {
+    want=$1; shift
+    rc=0
+    "$@" >"$out/stdout" 2>"$out/stderr" </dev/null || rc=$?
+    if [ "$rc" != "$want" ]; then
+        cat "$out/stderr" "$out/stdout" >&2
+        echo "Expected exit $want, got $rc: $*" >&2
+        exit 1
+    fi
+}
+
+# One complete JSON document; an extra footer, runner banner or unfiltered case fails.
+check() {
+    php -n -r '
+        $j = json_decode(file_get_contents($argv[1]), flags: JSON_THROW_ON_ERROR);
+        $t = $j->totals;
+        exit($j->schema === "dawdle/1" && $j->runner_exit === (int) $argv[2]
+            && $t->tests === (int) $argv[3] && !$t->invalid_tests && !$t->clipped_tests
+            && $t->wall_ns > 0 && array_sum((array) $t->layers_ns) === $t->wall_ns
+            && ($argv[4] === "pest" ? $t->pest_tests === $t->tests : $j->slowest[0]->method === $argv[4])
+            ? 0 : 1);' "$out/stdout" "$@"
+}
+
+classic() {
+    run 0 php artisan test --without-tty --no-ansi --filter testClassicPasses
+    grep -q '1 passed' "$out/stdout"
+    run 1 php artisan test --without-tty --no-ansi --filter testClassicFails
+    run 0 env ARTISAN_HELPER=1 "$cli" --format=json php artisan test --filter testClassicPasses
+    check 0 1 testClassicPasses
+    grep -q 'passed' "$out/stderr"
+    run 1 "$cli" --format json php artisan test --without-tty --no-ansi --filter testClassicFails
+    check 1 1 testClassicFails
+    grep -q 'failed' "$out/stderr"
+    run 0 "$cli" php artisan test --filter testClassicPasses --without-tty --no-ansi
+    grep -q '^Dawdle | 1 case |' "$out/stdout"
+    grep -q 'ClassicTest.php::testClassicPasses' "$out/stdout"
+}
+
+cli=vendor/bin/dawdle
+for flag in --parallel -p -vp --processes=2 --process-isolation; do
+    run 2 env ARTISAN_BOOT_MARK="$out/booted" "$cli" php artisan test "$flag"
+    test ! -e "$out/booted"
+done
+classic
+run 0 "$cli" --format=json php artisan test -ddisplay_errors=1 --filter 'runs a Pest dataset'
+check 0 2 pest
+mkdir "$out/custom ini"
+echo 'precision=13' >"$out/custom ini/custom.ini"
+scan="${PHP_INI_SCAN_DIR-}:$out/custom ini"
+run 0 env PHP_INI_SCAN_DIR="$scan" EXPECTED_SCAN="$scan" "$cli" --format=json php artisan test --filter testGrandchildIsClean
+check 0 1 testGrandchildIsClean
+echo 'OK: Laravel artisan test (Collision + Pest, filters, failure, JSON, FD handoff and worker rejection)'
+
+# Assemble a PHPUnit-only app offline using the same installed versions. Copy
+# packages so PHPUnit's __DIR__-relative autoloader cannot pick up Pest.
+rm vendor tests/PestStyleTest.php bootstrap/cache/*.php
+php -n -r '
+    $packages = json_decode(file_get_contents($argv[1]."/composer/installed.json"), true, flags: JSON_THROW_ON_ERROR);
+    $versions = array_column($packages["packages"], "version", "name");
+    echo json_encode([
+        "repositories" => [
+            ["type" => "path", "url" => $argv[1]."/*/*", "options" => ["versions" => $versions, "symlink" => false]],
+            ["packagist.org" => false],
+        ],
+        "require" => array_intersect_key($versions, array_flip(["laravel/framework", "nunomaduro/collision", "phpunit/phpunit"])),
+    ], JSON_THROW_ON_ERROR);' "$vendor" >composer.json
+run 0 env COMPOSER_DISABLE_NETWORK=1 composer install --no-scripts --no-plugins --no-interaction --no-progress
+test ! -e vendor/pestphp/pest
+cli=$vendor/bin/dawdle
+classic
+echo 'OK: Laravel artisan test (Collision + PHPUnit)'

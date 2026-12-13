@@ -1,0 +1,24 @@
+#!/usr/bin/env php
+<?php
+
+declare(strict_types=1);
+
+use Illuminate\Foundation\Application;
+use Symfony\Component\Console\Input\ArgvInput;
+
+if (getenv('ARTISAN_BOOT_MARK')) {
+    file_put_contents(getenv('ARTISAN_BOOT_MARK'), 'started');
+}
+require __DIR__ . '/vendor/autoload.php';
+
+// A bootstrap helper may have an unrelated writer at the same FD number.
+if (getenv('ARTISAN_HELPER')) {
+    $helper = proc_open([PHP_BINARY, '-r', 'fwrite(fopen("php://fd/3", "w"), "helper");'],
+        [STDIN, STDOUT, STDERR, ['pipe', 'w']], $pipes);
+    if (stream_get_contents($pipes[3]) !== 'helper' || proc_close($helper) !== 0) {
+        throw new RuntimeException('Contaminated helper pipe');
+    }
+}
+
+$app = Application::configure(basePath: __DIR__)->withExceptions()->create();
+exit($app->handleCommand(new ArgvInput()));

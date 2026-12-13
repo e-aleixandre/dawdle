@@ -60,7 +60,7 @@ expect 2 "$cli"
 expect 2 "$cli" php vendor/bin/phpunit
 grep -q 'Drop the leading php' "$out/stderr"
 expect 2 "$cli" php artisan test
-grep -q 'php artisan test' "$out/stderr"
+grep -q 'readable PHP runner' "$out/stderr"
 expect 2 "$cli" vendor/bin/paratest
 grep -q ParaTest "$out/stderr"
 expect 2 "$cli" --parallel
@@ -72,12 +72,18 @@ cp "$out/mark.php" "$out/paratest"
 cp "$out/mark.php" "$out/artisan"
 rm -f "$out/marker"
 for bad in "$out/mark.php --parallel" "$out/mark.php -p" "$out/mark.php --processes=2" "$out/mark.php --process-isolation" \
-    "$out/paratest" "$out/artisan test"; do
+    "$out/paratest" "$out/artisan test --parallel" "php $out/artisan test -p" "php $out/artisan test -vp" \
+    "php $out/artisan test --processes=2" "php $out/artisan test --process-isolation" "php $out/artisan test -- --parallel"; do
     # shellcheck disable=SC2086
     expect 2 env DAWDLE_MARK="$out/marker" "$cli" $bad
-    grep -Eq 'serial|process isolation|own child process' "$out/stderr"
+    grep -Eq 'serial|process isolation' "$out/stderr"
     test ! -e "$out/marker"
 done
+# Failing before Collision spawns the runner must not hang or publish JSON.
+cp "$out/error.php" "$out/artisan"
+expect 23 "$cli" --format=json php "$out/artisan" test
+test ! -s "$out/stdout"
+grep -q 'Incomplete report' "$out/stderr"
 rm -f "$out/marker"
 expect 2 env DAWDLE_MARK="$out/marker" "$cli" -- "$out/mark.php" -- --parallel
 test -e "$out/marker"
