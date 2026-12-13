@@ -87,28 +87,28 @@ grep -q 'serial, in-process' "$out/stderr"
 real=$(php -r 'echo PHP_BINARY;')
 mkdir "$out/phpbin"
 printf '%s\n' '<?php echo "BIN:", PHP_BINARY, "\n"; echo "PIPE:", str_contains((string) @file_get_contents("/proc/self/environ"), "DAWDLE_PIPE=3\0") ? "3" : "?", "\n";' >"$out/which.php"
-if cp "$real" "$out/phpbin/php-alt" 2>/dev/null && "$out/phpbin/php-alt" -n -r 'exit(0);' 2>/dev/null; then
-    alt=$(CDPATH= cd -- "$out/phpbin" && pwd)/php-alt
-    expect 2 env -u PHP_BINARY "$cli" "$out/which.php"
-    grep -Fxq "BIN:$real" "$out/stdout"
-    grep -Fxq 'PIPE:3' "$out/stdout"
-    expect 2 env PHP_BINARY="$alt" "$cli" "$out/which.php"
-    grep -Fxq "BIN:$alt" "$out/stdout"
-    expect 2 env PHP_BINARY="$real" "$cli" --php "$alt" "$out/which.php"
-    grep -Fxq "BIN:$alt" "$out/stdout"
-    expect 2 env PHP_BINARY=/missing/php "$cli" --php=php-alt "$out/which.php"
-    expect 2 env PATH="$out/phpbin:$PATH" "$cli" --php php-alt "$out/which.php"
-    grep -Fxq "BIN:$alt" "$out/stdout"
-    # A cache entry is private to the selected binary.
-    expect 0 env XDG_CACHE_HOME="$out/alt-cache" "$cli" --php "$alt" --build
-    grep -q 'dawdle/.*\.so$' "$out/stdout"
-    expect 2 env PHP_BINARY="$alt" "$cli" "$out/which.php" --php "$real"
-    grep -Fxq "BIN:$alt" "$out/stdout"
-    # Started by hand with another binary: refuse instead of mixing PHPs.
-    root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
-    expect 2 "$alt" -n "$root/src/cli.php" --php "$real" "$out/which.php"
-    grep -q 'must be the PHP that runs Dawdle' "$out/stderr"
-fi
+cp "$real" "$out/phpbin/php-alt"
+alt=$(CDPATH= cd -- "$out/phpbin" && pwd)/php-alt
+expect 2 env -u PHP_BINARY "$cli" "$out/which.php"
+grep -Fxq "BIN:$real" "$out/stdout"
+grep -Fxq 'PIPE:3' "$out/stdout"
+expect 2 env PHP_BINARY="$alt" "$cli" "$out/which.php"
+grep -Fxq "BIN:$alt" "$out/stdout"
+expect 2 env PHP_BINARY="$real" "$cli" --php "$alt" "$out/which.php"
+grep -Fxq "BIN:$alt" "$out/stdout"
+expect 2 env PHP_BINARY=/missing/php "$cli" --php=php-alt "$out/which.php"
+expect 2 env PATH="$out/phpbin:$PATH" "$cli" --php php-alt "$out/which.php"
+grep -Fxq "BIN:$alt" "$out/stdout"
+# A cache entry is private to the selected binary.
+expect 0 env XDG_CACHE_HOME="$out/alt-cache" "$cli" --php "$alt" --build
+grep -q 'dawdle/.*\.so$' "$out/stdout"
+expect 2 env PHP_BINARY="$alt" "$cli" "$out/which.php" --php "$real"
+grep -Fxq "BIN:$alt" "$out/stdout"
+# Started by hand with another binary: refuse instead of mixing PHPs.
+root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+expect 2 "$alt" -n "$root/src/cli.php" --php "$real" "$out/which.php"
+grep -q 'must be the PHP that runs Dawdle' "$out/stderr"
+echo 'OK: alternate PHP binary, environment, precedence and cache'
 expect 2 "$cli" --php "$out/mark.php" "$out/which.php"
 expect 2 "$cli" --php "$out/missing-php" "$out/which.php"
 grep -q 'not found or not executable' "$out/stderr"

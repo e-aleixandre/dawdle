@@ -1,6 +1,6 @@
 # Contributing to Dawdle
 
-Use a Linux checkout with a supported PHP CLI, matching `phpize` and `php-config`, Composer 2, Git, unzip, a C compiler, autoconf and make. The integration projects need DOM/XML, SimpleXML, XMLWriter, intl, mbstring, PDO SQLite, SQLite3 and Argon2id support. See [the workflow](.github/workflows/ci.yml) for the exact build.
+Use a Linux checkout with a supported PHP CLI, matching `phpize` and `php-config`, Composer 2, Git, unzip, a C compiler, autoconf and make. The integration projects need DOM/XML, SimpleXML, XMLWriter, intl, mbstring, PDO SQLite, SQLite3 and Argon2id support. See [the workflow](https://github.com/e-aleixandre/dawdle/blob/main/.github/workflows/ci.yml) for the exact build.
 
 ```sh
 composer validate --strict --no-check-lock
@@ -19,6 +19,6 @@ php bench/verify.php
 1. Start with a real integration test and a negative control. Show which calls should count and which similarly named helpers must not. Include sensitive canaries if adding metadata.
 2. In `ext/dawdle.c`, match a specific function and declaring scope. Zend caches matches: put per-invocation checks in callbacks. Avoid invoking user code, exporting argument values or retaining object references. Bound per-case state and reset it at each case boundary.
 3. Assign the event to exactly one exclusive layer in `src/report.php`. Keep inclusive events separate. Define a useful signal only if the observation supports one; document units, thresholds and limits in [the JSON contract](docs/report.md).
-4. Extend `tests/integration/check.php` to assert expected counts, balanced time and privacy. Exercise affected PHP versions with `-Wall -Wextra -Werror` and both compilers if possible. Check overhead using [the benchmark method](bench/README.md).
+4. Extend `tests/integration/check.php` to assert expected counts, balanced time and privacy. Exercise affected PHP versions with `-Wall -Wextra -Werror` and both compilers if possible. Check overhead using [the benchmark method](https://github.com/e-aleixandre/dawdle/blob/main/bench/README.md).
 
 Keep changes focused. Explain the behavior, include commands and versions used, and update the changelog for user-facing changes. For security reports use the [private reporting guidance](SECURITY.md).
