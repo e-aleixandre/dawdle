@@ -243,10 +243,32 @@ $checks = [
         );
     },
 
-    // Positive: cold-cache boot. Negative: the second case never initializes a container.
+    'DoctrineSuiteTest' => static function (string $raw, string $name): void {
+        $r = validate($name, $raw, 5);
+        $map = $r['signals']['heavy_identity_map'];
+        ensure(count($map) === 1 && $map[0]['method'] === 'testFlushesKeepManagedEntities', 'clear breaks heavy revisits');
+        ensure($map[0]['scans'] === 6 && $map[0]['peak_visits'] === 250 && $map[0]['revisit_pct'] == 100, 'Doctrine plateau');
+        ensure(!isset($r['signals']['growing_managed_set']), 'plateau is not growth');
+        $world = $r['signals']['repeated_fixture_world'][0];
+        ensure($world['shared_cases'] >= 3 && $world['setup_flushes'] === 1 && $world['setup_sql_ops'] === 251, 'Doctrine fixture work');
+    },
+
+    'LaravelSuiteTest' => static function (string $raw, string $name): void {
+        $r = validate($name, $raw, 7);
+        ensure(array_column($r['signals']['over_booted_test'], 'method') === ['testBootOnly'], 'Laravel SQL and HTTP controls');
+        ensure(!isset($r['signals']['kernel_reboot_churn']), 'nested application boot events are not reboots');
+        $world = $r['signals']['repeated_fixture_world'][0];
+        ensure($world['shared_cases'] >= 3 && $world['shared_cases'] <= 4 && $world['setup_sql_ops'] === 61, 'Eloquent factory setup');
+    },
+
     'KernelTest' => static function (string $raw, string $name): void {
-        $t = validate($name, $raw, 2)['totals'];
-        ensure($t['kernel_inits'] === 1, "$name: expected exactly one container initialization, got {$t['kernel_inits']}");
+        $r = validate($name, $raw, 4);
+        $t = $r['totals'];
+        ensure($t['kernel_inits'] === 7, 'Symfony initialization count');
+        $boots = array_column($r['signals']['over_booted_test'], 'boots', 'method');
+        ensure(count($boots) === 2 && $boots['testBootsContainerWithColdCache'] === 1 && $boots['testRebootsKernelFiveTimes'] === 5, 'Symfony boot controls');
+        ensure(array_column($r['signals']['kernel_reboot_churn'], 'kernel_inits') === [5], 'Symfony reboot churn');
+        ensure(!isset($r['signals']['repeated_fixture_world']), 'no fixtures in setup');
         ensure($t['layers_ns']['kernel'] > 0, "$name: kernel layer has no time");
         positive($t, ['Kernel', 'InitContainer'], $name);
         ensure(calls($t, 'Kernel') >= 2, "$name: boot and shutdown must both be observed");

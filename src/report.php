@@ -9,6 +9,7 @@ namespace Dawdle;
  */
 
 require __DIR__ . '/signals.php';
+require __DIR__ . '/suite.php';
 
 const SCHEMA = 'dawdle/1';
 
@@ -47,6 +48,10 @@ const HUMAN_SIGNALS = 3;
 
 const TIPS = [
     'sleep' => 'For a fixed delay, check whether a controllable clock would work.',
+    'over_booted_test' => 'No observed SQL or HTTP. Check whether a unit test can skip boot or database setup.',
+    'kernel_reboot_churn' => 'Check repeated application lifecycles. Preserve request isolation when reusing a kernel.',
+    'repeated_fixture_world' => 'Consider immutable setUpBeforeClass fixtures. Verify isolation before sharing state.',
+    'heavy_identity_map' => 'Check redundant flushes. Batch and clear managed entities only where safe.',
     'gc_thrashing' => 'Check GC frequency and yield. Look for large live object graphs before changing GC.',
     'memory_retention' => 'Check static caches and references surviving teardown. Compare after warm-up.',
     'repeated_sql' => 'Check repeated templates; time includes ALL PDO for this case.',
@@ -227,6 +232,7 @@ function metrics(array $case, array $groups, array $scans, array $context): arra
     return [
         'db_without_pdo_tests' => (int) ($hasDriver && $noPdo),
         'tests' => 1, 'wall_ns' => (int) $case['wall'], 'layers_ns' => $layers, 'setup_ns' => (int) $case['setup'], 'http_ns' => (int) $case['http'],
+        'setup_sql_ops' => $context['setupOps'] ?? 0, 'setup_flushes' => $context['setupFlushes'] ?? 0,
         'scans' => count($scans), 'flushes' => $groups['Flush']['calls'] ?? 0, 'visits' => $visits,
         'revisited' => array_sum(array_column($scans, 'revisited')), 'growth_ns' => $growth, 'growth_cases' => (int) ($growth > 0),
         'sql_ops' => ($groups['Execute']['calls'] ?? 0) + ($groups['Direct']['calls'] ?? 0), 'sql_template_calls' => (int) $case['sql'],
@@ -336,6 +342,7 @@ function readTrace($fp, float $minMs): array
     $case = $context = $factory = null;
     $classes = [];
     $memory = new MemorySeries();
+    $fixtures = new FixtureSeries();
     $done = false;
     $index = $invalid = 0;
     try {
@@ -360,8 +367,8 @@ function readTrace($fp, float $minMs): array
                 case 'T':
                     if ($case === null && $n === 11 && in_array($row[1], ['0', '1'], true)) {
                         [$wall, $clipped, $sql, $duplicate, $peak, $setup, $http] = ints(array_slice($row, 0, 7));
-                        [$file, , $method, $sleepSite] = array_slice($row, 7);
-                        $case = compact('wall', 'clipped', 'sql', 'duplicate', 'peak', 'setup', 'http', 'file', 'method', 'sleepSite');
+                        [$file, $class, $method, $sleepSite] = array_slice($row, 7);
+                        $case = compact('wall', 'clipped', 'sql', 'duplicate', 'peak', 'setup', 'http', 'file', 'class', 'method', 'sleepSite');
                         $groups = $scans = $leads = $classes = [];
                         $factory = null;
                         ++$index;
@@ -381,6 +388,13 @@ function readTrace($fp, float $minMs): array
                         [$memoryStart, $memoryEnd, $peakStart, $peakEnd, $collected, $maxSleep, $interleaved, $commands] = ints(array_slice($row, 0, 8));
                         $context += compact('memoryStart', 'memoryEnd', 'peakStart', 'peakEnd', 'collected', 'maxSleep', 'interleaved', 'commands');
                         $context['processSite'] = $row[8];
+                        continue 2;
+                    }
+                    break;
+                case 'A':
+                    if ($context !== null && $n === 4 && !isset($context['setupOps'])) {
+                        [$setupOps, $setupFlushes, $setupBuilds, $setupLoads] = ints($row);
+                        $context += compact('setupOps', 'setupFlushes', 'setupBuilds', 'setupLoads');
                         continue 2;
                     }
                     break;
@@ -465,6 +479,10 @@ function readTrace($fp, float $minMs): array
             add($files[$file], $m);
             add($total, $m);
             $context['sleepSite'] = $case['sleepSite'];
+            suiteSignals($m, $scans, $leads);
+            if (isset($context['setupOps'])) {
+                $fixtures->observe($identity, $case['class'], $m, $context);
+            }
             $memory->observe($identity, $m, $leads, $minNs);
             caseSignals($signals, $identity, $m, $groups, $context, $leads, $minNs);
             $case = $context = null;
@@ -482,6 +500,7 @@ function readTrace($fp, float $minMs): array
     $total['invalid_tests'] = $invalid;
     $total += ['tests' => 0, 'wall_ns' => 0, 'layers_ns' => [], 'clipped_tests' => 0, 'db_without_pdo_tests' => 0];
     $memory->finish($signals, $minNs);
+    $fixtures->finish($signals, $minNs);
     foreach ($signals as $kind => $entries) {
         $signals[$kind] = ranked($entries);
     }

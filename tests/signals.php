@@ -64,3 +64,29 @@ expect(str_contains(Dawdle\tip('sleep', $poll), 'do not freeze'), 'safe polling 
 expect(!isset(signals(sample(['Wait' => [1, 1]]))['wait_or_spawn'][0]['first_site']), 'no synthetic site');
 
 echo "OK: runtime signals\n";
+
+$boot = sample(['AppRefresh' => [1, 2_000_000], 'AppBoot' => [1, 1_000_000]]);
+expect(signals($boot, 3)['over_booted_test'][0]['boots'] === 1 && !signals($boot, 3.1), 'exclusive boot cost, nested calls');
+foreach (['Request', 'Direct', 'Prepare', 'Connection', 'Spawn'] as $activity) {
+    $active = sample(['InitContainer' => [1, 500], $activity => [1, 10]]);
+    expect(!isset(signals($active)['over_booted_test']), "boot control $activity");
+}
+expect(isset(signals(sample(['RefreshDatabase' => [1, 500]]))['over_booted_test']), 'unused database reset');
+expect(isset(signals(sample(['AppRefresh' => [5, 500]]))['kernel_reboot_churn']), 'repeated Laravel refresh');
+expect(!isset(signals(sample(['InitContainer' => [4, 500]]))['kernel_reboot_churn']), 'below churn threshold');
+
+$heavy = ['visits' => 200, 'revisited' => 160, 'ns' => 10];
+$three = array_fill(0, 3, $heavy);
+expect(Dawdle\heavyMap([...$three, $heavy])['exposed_ns'] === 40, 'persistent heavy revisits');
+foreach ([['visits' => 199], ['revisited' => 159]] as $drop) {
+    expect(Dawdle\heavyMap([...$three, $drop + $heavy, ...$three]) === null, 'heavy visits must be contiguous');
+}
+
+$fixture = fn(int $ns, string $class = 'Sample', int $loads = 1) => sample(['Setup' => [1, $ns]],
+    RUNTIME_ROW . "A\t0\t0\t0\t$loads\n", $ns, $class);
+$two = str_repeat($fixture(7_000_000), 2);
+$cases = $two . $fixture(6_999_999) . $fixture(7_000_000, 'Other') . $fixture(7_000_000, loads: 2);
+expect(!signals($cases), 'do not pool unrelated classes, patterns or light setups');
+$cases .= $fixture(7_000_000);
+expect(signals($cases, 21)['repeated_fixture_world'][0]['shared_cases'] === 3 && !signals($cases, 21.1), 'combined setup exposure');
+echo "OK: suite signals\n";

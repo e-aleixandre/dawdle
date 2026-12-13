@@ -45,7 +45,7 @@ final class SampleKernel extends Kernel
     }
 }
 
-/** Symfony 6.4 HttpKernel: one test boots a kernel with a cold cache, the other never does. */
+/** Real Symfony 6.4 kernel lifecycles with and without application activity. */
 final class KernelTest extends TestCase
 {
     private string $dir;
@@ -73,6 +73,25 @@ final class KernelTest extends TestCase
         } finally {
             $kernel->shutdown();
         }
+    }
+
+    public function testRebootsKernelFiveTimes(): void
+    {
+        for ($i = 0; $i < 5; ++$i) {
+            $kernel = new SampleKernel($this->dir);
+            $kernel->boot();
+            self::assertSame('ok', $kernel->getContainer()->getParameter('dawdle.sample'));
+            $kernel->shutdown();
+        }
+    }
+
+    public function testBootThenSql(): void
+    {
+        $kernel = new SampleKernel($this->dir);
+        $kernel->boot();
+        $pdo = new \PDO('sqlite::memory:');
+        self::assertSame(1, $pdo->query('SELECT 1')->fetchColumn());
+        $kernel->shutdown();
     }
 
     public function testWithoutBootDoesNotInitializeContainer(): void

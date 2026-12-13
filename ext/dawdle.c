@@ -88,6 +88,7 @@ static struct {
     int64_t sql_at_sleep;
     unsigned sql_between_sleeps, commands;
     char sleep_site[1024], process_site[1024];
+    unsigned setup_ops, setup_flushes, setup_builds, setup_loads;
     unsigned pest, factory_ops, factory_peak, factory_select_peak;
     ns factory_pdo;
     char hash_site[1024], factory_hash_site[1024];
@@ -202,6 +203,14 @@ static void write_case(ns elapsed)
     number(context.commands);
     field(context.process_site);
     byte('\n');
+    if (context.setup_ops || context.setup_flushes || context.setup_builds || context.setup_loads) {
+        byte('A');
+        number(context.setup_ops);
+        number(context.setup_flushes);
+        number(context.setup_builds);
+        number(context.setup_loads);
+        byte('\n');
+    }
     write_reads("request", &context.worst_request);
     write_reads("body", &context.body);
     if (context.lazy) {
@@ -554,6 +563,16 @@ static void enter(int g, zend_execute_data *e)
         visits = repeated = 0;
         scan_base = exclusive[Managed];
         epoch++;
+    }
+    if (active[Setup] && !resetting()) {
+        if (g == Direct || g == Execute)
+            context.setup_ops++;
+        if (g == Flush)
+            context.setup_flushes++;
+        if (g == FactoryItem || (g == Foundry && !active[Foundry]))
+            context.setup_builds++;
+        if ((g == Alice || g == DataFixtures || g == FixtureConvention) && !active[g])
+            context.setup_loads++;
     }
     if (g == Direct || g == Prepare)
         sql(e);
