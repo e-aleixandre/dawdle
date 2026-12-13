@@ -7,6 +7,7 @@ tmp=$(mktemp -d "${TMPDIR:-/tmp}/dawdle-test.XXXXXXXX")
 trap 'rm -rf -- "$tmp"' EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
+tmp=$(CDPATH= cd -- "$tmp" && pwd -P)
 unset DAWDLE_SO DAWDLE_NEGATIVE
 export XDG_CACHE_HOME="$tmp/cache"
 for suite in orm modern; do

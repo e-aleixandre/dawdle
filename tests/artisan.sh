@@ -7,7 +7,11 @@ app=$out/artisan-app
 cp -R tests/fixtures/artisan "$app"
 cd "$app"
 mkdir -p bootstrap/cache storage/logs
-ln -s "$vendor" vendor
+# Pest derives its project root from the real path of its executable. Linking
+# all of vendor would turn the temporary path into part of the test namespace.
+mkdir -p vendor/pestphp/pest/bin
+ln -s "$vendor/autoload.php" "$vendor/composer" "$vendor/bin" vendor/
+cp "$vendor/pestphp/pest/bin/pest" vendor/pestphp/pest/bin/
 
 run() {
     want=$1; shift
@@ -64,7 +68,8 @@ echo 'OK: Laravel artisan test (Collision + Pest, filters, failure, JSON, FD han
 
 # Assemble a PHPUnit-only app offline using the same installed versions. Copy
 # packages so PHPUnit's __DIR__-relative autoloader cannot pick up Pest.
-rm vendor tests/PestStyleTest.php bootstrap/cache/*.php
+rm -r vendor
+rm tests/PestStyleTest.php bootstrap/cache/*.php
 php -n -r '
     $packages = json_decode(file_get_contents($argv[1]."/composer/installed.json"), true, flags: JSON_THROW_ON_ERROR);
     $versions = array_column($packages["packages"], "version", "name");

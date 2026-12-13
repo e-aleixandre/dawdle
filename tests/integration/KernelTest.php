@@ -52,7 +52,9 @@ final class KernelTest extends TestCase
 
     protected function setUp(): void
     {
-        $this->dir = sys_get_temp_dir() . '/dawdle-kernel-' . bin2hex(random_bytes(6));
+        $tmp = realpath(sys_get_temp_dir());
+        self::assertNotFalse($tmp);
+        $this->dir = $tmp . '/dawdle-kernel-' . bin2hex(random_bytes(6));
         mkdir($this->dir, 0700, true);
     }
 

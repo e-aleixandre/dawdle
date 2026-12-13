@@ -18,6 +18,7 @@ tmp=$(mktemp -d "${TMPDIR:-/tmp}/dawdle-dist.XXXXXXXX")
 trap 'rm -rf -- "$tmp"' EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
+tmp=$(CDPATH= cd -- "$tmp" && pwd -P)
 unset DAWDLE_SO DAWDLE_NEGATIVE
 fail() { echo "dist: $*" >&2; exit 1; }
 
