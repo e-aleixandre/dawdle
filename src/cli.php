@@ -13,6 +13,38 @@ require __DIR__ . '/report.php';
 
 const VERSION = '0.1.0';
 
+/** @param list<string> $args */
+function optionValue(string $key, ?string $value, array &$args): string
+{
+    $value ??= array_shift($args);
+    if ($value === null || $value === '' || str_starts_with($value, '--')) {
+        throw new InvalidArgumentException("Missing value for $key.");
+    }
+    if ($key === '--format' && !in_array($value, ['human', 'json'], true)) {
+        throw new InvalidArgumentException('Use --format human or --format json.');
+    }
+    return $value;
+}
+
+function checkOutput(?string $out): void
+{
+    if ($out !== null && (str_contains($out, '://') || is_link($out) || file_exists($out) || !is_writable(dirname($out)))) {
+        throw new InvalidArgumentException('Use a new local --out file in a writable directory.');
+    }
+}
+
+/** @param array<string, mixed> $document */
+function emitJson(array $document, string $format, ?string $out): void
+{
+    $json = json_encode($document, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE) . "\n";
+    if ($format === 'json') {
+        echo $json;
+    }
+    if ($out !== null) {
+        save($out, $json);
+    }
+}
+
 /**
  * Leading Dawdle options only; the first non-option is the runner.
  *
@@ -42,15 +74,9 @@ function options(array $args): array
         if (!in_array($key, ['--format', '--out', '--min-ms', '--php'], true)) {
             throw new InvalidArgumentException("Unknown option $key. Try --help.");
         }
-        $value ??= array_shift($args);
-        if ($value === null || $value === '' || str_starts_with($value, '--')) {
-            throw new InvalidArgumentException("Missing value for $key.");
-        }
+        $value = optionValue($key, $value, $args);
         switch ($key) {
             case '--format':
-                if (!in_array($value, ['human', 'json'], true)) {
-                    throw new InvalidArgumentException('Use --format human or --format json.');
-                }
                 $format = $value;
                 break;
             case '--out':
@@ -76,9 +102,7 @@ function options(array $args): array
     if (!$args || !is_file($args[0]) || !is_readable($args[0])) {
         throw new InvalidArgumentException('Expected a readable PHP runner, e.g. vendor/bin/phpunit or vendor/bin/pest.');
     }
-    if ($out !== null && (str_contains($out, '://') || is_link($out) || file_exists($out) || !is_writable(dirname($out)))) {
-        throw new InvalidArgumentException('Use a new local --out file in a writable directory.');
-    }
+    checkOutput($out);
     return ['action' => 'run', 'format' => $format, 'out' => $out, 'min' => $min, 'php' => $php, 'runner' => $args];
 }
 
@@ -234,6 +258,11 @@ function run(array $args): int
         echo 'Dawdle ', VERSION, "\n";
         return 0;
     }
+    if ($args[0] === 'diff') {
+        require __DIR__ . '/diff.php';
+        require __DIR__ . '/diff-cli.php';
+        return runDiff(array_slice($args, 1));
+    }
     $opts = options($args);
     if ((PHP_OS_FAMILY !== 'Linux' && !(isMac() && php_uname('m') === 'arm64'))
         || PHP_INT_SIZE !== 8 || !supportedVersion(PHP_VERSION_ID)
@@ -291,13 +320,7 @@ function run(array $args): int
             $encoded['signals'] = (object) $doc['signals'];
             $encoded['files'] = (object) $doc['files'];
             $encoded['totals']['layers_ns'] = (object) $doc['totals']['layers_ns'];
-            $json = json_encode($encoded, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE) . "\n";
-            if ($format === 'json') {
-                echo $json;
-            }
-            if ($out !== null) {
-                save($out, $json);
-            }
+            emitJson($encoded, $format, $out);
         }
         if ($format === 'human') {
             human($doc);
