@@ -551,7 +551,7 @@ function human(array $doc): void
         printf("  %-18s %8.3f s %5.1f%%\n", $k, $v / 1e9, 100 * $v / max(1, $time));
     }
     if ($a['clipped_tests']) {
-        printf("WARNING: counters clipped for %d case(s); growth, scoped reads, lazy loading and factory cascades are excluded there.\n", $a['clipped_tests']);
+        printf("WARNING: counters clipped for %d case(s); growth, scoped reads, lazy loading, factory cascades and suite patterns are excluded there.\n", $a['clipped_tests']);
     }
 
     echo "Slowest tests:\n";

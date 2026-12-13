@@ -89,6 +89,25 @@ final class DoctrineDiagnosticsTest extends TestCase
         self::assertSame([], $db->createSchemaManager()->listTableNames());
     }
 
+    public function testManualTruncateAttempt(): void
+    {
+        // SQLite rejects TRUNCATE; the observer measures attempts, including errors.
+        $db = new \PDO('sqlite::memory:');
+        $this->expectException(\PDOException::class);
+        $db->exec("\tTrUnCaTe TABLE notes /* sql_canary */");
+    }
+
+    public function testIndentedStatements(): void
+    {
+        $db = new \PDO('sqlite::memory:');
+        $indent = str_repeat(' ', 128);
+        $db->exec($indent . 'SAVEPOINT sample');
+        for ($i = 0; $i < 5; ++$i) {
+            self::assertSame(1, $db->query($indent . 'SELECT 1')->fetchColumn());
+        }
+        $db->exec($indent . 'RELEASE SAVEPOINT sample');
+    }
+
     public function testControlWithoutDdl(): void
     {
         $db = $this->memory();

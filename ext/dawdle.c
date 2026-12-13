@@ -442,11 +442,14 @@ static int sql_begin(int g, zend_execute_data *e)
     else if (ZEND_CALL_NUM_ARGS(e))
         z = ZEND_CALL_ARG(e, 1);
     const char *q = sql_prefix(z);
-    if (g == Direct && (!strncasecmp(q, "SAVEPOINT ", 10) || !strncasecmp(q, "RELEASE SAVEPOINT ", 18) ||
-                        !strncasecmp(q, "ROLLBACK TO ", 12)))
-        return Transaction;
-    if (g != Execute && z && Z_TYPE_P(z) == IS_STRING)
-        sql_template(e, Z_STR_P(z), keyword(q, "SELECT"));
+    if (g != Execute && z && Z_TYPE_P(z) == IS_STRING) {
+        /* Preserve the original template/savepoint semantics beyond the DDL prefix. */
+        const char *sql = q + strspn(q, " \r\n\t");
+        if (g == Direct && (!strncasecmp(sql, "SAVEPOINT ", 10) || !strncasecmp(sql, "RELEASE SAVEPOINT ", 18) ||
+                            !strncasecmp(sql, "ROLLBACK TO ", 12)))
+            return Transaction;
+        sql_template(e, Z_STR_P(z), keyword(sql, "SELECT"));
+    }
     if (g == Prepare)
         return g;
     stack[depth].destructive = manual_reset(e, q);

@@ -129,11 +129,15 @@ function checkStall(array $r, string $name): void
 
 $checks = [
     'DoctrineDiagnosticsTest' => static function (string $raw, string $name): void {
-        $r = validate($name, $raw, 11);
+        $r = validate($name, $raw, 13);
         checkStall($r, $name);
         $ddl = array_column($r['signals']['destructive_db_reset'], null, 'method');
-        ensure(count($ddl) === 2 && $ddl['testManualDdl']['ddl_ops'] === 5 && !$ddl['testManualDdl']['has_subprocesses'], 'direct and prepared DDL only');
+        ensure(count($ddl) === 3 && $ddl['testManualDdl']['ddl_ops'] === 5 && !$ddl['testManualDdl']['has_subprocesses'], 'direct and prepared DDL only');
         ensure(str_contains($ddl['testManualDdl']['first_site'], "$name.php:"), 'DDL site');
+        $truncate = $ddl['testManualTruncateAttempt'];
+        ensure($truncate['truncate_ops'] === 1 && !$truncate['ddl_ops'] && str_contains($truncate['first_site'], "$name.php:"), 'TRUNCATE attempt');
+        $reads = $r['signals']['body_repeated_reads'][0];
+        ensure($reads['method'] === 'testIndentedStatements' && $reads['sql_ops'] === 5, 'indented reads and savepoints');
         $child = $ddl['testManualDdlWithChild'];
         ensure($child['has_subprocesses'] && !str_contains($child['recommendation'], 'rollback'), 'no blind rollback with a child');
         $debug = array_column($r['signals']['profiler_in_test'], null, 'method');
@@ -151,6 +155,13 @@ $checks = [
         $debug = array_column($r['signals']['profiler_in_test'], null, 'method');
         ensure(count($debug) === 2 && $debug['testQueryLogEnabledRecordsManualDdl']['calls'] === 3
             && $debug['testControlWithoutDdl']['collectors'] === ['LaravelQueryLog'], 'query log on/off');
+    },
+
+    'RetentionTest' => static function (string $raw, string $name): void {
+        $r = validate($name, $raw, 10);
+        $entries = $r['signals']['memory_retention'];
+        ensure(count($entries) === 1 && $entries[0]['scope'] === 'file' && $entries[0]['cases'] === 9
+            && $entries[0]['retained_bytes'] >= (16 << 20), 'sub-threshold allocations accumulate across cases');
     },
 
     'RuntimeTest' => static function (string $raw, string $name): void {
@@ -266,6 +277,12 @@ $checks = [
             && $reads[0]['peak_select_count'] === 6 && $t['factory_peak_select_count'] === 6,
             "$name: repeated factory reads must be reported for the reading case only",
         );
+    },
+
+    'MigrationsTest' => static function (string $raw, string $name): void {
+        $r = validate($name, $raw, 1);
+        exact($r['totals'], ['DatabaseMigrations' => 1], $name);
+        ensure(!isset($r['signals']['destructive_db_reset']), 'migration trait is not a manual reset');
     },
 
     'TruncationTest' => static function (string $raw, string $name): void {
