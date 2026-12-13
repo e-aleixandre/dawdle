@@ -9,6 +9,7 @@
 #include <limits.h>
 #include <errno.h>
 #include "Zend/zend_observer.h"
+#include "Zend/zend_attributes.h"
 #include "Zend/zend_gc.h"
 #include "Zend/zend_alloc.h"
 #include <time.h>
@@ -997,6 +998,31 @@ static int implements_fixture(zend_class_entry *ce)
 #define MATCH(x) return (zend_observer_fcall_handlers){b##x, leave}
 #define NIL return (zend_observer_fcall_handlers){NULL, NULL}
 
+/* Zend caches observers per method, but a test can also call its hooks by hand.
+ * Classify the actual PHPUnit dispatch, not the attribute or method name alone. */
+static void test_hook(zend_execute_data *e)
+{
+    zend_execute_data *caller = e->prev_execute_data;
+    /* Newer PHPUnit versions dispatch through ReflectionMethod::invoke. */
+    if (caller && caller->func && caller->func->type == ZEND_INTERNAL_FUNCTION)
+        caller = caller->prev_execute_data;
+    if (!caller || !caller->func || !caller->func->common.scope || !caller->func->common.function_name)
+        return;
+    zend_function *f = caller->func;
+    zend_class_entry *ce = f->common.scope;
+    if (!(CL("PHPUnit\\Framework\\TestCase") && IS("invokeHookMethods")) &&
+        !(CL("PHPUnit\\Framework\\TestCase\\HookMethodInvoker") && IS("invokeMethodLevel")))
+        return;
+    zend_execute_data *phase = caller->prev_execute_data;
+    if (!phase || !phase->func || phase->func->common.scope != ce || !phase->func->common.function_name)
+        return;
+    f = phase->func;
+    if (IS("invokeBeforeTestHookMethods") || IS("invokeBeforeTest"))
+        enter(Setup, e);
+    else if (IS("invokeAfterTestHookMethods") || IS("invokeAfterTest"))
+        enter(Teardown, e);
+}
+
 static zend_observer_fcall_handlers init(zend_execute_data *e)
 {
     zend_function *f = e->func;
@@ -1041,6 +1067,10 @@ static zend_observer_fcall_handlers init(zend_execute_data *e)
         }
         NIL;
     }
+    if (f->common.attributes &&
+        (zend_get_attribute_str(f->common.attributes, ZEND_STRL("phpunit\\framework\\attributes\\before")) ||
+         zend_get_attribute_str(f->common.attributes, ZEND_STRL("phpunit\\framework\\attributes\\after"))))
+        return (zend_observer_fcall_handlers){test_hook, conditional_end};
     if (IS("refreshDatabase") && testing_trait(f, "/Foundation/Testing/LazilyRefreshDatabase.php"))
         MATCH(LazyRefresh);
     if ((IS("refreshDatabase") || IS("baseRefreshDatabase")) &&

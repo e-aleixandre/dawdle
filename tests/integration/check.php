@@ -373,6 +373,16 @@ $checks = [
         );
     },
 
+    'HookTest' => static function (string $raw, string $name): void {
+        $r = validate($name, $raw, 5);
+        $t = $r['totals'];
+        exact($t, ['Setup' => 5, 'Teardown' => 5, 'Body' => 5], $name);
+        ensure($t['setup_ns'] === $t['events']['Setup']['inclusive_ns'] && $t['setup_ns'] >= 100_000_000, 'inclusive Before time');
+        ensure($t['setup_sql_ops'] === 5 && $t['sql_ops'] === 17, 'exclude manual calls, actions and After from setup');
+        $world = $r['signals']['repeated_fixture_world'][0];
+        ensure($world['shared_cases'] >= 3 && $world['setup_sql_ops'] === 1 && $world['method'] === 'testFixture', 'Before fixture work');
+    },
+
     'DoctrineSuiteTest' => static function (string $raw, string $name): void {
         $r = validate($name, $raw, 5);
         $map = $r['signals']['heavy_identity_map'];

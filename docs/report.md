@@ -42,7 +42,11 @@ To aggregate CI shards into another `dawdle/1` report, use [`dawdle merge`](merg
     and timings; no SQL text, hashes or parameters.
   - Managed set: `scans`, `visits`, `revisited`, `flushes`, `growth_ns`,
     `growth_cases`.
-  - Setup: `setup_sql_ops`, `setup_flushes` outside observed boot/reset work.
+  - `setup_ns` includes `setUp` and per-test `#[Before]` hooks dispatched by
+    PHPUnit, including time in nested calls. `setup_sql_ops` and `setup_flushes`
+    exclude observed boot and database reset work. `#[After]` hooks join
+    `tearDown` in teardown. Calling an attributed helper directly from the test
+    body does not start a hook phase.
   - Runtime: `sleeps`, `max_sleep_ns`, `spawns`, `gc_calls`, `gc_collected`,
     `mem_retained_bytes` (signed), `peak_mem_bytes`, `peak_increase_bytes`.
   - Other counters: `kernel_inits`, `fixtures_inclusive_ns`.
