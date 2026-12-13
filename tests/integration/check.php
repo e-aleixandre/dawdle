@@ -37,6 +37,8 @@ function validate(string $name, string $raw, int $tests): array
     ensure(($r['runner_exit'] ?? null) === 0, "$name: runner exit status");
     ensure(!str_contains($raw, 'canary') && !str_contains($raw, 'eval()'), "$name: sensitive or generated data in the report");
 
+    ensure(!preg_match('~https?:|tcp:|127\.0\.0\.1|@example\.test~i', $raw), "$name: transport metadata in report");
+
     $t = $r['totals'];
     ensure($t['tests'] === $tests, "$name: expected $tests cases, got {$t['tests']}");
     ensure($t['invalid_tests'] === (in_array($name, ['RecoveryTest', 'IsolationTest', 'DepthTest'], true) ? 1 : 0), "$name: invalid cases");
@@ -116,6 +118,26 @@ function checkCascades(array $report, string $namespace, int $top, int $nested, 
     }
 }
 
+/** Every unlisted case is a negative control. Multi-cURL can take several ticks. */
+function checkBoundary(array $report, string $kind, string $event, array $expected): void
+{
+    $t = $report['totals'];
+    $leads = array_column($report['signals'][$kind] ?? [], null, 'method');
+    ensure(count($leads) === count($expected) && $t['layers_ns'][$kind] > 0, "$kind: missing or unexpected signal");
+    foreach ($expected as $method => $calls) {
+        $lead = $leads[$method] ?? [];
+        ensure(($lead['calls'] ?? 0) > 0 && ($calls === null || $lead['calls'] === $calls), "$method: $kind calls");
+        $site = $lead['first_site'] ?? '';
+        ensure(!str_contains($site, '/vendor/') && preg_match('~^' . preg_quote($lead['file'], '~') . ':[1-9]\d*$~', $site),
+            "$method: $kind site");
+        ensure($lead['exposed_ns'] > 0, "$method: $kind exposure");
+    }
+    exact($t, [$event => array_sum(array_column($leads, 'calls'))], $kind);
+    if ($kind !== 'outbound_http') {
+        ensure(array_sum(array_column($leads, 'exposed_ns')) === $t['events'][$event]['inclusive_ns'], "$kind: inclusive time");
+    }
+}
+
 function checkStall(array $r, string $name): void
 {
     $t = $r['totals'];
@@ -180,6 +202,42 @@ $checks = [
         ensure($sleep['testPollDatabase']['pattern'] === 'polling' && $sleep['testPollDatabase']['calls'] === 2, 'SQL polling');
         ensure($sleep['testWaitForProcess']['pattern'] === 'polling' && $sleep['testWaitForProcess']['spawns_in_case'] === 1, 'child wait');
         ensure(signalCount($r, 'wait_or_spawn') === 1 && str_contains($signals['wait_or_spawn'][0]['first_site'], 'RuntimeTest.php:'), 'spawn site');
+    },
+
+    'InfrastructureTest' => static function (string $raw, string $name): void {
+        $r = validate($name, $raw, 5);
+        checkBoundary($r, 'crypto_kdf', 'CryptoKdf', ['testKeyGenerationAndDerivation' => 3]);
+        checkBoundary($r, 'filesystem_scan', 'FilesystemScan', ['testScans' => 3, 'testFinder' => 1]);
+        ensure($r['signals']['hashing'][0]['method'] === 'testPasswordHashIsSeparate', 'KDF leaked into hashing');
+    },
+
+    'TransportTest' => static function (string $raw, string $name): void {
+        $r = validate($name, $raw, 10);
+        checkBoundary($r, 'outbound_http', 'OutboundHttp', [
+            'testCurl' => 1, 'testGuzzle' => 1, 'testGuzzleStream' => 1, 'testLaravel' => 1,
+            'testSymfonyMulti' => null, 'testSymfonyNative' => 1,
+        ]);
+        exact($r['totals'], ['HttpClient' => 11], $name);
+        foreach ($r['signals']['outbound_http'] as $s) {
+            ensure($s['exposed_ns'] >= 10_000_000, $s['method'] . ': missed transport wait');
+        }
+        $redis = ['testRedisClients' => 4, 'testNoSweep' => 1];
+        if (extension_loaded('redis')) {
+            $redis['testPhpRedisWhenInstalled'] = 5;
+        }
+        checkBoundary($r, 'redis', 'Redis', $redis);
+        foreach ($r['signals']['redis'] as $s) {
+            ensure($s['flush_or_keys_ops'] === ($s['method'] === 'testNoSweep' ? 0 : 2), $s['method'] . ': Redis sweep count');
+        }
+    },
+
+    'SideEffectsTest' => static function (string $raw, string $name): void {
+        $r = validate($name, $raw, 6);
+        checkBoundary($r, 'mailer', 'Mailer', ['testLaravelMailer' => 1, 'testSymfonyMailer' => 1]);
+        checkBoundary($r, 'blade', 'Blade', ['testBlade' => 2]);
+        checkBoundary($r, 'bus', 'Bus', ['testInlineBus' => 2, 'testSyncQueue' => 2]);
+        // Testbench scans configuration during each application boot, even with fakes.
+        checkBoundary($r, 'filesystem_scan', 'FilesystemScan', array_fill_keys(array_column($r['slowest'], 'method'), 1));
     },
 
     'LaravelCascadeTest' => static function (string $raw, string $name): void {

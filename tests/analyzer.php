@@ -58,6 +58,22 @@ try {
     check(isset(analyze($f, 15.0)['signals']['sleep']), 'threshold is inclusive');
     check(array_keys(analyze($f, 0.0)['signals']) === ['sleep'], 'zero reports only non-zero exposure');
 
+    foreach (Dawdle\BOUNDARIES as $kind => [$event]) {
+        $row = "$event\t1\t15000000\t15000000\tTest.php:8";
+        if ($kind === 'redis' || $kind === 'outbound_http') {
+            $row .= "\t0";
+        }
+        $ok(str_replace("Sleep\t1\t15000000\t15000000", $row, $case));
+        check(analyze($f, 15.0)['signals'][$kind][0]['first_site'] === 'Test.php:8', "$kind inclusive threshold");
+        $hidden = analyze($f, 15.001);
+        check($hidden['signals'] === [] && $hidden['totals']['layers_ns'][$kind] === 15000000, "$kind threshold");
+    }
+    foreach (["Redis\t1\t15000000\t15000000\t\t2", "OutboundHttp\t1\t15000000\t15000000\t\t6000000",
+        "Blade\t1\t15000000\t15000000", "Bus\t1\t15000000\t15000000\t\t0"] as $bad) {
+        $ok(str_replace("Sleep\t1\t15000000\t15000000", $bad, $case));
+        check(fails(fn() => analyze($f)), 'invalid boundary measurement');
+    }
+
     // Two cases: truncated after the first; case ordering and unbalanced timing.
     file_put_contents($f, $case . $case);
     check(fails(fn() => analyze($f)), 'missing footer');

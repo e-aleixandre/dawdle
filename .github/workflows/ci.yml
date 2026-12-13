@@ -35,6 +35,19 @@ jobs:
           echo '04f8b003da4e3a2459056591fbfebd02b4dc3e5adeb158616b90cf55a65113ec  /usr/local/bin/composer' | sha256sum -c -
           chmod +x /usr/local/bin/composer
           php -v
+      - name: Build phpredis for the optional Redis client checks
+        if: matrix.php == '8.2'
+        run: |
+          cd /tmp
+          curl -fsSL https://pecl.php.net/get/redis-6.3.0.tgz -o redis.tgz
+          echo '0d5141f634bd1db6c1ddcda053d25ecf2c4fc1c395430d534fd3f8d51dd7f0b5  redis.tgz' | sha256sum -c -
+          tar -xzf redis.tgz
+          cd redis-6.3.0
+          phpize
+          ./configure --enable-redis
+          make -j2 install
+          docker-php-ext-enable redis
+          php --ri redis
       - name: Confirm the native architecture
         run: |
           test "$(uname -m)" = "$EXPECTED_ARCH"

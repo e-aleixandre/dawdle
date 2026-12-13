@@ -11,7 +11,9 @@
         "pestphp/pest": "^3.8",
         "mockery/mockery": "^1.6",
         "fakerphp/faker": "^1.24",
-        "cakephp/cakephp": "^5.2"
+        "cakephp/cakephp": "^5.2",
+        "predis/predis": "^3.0",
+        "symfony/http-client": "^7.3"
     },
     "config": {
         "platform": {"php": "8.2.26"},

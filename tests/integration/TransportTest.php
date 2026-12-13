@@ -1,0 +1,120 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Dawdle\Tests;
+
+use GuzzleHttp\Client;
+use GuzzleHttp\Handler\MockHandler;
+use GuzzleHttp\Handler\StreamHandler;
+use GuzzleHttp\Psr7\Request;
+use GuzzleHttp\Psr7\Response;
+use Illuminate\Http\Client\Factory;
+use Illuminate\Redis\Connections\PredisConnection;
+use PHPUnit\Framework\TestCase;
+use Predis\Client as Predis;
+use Symfony\Component\HttpClient\CurlHttpClient;
+use Symfony\Component\HttpClient\MockHttpClient;
+use Symfony\Component\HttpClient\NativeHttpClient;
+
+final class TransportTest extends TestCase
+{
+    /** @var resource|null */
+    private $server;
+
+    private function loopback(string $protocol = 'http'): string
+    {
+        $this->server = proc_open([PHP_BINARY, '-n', __DIR__ . '/../fixtures/loopback.php', $protocol],
+            [1 => ['pipe', 'w']], $pipes);
+        $address = trim(fgets($pipes[1]));
+        self::assertMatchesRegularExpression('/^127\.0\.0\.1:\d+$/', $address);
+
+        return $protocol === 'http' ? "http://$address/canary?token=canary" : "tcp://$address";
+    }
+
+    protected function tearDown(): void
+    {
+        if ($this->server !== null) {
+            self::assertSame(0, proc_close($this->server));
+        }
+    }
+
+    public function testCurl(): void
+    {
+        $curl = curl_init($this->loopback());
+        curl_setopt_array($curl, [CURLOPT_RETURNTRANSFER => true, CURLOPT_PROXY => '', CURLOPT_TIMEOUT => 5]);
+        self::assertSame('ok', curl_exec($curl));
+    }
+
+    public function testGuzzle(): void
+    {
+        $request = new Request('GET', $this->loopback(), ['X-canary' => 'canary']);
+        self::assertSame('ok', (string) (new Client(['proxy' => '']))->send($request)->getBody());
+    }
+
+    public function testGuzzleStream(): void
+    {
+        $client = new Client(['handler' => new StreamHandler(), 'proxy' => '']);
+        self::assertSame('ok', (string) $client->get($this->loopback())->getBody());
+    }
+
+    public function testLaravel(): void
+    {
+        $response = (new Factory())->withOptions(['proxy' => ''])->get($this->loopback());
+        self::assertSame('ok', $response->body());
+    }
+
+    public function testSymfonyMulti(): void
+    {
+        $client = new CurlHttpClient(['no_proxy' => '*']);
+        self::assertSame('ok', $client->request('GET', $this->loopback())->getContent());
+    }
+
+    public function testSymfonyNative(): void
+    {
+        $client = new NativeHttpClient(['no_proxy' => '*']);
+        self::assertSame('ok', $client->request('GET', $this->loopback())->getContent());
+    }
+
+    public function testFakesNeverReachATransport(): void
+    {
+        $url = 'http://canary.invalid/';
+        $guzzle = new Client(['handler' => new MockHandler([new Response()])]);
+        self::assertSame(200, $guzzle->send(new Request('GET', $url))->getStatusCode());
+        self::assertSame(200, (new MockHttpClient())->request('GET', $url)->getStatusCode());
+        self::assertTrue((new Factory())->fake()->get($url)->ok());
+    }
+
+    public function testRedisClients(): void
+    {
+        $client = new Predis($this->loopback('redis'));
+        self::assertNull($client->get('key-canary'));
+        self::assertSame([], $client->keys('pattern-canary'));
+        $connection = new PredisConnection($client);
+        self::assertSame('OK', (string) $connection->set('key-canary', 'value-canary'));
+        self::assertSame('OK', (string) $connection->flushDB());
+        $client->disconnect();
+    }
+
+    public function testNoSweep(): void
+    {
+        $client = new Predis($this->loopback('redis'));
+        self::assertNull($client->get('keys'));
+        $client->disconnect();
+    }
+
+    public function testPhpRedisWhenInstalled(): void
+    {
+        if (!extension_loaded('redis')) {
+            $this->expectNotToPerformAssertions();
+            return;
+        }
+        $client = new \Redis();
+        $port = parse_url($this->loopback('redis'), PHP_URL_PORT);
+        self::assertTrue($client->connect('127.0.0.1', $port, 5));
+        self::assertTrue($client->set('key-canary', 'value-canary'));
+        self::assertSame([], $client->keys('pattern-canary'));
+        self::assertTrue($client->flushAll());
+        $client->close();
+    }
+}

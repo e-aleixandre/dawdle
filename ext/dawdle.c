@@ -31,7 +31,8 @@
     X(MockExpect) X(MockVerify) X(MockCheck) X(ProphecyCreate) X(ProphecyExpect) X(ProphecyVerify) \
     X(Faker) X(CakeTable) X(CakeQuery) X(CakeConnection) X(CakeFixture) X(Hasher) \
     X(Twig) X(Validator) X(Serializer) X(Messenger) X(Autoload) X(DoctrineLazyLoad) \
-    X(SymfonyProfiler) X(DoctrineDebug) X(DoctrineLogger) X(LaravelQueryLog) X(QueryEvent) X(DatabaseTruncation) X(Other)
+    X(SymfonyProfiler) X(DoctrineDebug) X(DoctrineLogger) X(LaravelQueryLog) X(QueryEvent) X(DatabaseTruncation) \
+    X(HttpClient) X(OutboundHttp) X(Redis) X(CryptoKdf) X(Mailer) X(Blade) X(Bus) X(FilesystemScan) X(Other)
 /* clang-format on */
 #define ID(x) x,
 enum group { GROUPS(ID) COUNT };
@@ -45,6 +46,14 @@ typedef int64_t ns;
 #define REPEATED_READS 5
 #define STALL_NS 250000000
 #define MAX_FACTORIES 64
+
+/* Only these contiguous groups carry a call site. Initialize on first use, not per case. */
+static char sites[FilesystemScan - OutboundHttp + 1][1024];
+static inline int boundary(int g)
+{
+    return g >= OutboundHttp && g <= FilesystemScan;
+}
+
 static struct factory_stats {
     zend_class_entry *ce;
     unsigned top, nested, active;
@@ -105,6 +114,9 @@ static struct {
     char lazy_site[1024];
     unsigned classes, top, nested, factory_depth, max_depth, cascade;
     ns factory_ns, cascade_ns;
+    unsigned redis_sweeps;
+    int curl_multi;
+    ns curl_wait;
 } context;
 static int (*old_gc)(void);
 
@@ -274,6 +286,12 @@ static void write_case(ns elapsed)
             number(calls[i]);
             number(exclusive[i]);
             number(inclusive[i]);
+            if (boundary(i))
+                field(sites[i - OutboundHttp]);
+            if (i == Redis)
+                number(context.redis_sweeps);
+            if (i == OutboundHttp)
+                number(context.curl_wait);
             byte('\n');
         }
     for (unsigned i = 0; i < nscan; i++) {
@@ -323,7 +341,8 @@ static void first_site(zend_execute_data *e, char *site, size_t size)
         if (!p->func || p->func->type != ZEND_USER_FUNCTION || !p->opline)
             continue;
         const char *path = ZSTR_VAL(p->func->op_array.filename);
-        if (!strstr(path, "/vendor/") && !strstr(path, "eval()") && !strstr(path, "/__CG__"))
+        if (!strstr(path, "/vendor/") && !strstr(path, "eval()") && !strstr(path, "/__CG__") &&
+            !strstr(path, "://"))
             snprintf(site, size, "%s:%u", path, p->opline->lineno);
     }
 }
@@ -655,6 +674,40 @@ static void factory_end(int i, ns elapsed)
     }
 }
 
+/* Compare only command identifiers. Never call getId() or unpack a command payload. */
+static int redis_sweep(zend_execute_data *e)
+{
+    zend_string *name = e->func->common.function_name;
+    if (e->func->type == ZEND_USER_FUNCTION && ZEND_CALL_NUM_ARGS(e)) {
+        zval *arg = ZEND_CALL_ARG(e, 1);
+        if (zend_string_equals_literal(name, "executeCommand") && Z_TYPE_P(arg) == IS_OBJECT) {
+            zend_string *ce = Z_OBJCE_P(arg)->name;
+            return zend_string_equals_literal(ce, "Predis\\Command\\Redis\\FLUSHALL") ||
+                   zend_string_equals_literal(ce, "Predis\\Command\\Redis\\FLUSHDB") ||
+                   zend_string_equals_literal(ce, "Predis\\Command\\Redis\\KEYS");
+        }
+        if (zend_string_equals_literal(name, "command") && Z_TYPE_P(arg) == IS_STRING)
+            name = Z_STR_P(arg);
+    }
+    return zend_string_equals_literal_ci(name, "flushall") || zend_string_equals_literal_ci(name, "flushdb") ||
+           zend_string_equals_literal_ci(name, "keys");
+}
+
+/* Count the outer operation once when frameworks delegate to another hook of the same kind. */
+static void boundary_begin(int g, zend_execute_data *e)
+{
+    if (!calls[g]) {
+        char *site = sites[g - OutboundHttp];
+        *site = 0;
+        first_site(e, site, sizeof sites[0]);
+    }
+    if (g == Redis)
+        context.redis_sweeps += redis_sweep(e);
+    if (g == OutboundHttp && zend_string_equals_literal(e->func->common.function_name, "curl_multi_exec"))
+        context.curl_multi = 1;
+    ++calls[g];
+}
+
 static void enter(int g, zend_execute_data *e)
 {
     if (trace_fd < 0 || (!in_test && g != Case) || invalid)
@@ -712,7 +765,10 @@ static void enter(int g, zend_execute_data *e)
     stack[depth].frame = e;
     stack[depth].group = g;
     stack[depth++].start = t;
-    calls[g]++;
+    if (!boundary(g))
+        ++calls[g];
+    else if (!active[g])
+        boundary_begin(g, e);
     active[g]++;
 }
 
@@ -740,6 +796,10 @@ static void leave(zend_execute_data *e, zval *value)
         sql_end(e);
     if (g == Sleep && elapsed > context.max_sleep)
         context.max_sleep = elapsed;
+    /* Multi-cURL waits between exec calls. Keep the existing Poll layer intact. */
+    if (g == Poll && context.curl_multi && !active[OutboundHttp] &&
+        zend_string_equals_literal(e->func->common.function_name, "curl_multi_select"))
+        context.curl_wait += elapsed;
     if ((g == LazyLoad || g == DoctrineLazyLoad) && !active[LazyLoad] && !active[DoctrineLazyLoad])
         context.lazy += elapsed;
     if ((g == Factory || g == Foundry) && stack[depth].factory >= 0)
@@ -912,6 +972,14 @@ static zend_observer_fcall_handlers init(zend_execute_data *e)
             return (zend_observer_fcall_handlers){command, leave};
         if (IS("proc_close") || IS("pcntl_waitpid"))
             MATCH(Wait);
+        if (f->type == ZEND_INTERNAL_FUNCTION) {
+            if (IS("curl_exec") || IS("curl_multi_exec"))
+                MATCH(OutboundHttp);
+            if (IS("openssl_pkey_new") || IS("hash_pbkdf2") || IS("sodium_crypto_pwhash"))
+                MATCH(CryptoKdf);
+            if (IS("scandir") || IS("glob"))
+                MATCH(FilesystemScan);
+        }
         if (IS("password_hash"))
             return (zend_observer_fcall_handlers){hashing, leave};
         if (IS("password_verify"))
@@ -952,7 +1020,21 @@ static zend_observer_fcall_handlers init(zend_execute_data *e)
     /* Zend caches even negative matches. A broad default callback would run
        for every function call; only known methods receive a begin/end pair. */
     switch (*c) {
+        case 'G':
+            if (CL("GuzzleHttp\\Client") && (IS("send") || IS("transfer")))
+                MATCH(HttpClient);
+            if (CL("GuzzleHttp\\Handler\\StreamHandler") && IS("__invoke"))
+                MATCH(OutboundHttp);
+            break;
+        case 'R':
+            if (CL("RecursiveDirectoryIterator") && (IS("__construct") || IS("getChildren")))
+                MATCH(FilesystemScan);
+            if (CL("Redis") && ce->type == ZEND_INTERNAL_CLASS && *n != '_')
+                MATCH(Redis);
+            break;
         case 'P':
+            if (CL("Predis\\Client") && (IS("executeCommand") || IS("executeRaw")))
+                MATCH(Redis);
             if (CL("Prophecy\\Prophet")) {
                 if (IS("prophesize"))
                     MATCH(ProphecyCreate);
@@ -988,6 +1070,21 @@ static zend_observer_fcall_handlers init(zend_execute_data *e)
         case 'O':
         case 'L':
             if (PRE("Illuminate\\") || PRE("Orchestra\\Testbench\\") || PRE("Laravel\\BrowserKitTesting\\")) {
+                if (CL("Illuminate\\Http\\Client\\PendingRequest") && IS("send"))
+                    MATCH(HttpClient);
+                if (CL("Illuminate\\Redis\\Connections\\Connection") && IS("command"))
+                    MATCH(Redis);
+                if (CL("Illuminate\\Mail\\Mailer") && IS("sendSymfonyMessage"))
+                    MATCH(Mailer);
+                if (CL("Illuminate\\View\\Engines\\CompilerEngine") && IS("get"))
+                    MATCH(Blade);
+                if (CL("Illuminate\\View\\Compilers\\BladeCompiler") &&
+                    (IS("compile") || IS("compileString") || IS("render")))
+                    MATCH(Blade);
+                if (CL("Illuminate\\Bus\\Dispatcher") && (IS("dispatchSync") || IS("dispatchNow")))
+                    MATCH(Bus);
+                if (CL("Illuminate\\Queue\\SyncQueue") && IS("executeJob"))
+                    MATCH(Bus);
                 if (IS("refreshApplication"))
                     MATCH(AppRefresh);
                 if (IS("call") && PRE("Laravel\\BrowserKitTesting\\"))
@@ -1093,6 +1190,8 @@ static zend_observer_fcall_handlers init(zend_execute_data *e)
             }
             break;
         case 'F':
+            if (CL("FilesystemIterator") && IS("rewind"))
+                MATCH(FilesystemScan);
             if (CL("Faker\\Generator") &&
                 (IS("format") || IS("numberBetween") || !strncmp(n, "random", 6) || IS("mimeType") ||
                  IS("fileExtension") || IS("filePath") || !strncmp(n, "blood", 5) || IS("ean13") ||
@@ -1135,6 +1234,16 @@ static zend_observer_fcall_handlers init(zend_execute_data *e)
                 if (IS("saveProfile"))
                     MATCH(SymfonyProfiler);
             }
+            if (CL("Symfony\\Component\\Finder\\Finder") && (IS("getIterator") || IS("count")))
+                MATCH(FilesystemScan);
+            if (IS("request") && (CL("Symfony\\Component\\HttpClient\\CurlHttpClient") ||
+                                  CL("Symfony\\Component\\HttpClient\\NativeHttpClient")))
+                MATCH(HttpClient);
+            if (CL("Symfony\\Component\\HttpClient\\Response\\NativeResponse") && IS("open"))
+                MATCH(OutboundHttp);
+            /* Observe delivery, not a Mailer::send that only enqueues via Messenger. */
+            if (CL("Symfony\\Component\\Mailer\\Transport\\AbstractTransport") && IS("send"))
+                MATCH(Mailer);
             if (CL("Symfony\\Component\\HttpKernel\\Kernel")) {
                 if (IS("boot") || IS("shutdown") || IS("preBoot") || IS("reboot"))
                     MATCH(Kernel);

@@ -54,9 +54,10 @@ To compare two saved reports without the native module, use [`dawdle diff`](diff
 
 ### Signals
 
-Older `dawdle/1` reports may omit newer kinds and fields. A missing signal
-never implies that the operation did not occur. If using a manually built
-module via `DAWDLE_SO`, rebuild it with the matching sources after upgrading.
+Signal kinds and layers are additive within `dawdle/1`. Older reports may
+lack them. A missing signal does not imply that the operation never occurred.
+If using a manually built module via `DAWDLE_SO`, rebuild it with the matching
+sources after upgrading.
 
 Each kind maps to a list of at most 10 entries, ordered by `exposed_ns`
 descending (ties keep trace order). Entries have `file`, `method`, `case_index`
@@ -81,6 +82,9 @@ descending (ties keep trace order). Entries have `file`, `method`, `case_index`
 | `lazy_loading` | inclusive time resolving Eloquent relations and initializing Doctrine collections or proxies | `calls`, `first_site` (if known) |
 | `kernel`, `eloquent`, `mockery`, `prophecy`, `faker`, `cake_orm` | the layer | |
 | `hashing` | hasher layer | `first_nonfactory_hash_site` (if known) |
+| `outbound_http` | observed transport, including multi-cURL waits | `calls`, `first_site` (if known) |
+| `redis` | inclusive client operations | `calls`, `flush_or_keys_ops`, `first_site` (if known) |
+| `crypto_kdf`, `mailer`, `blade`, `bus`, `filesystem_scan` | inclusive boundary time | `calls`, `first_site` (if known) |
 | `fixtures` | largest inclusive fixture event | |
 | `laravel_boot`, `database_reset` | largest inclusive event | `database_reset`: `events` |
 | `factory`, `cake_fixtures` | inclusive event time | |
@@ -190,6 +194,56 @@ middleware query, exec or statement execution) and `LaravelQueryLog`
 event dispatch (`QueryEvent`, layer `connection`) are not charged to the
 profiler. Wrapper time is exposure, not the cost of the log append alone.
 Disable collection in test configuration unless the test relies on it.
+
+### Infrastructure boundaries
+
+Each signal below has a corresponding **exclusive** layer of the same name.
+The signal uses **inclusive** time across one case, including setup and
+teardown. Within a boundary, nested calls count once for both time and
+`calls`: for example, Laravel delegating a command to Predis is one operation.
+`first_site` is the first call's non-vendor PHP caller, not necessarily the
+slowest site. The same `--min-ms` cutoff applies even to a single call.
+No URLs, hosts, headers, Redis keys, payloads, addresses, cryptographic
+inputs, scanned paths or search patterns are recorded.
+
+- **`outbound_http`** (`OutboundHttp`): `curl_exec`, `curl_multi_exec`,
+  Guzzle's stream handler and Symfony NativeResponse's open step. Multi-cURL
+  calls are **pump iterations, not request counts**. After `curl_multi_exec`,
+  `curl_multi_select` time outside those calls also contributes to exposure;
+  it stays in `process` (`Poll`) for exclusive accounting. This isn't full
+  async latency or proof of a remote connection: even a failed, local or
+  non-HTTP cURL operation can count. Check whether live transport is
+  intentional before using `Http::fake()`, `MockHttpClient` or Guzzle's
+  `MockHandler`.
+- **`http_client`** (`HttpClient`, layer only): Guzzle `Client::send` and
+  `transfer`, Laravel `PendingRequest::send` and Symfony Curl/Native client
+  `request`. These calls alone, including fake or intercepted requests, never
+  trigger `outbound_http`. Neither layer changes inbound `http_ns` semantics.
+- **`redis`** (`Redis`): phpredis `Redis` methods other than underscored
+  helpers, Predis `Client::executeCommand` / `executeRaw`, and Laravel Redis
+  `Connection::command`. Client operations can include connection management
+  or local work, not just server round trips. `flush_or_keys_ops` counts
+  recognized `FLUSHALL`, `FLUSHDB` and `KEYS` method names, Laravel command
+  names or standard Predis command classes. Raw command payloads aren't parsed.
+- **`crypto_kdf`** (`CryptoKdf`): `openssl_pkey_new`, `hash_pbkdf2` and
+  `sodium_crypto_pwhash`, separate from `password_hash` and `hasher`.
+- **`mailer`** (`Mailer`): Laravel `sendSymfonyMessage` and Symfony
+  `AbstractTransport::send`. Includes array/null transports, not a mere
+  handoff to a queue. Consider `Mail::fake()` or a null transport if delivery
+  isn't under test. Custom transports may bypass these hooks.
+- **`blade`** (`Blade`): Laravel `CompilerEngine::get` and `BladeCompiler`
+  `compile`, `compileString` and `render`. Check repeated view compilation
+  before changing cache settings. Twig stays separate.
+- **`bus`** (`Bus`): Laravel `dispatchSync`, `dispatchNow` and
+  `SyncQueue::executeJob`. Check whether inline handlers are needed or
+  `Bus::fake()` / `Queue::fake()` is appropriate. Symfony Messenger stays in
+  `framework`.
+- **`filesystem_scan`** (`FilesystemScan`): `scandir`, `glob`, Symfony Finder
+  `getIterator` and `count`, `RecursiveDirectoryIterator` construction and
+  `getChildren`, and `FilesystemIterator::rewind`. This is a lower bound for
+  lazy traversal, not a timer around the loop body. Individual file reads and
+  stat calls are not hooked. A framework scanning config on boot can point to
+  `setUp`. Check for per-dataset directory walks.
 
 ### ORM and factories
 
