@@ -5,59 +5,8 @@ declare(strict_types=1);
 namespace Dawdle;
 
 use RuntimeException;
-use stdClass;
 
-/** Only numeric metric trees belong in the additive accumulator.
- * @return array<string, mixed>
- */
-function shardMetrics(stdClass $metrics, int $limit): array
-{
-    $result = [];
-    foreach ((array) $metrics as $key => $value) {
-        if ($value instanceof stdClass) {
-            $result[$key] = shardMetrics($value, $limit);
-        } elseif (is_int($value) && ($value >= 0 || $key === 'mem_retained_bytes') && abs($value) <= $limit) {
-            $result[$key] = $value;
-        } else {
-            throw new RuntimeException('Invalid shard metric: expected an integer in range.');
-        }
-    }
-    if (isset($result['layers_ns']) && (!is_array($result['layers_ns'])
-        || array_sum($result['layers_ns']) !== ($result['wall_ns'] ?? null))) {
-        throw new RuntimeException('Invalid shard: exclusive layers must sum to wall_ns.');
-    }
-    return $result;
-}
-
-/** Keep typed report evidence, not arbitrary annotations from CI artifacts.
- * @return array<string, mixed>
- */
-function shardEntry(stdClass $entry): array
-{
-    $result = [];
-    foreach ((array) $entry as $key => $value) {
-        if (is_int($value) || is_bool($value) || is_float($value)
-            || in_array($key, ['file', 'method', 'reason', 'scope', 'phase', 'pattern', 'first_site',
-                'first_nonfactory_hash_site', 'recommendation', 'events', 'by_class', 'collectors'], true)) {
-            $result[$key] = $value;
-        }
-    }
-    return $result;
-}
-
-/** @return array<string, mixed> */
-function shardData(stdClass $doc, int $limit): array
-{
-    $files = $signals = [];
-    foreach ($doc->files as $path => $file) {
-        $files[$path] = shardMetrics($file, $limit);
-    }
-    foreach ($doc->signals as $kind => $entries) {
-        $signals[$kind] = array_map(shardEntry(...), $entries);
-    }
-    return ['totals' => shardMetrics($doc->totals, $limit), 'files' => $files, 'signals' => $signals,
-        'excluded' => array_map(shardEntry(...), $doc->excluded), 'slowest' => array_map(shardEntry(...), $doc->slowest)];
-}
+require __DIR__ . '/shard.php';
 
 /** Longest processing time first. Aggregate already orders files by descending
  * case time. Break equal loads by bucket number for reproducible plans.

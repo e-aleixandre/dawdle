@@ -36,6 +36,11 @@ try {
     $a['totals']['mem_retained_bytes'] = -5;
     $b['totals']['mem_retained_bytes'] = 1;
     $b['signals']['sleep'][0]['annotation'] = $b['extra'] = 'private_canary';
+    $counters = ['calls' => 3, 'inclusive_ns' => 50, 'annotation' => 'private_canary'];
+    $b['signals']['factory_cascade'][] = sig('D.php', 'testOne', 50) + [
+        'by_class' => ['Fixture' => $counters + ['top_level' => 1, 'nested' => 2]],
+    ];
+    $b['signals']['database_reset'][] = sig('D.php', 'testOne', 50) + ['events' => ['Migrate' => $counters]];
     $paths = [write('slow job.json', $a), write('fast.json', $b), write('short.json', $c)];
     $doc = merged([...$paths, '--out=all.json']);
     $p = $doc['pipeline'];
@@ -58,6 +63,9 @@ try {
         && $plan['estimated_max_ns'] === 13_000_000_000, 'LPT, two balanced buckets');
     check(array_column($doc['slowest'], 'case_index') === [1, 2, 4, 3, 5]
         && array_column($doc['signals']['sleep'], 'case_index') === [1, 2, 4, 3, 5], 're-ranked identities');
+    check($doc['signals']['factory_cascade'][0]['by_class']['Fixture']['nested'] === 2
+        && $doc['signals']['database_reset'][0]['events']['Migrate']['calls'] === 3, 'preserve nested counters only');
+    check(merged(['all.json', $paths[0]])['totals']['tests'] === 8, 'merged report round trips through merge');
     $json = file_get_contents("$dir/all.json");
     check(!str_contains($json, 'private_canary') && (fileperms("$dir/all.json") & 0077) === 0, 'private output');
     [$rc, $out] = offline('merge', [...$paths, '--format', 'json']);
@@ -82,7 +90,7 @@ try {
         check($rc === 0 && str_contains($out, $label) && str_contains(implode(' ', $partial['warnings']), $label), "warning: $label");
     }
     $many = merged(array_fill(0, 5, $paths[0]));
-    check(count($many['slowest']) === 10 && array_column($many['signals']['sleep'], 'case_index') === [1,4,7,10,13,2,5,8,11,14], 'bounded, stable ties');
+    check(count($many['slowest']) === 10 && array_column($many['signals']['sleep'], 'case_index') === [1, 4, 7, 10, 13, 2, 5, 8, 11, 14], 'bounded, stable ties');
     $empty = report(['tests' => 0, 'invalid_tests' => 1, 'wall_ns' => 0, 'sql_ops' => 0, 'layers_ns' => new stdClass()],
         ['files' => new stdClass(), 'runner_ns' => 0, 'slowest' => [], 'signals' => new stdClass()]);
     $zero = write('zero.json', $empty);
@@ -97,7 +105,11 @@ try {
         check($rc === 2 && $out === '' && $err !== '', 'bad invocation: ' . implode(' ', $args));
     }
     check(file_get_contents("$dir/all.json") === $json, 'no overwrite');
-    foreach (['{', [], with($a, ['schema'], 'dawdle/2'), with($a, ['runner_ns'], -1), with($a, ['totals', 'wall_ns'], 5),
+    $unbalanced = $a;
+    unset($unbalanced['files']['A.php']['layers_ns']);
+    foreach (['{', [], $unbalanced, with($a, ['signals', 'sleep', 0, 'collectors'], ['private_canary']),
+        with($b, ['signals', 'factory_cascade', 0, 'by_class', 'Fixture', 'nested'], 'private_canary'),
+        with($a, ['schema'], 'dawdle/2'), with($a, ['runner_ns'], -1), with($a, ['totals', 'wall_ns'], 5),
         with($a, ['files', 'A.php', 'layers_ns', 'sleep'], 0), with($a, ['totals', 'max_sleep_ns'], 'string'),
         with($a, ['signals', 'sleep', 0, 'case_index'], 12)] as $invalid) {
         [$rc, $out, $err] = offline('merge', ['--format=json', '--out', 'broken.json', $paths[0], write('bad.json', $invalid)]);

@@ -9,6 +9,7 @@ use RuntimeException;
 use stdClass;
 
 const ACTIVITY_COUNTERS = ['sql_ops', 'factory_sql_ops', 'sleeps', 'gc_calls', 'kernel_inits'];
+
 function counter(mixed $value): bool
 {
     return is_int($value) && $value >= 0;
@@ -51,6 +52,21 @@ function validateCaseLists(stdClass $doc, string $error): void
     }
 }
 
+function validateLayers(stdClass $metrics, string $error): void
+{
+    if (!($metrics->layers_ns ?? null) instanceof stdClass) {
+        throw new RuntimeException("$error a layers_ns object.");
+    }
+    foreach ((array) $metrics->layers_ns as $ns) {
+        if (!counter($ns)) {
+            throw new RuntimeException("$error layer times.");
+        }
+    }
+    if (array_sum((array) $metrics->layers_ns) !== $metrics->wall_ns) {
+        throw new RuntimeException("$error exclusive layers summing to wall_ns.");
+    }
+}
+
 /** Validate the report without imposing a closed list of layer or signal names. */
 function readReport(string $path, string $side): stdClass
 {
@@ -86,17 +102,7 @@ function readReport(string $path, string $side): stdClass
     if ((!$t->tests && !$t->invalid_tests) || $t->clipped_tests > $t->tests) {
         throw new RuntimeException("$error consistent case counts.");
     }
-    if (!($t->layers_ns ?? null) instanceof stdClass) {
-        throw new RuntimeException("$error totals.layers_ns object.");
-    }
-    foreach ((array) $t->layers_ns as $ns) {
-        if (!counter($ns)) {
-            throw new RuntimeException("$error layer times.");
-        }
-    }
-    if (array_sum((array) $t->layers_ns) !== $t->wall_ns) {
-        throw new RuntimeException("$error exclusive layers summing to wall_ns.");
-    }
+    validateLayers($t, $error);
     foreach (['tests', 'wall_ns', 'sql_ops'] as $key) {
         $sum = 0;
         foreach ((array) $doc->files as $file) {
