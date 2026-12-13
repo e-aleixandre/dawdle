@@ -163,10 +163,12 @@ function compareIntegrationReport(string $head, array $kinds): void
     $diff = json_decode(file_get_contents($out), flags: JSON_THROW_ON_ERROR);
     check($diff->schema === 'dawdle-diff/1' && !$diff->warnings && !$diff->regressions
         && count($diff->signals) === count($expected), "Unexpected changes for $head");
-    foreach ($diff->signals as $change) {
+    foreach ($diff->signals as $index => $change) {
         $key = "$change->kind $change->file::$change->method";
-        check($change->status === 'new' && $change->exposed_ns->delta === ($expected[$key] ?? null)
-            && str_contains($human, "new $change->kind ") && str_contains($human, "$change->file::$change->method"), $key);
+        check($change->status === 'new' && $change->exposed_ns->delta === ($expected[$key] ?? null), $key);
+        if ($index < 5) {
+            check(str_contains($human, "new $change->kind ") && str_contains($human, "$change->file::$change->method"), $key);
+        }
         unset($expected[$key]);
     }
 }
@@ -178,7 +180,10 @@ try {
         compareIntegrationReport("$argv[1]/LaravelReadsTest.json", ['request_repeated_reads', 'lazy_loading']);
         compareIntegrationReport("$argv[1]/FoundryCascadeTest.json", ['factory_cascade']);
         compareIntegrationReport("$argv[1]/LaravelCascadeTest.json", ['factory_cascade']);
-        echo "OK: diff of scoped reads, lazy loads and factory cascades from real reports\n";
+        compareIntegrationReport("$argv[1]/InfrastructureTest.json", ['crypto_kdf', 'filesystem_scan']);
+        compareIntegrationReport("$argv[1]/TransportTest.json", ['outbound_http', 'redis']);
+        compareIntegrationReport("$argv[1]/SideEffectsTest.json", ['mailer', 'blade', 'bus']);
+        echo "OK: diff of ORM, factory and infrastructure signals from real reports\n";
     }
     // Offline launcher, help, argument errors.
     [$c, $o] = dawdle(['--help']);

@@ -42,7 +42,7 @@ for suite in orm modern; do
     cd "$root/tests/projects/$suite"
     case $suite in
         orm) tests='RecoveryTest DepthTest ObservationTest AdapterTest ToolsTest KernelTest DoctrineReadsTest FoundryCascadeTest' ;;
-        modern) tests='IsolationTest EcosystemTest LazyDatabaseTest CakeOrmTest PestFileTest LaravelReadsTest LaravelCascadeTest' ;;
+        modern) tests='IsolationTest EcosystemTest LazyDatabaseTest CakeOrmTest PestFileTest LaravelReadsTest LaravelCascadeTest InfrastructureTest TransportTest SideEffectsTest' ;;
     esac
     for test in $tests; do
         runner=vendor/bin/phpunit
