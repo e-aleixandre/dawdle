@@ -1,4 +1,4 @@
-/* Selective wall-clock observer for a single PHP CLI request (Linux, main thread only). */
+/* Selective wall-clock observer for a single PHP CLI request (Linux/macOS, main thread only). */
 #ifdef HAVE_CONFIG_H
 #include "config.h"
 #endif

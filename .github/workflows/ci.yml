@@ -1,22 +1,28 @@
 name: Test Dawdle
 on:
   push:
-    branches: [main]
+    branches: [main, 'feat/**']
   pull_request:
 permissions:
   contents: read
 jobs:
   test:
-    runs-on: ubuntu-24.04
+    name: linux ${{ matrix.runner == 'ubuntu-24.04-arm' && 'aarch64' || 'x86_64' }} / PHP ${{ matrix.php }}
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 18
     strategy:
       fail-fast: false
       matrix:
+        runner: [ubuntu-24.04]
         php: ['8.2', '8.3', '8.4', '8.5', '8.6']
+        include:
+          - runner: ubuntu-24.04-arm
+            php: '8.4'
     container: php:${{ matrix.php }}-cli
     env:
       COMPOSER_ALLOW_SUPERUSER: '1'
       CC: ${{ matrix.php == '8.4' && 'clang' || 'gcc' }}
+      EXPECTED_ARCH: ${{ matrix.runner == 'ubuntu-24.04-arm' && 'aarch64' || 'x86_64' }}
     steps:
       - name: Install build dependencies and Composer
         run: |
@@ -29,6 +35,10 @@ jobs:
           echo '04f8b003da4e3a2459056591fbfebd02b4dc3e5adeb158616b90cf55a65113ec  /usr/local/bin/composer' | sha256sum -c -
           chmod +x /usr/local/bin/composer
           php -v
+      - name: Confirm the native architecture
+        run: |
+          test "$(uname -m)" = "$EXPECTED_ARCH"
+          php -r 'exit(php_uname("m") === getenv("EXPECTED_ARCH") ? 0 : 1);'
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
@@ -40,6 +50,51 @@ jobs:
       - name: Native warnings, both build paths and PHPUnit / Pest
         run: |
           "$CC" -O3 -Wall -Wextra -Werror -fPIC -shared -DCOMPILE_DL_DAWDLE=1 $(php-config --includes) ext/dawdle.c -o /tmp/check.so
+          composer test
+          composer test:dist
+      - name: PHPStan and benchmark integrity
+        run: |
+          composer install --prefer-dist --no-interaction --no-progress --no-scripts
+          composer analyse
+          php bench/verify.php
+
+  macos:
+    name: macOS arm64 / Homebrew PHP
+    runs-on: macos-15
+    timeout-minutes: 25
+    env:
+      HOMEBREW_NO_AUTO_UPDATE: '1'
+      HOMEBREW_NO_INSTALL_CLEANUP: '1'
+      HOMEBREW_NO_ENV_HINTS: '1'
+      CC: clang
+    steps:
+      - name: Install Homebrew PHP and Composer
+        run: |
+          brew install php@8.4 autoconf
+          echo "$(brew --prefix php@8.4)/bin" >> "$GITHUB_PATH"
+          mkdir -p "$RUNNER_TEMP/bin"
+          curl -fsSL https://getcomposer.org/download/2.11.3/composer.phar -o "$RUNNER_TEMP/bin/composer"
+          echo '04f8b003da4e3a2459056591fbfebd02b4dc3e5adeb158616b90cf55a65113ec  '"$RUNNER_TEMP/bin/composer" | shasum -a 256 -c -
+          chmod +x "$RUNNER_TEMP/bin/composer"
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+      - name: Confirm the native architecture
+        run: |
+          php -v
+          test "$(uname -s)" = Darwin
+          test "$(uname -m)" = arm64
+          php -r 'exit(PHP_OS_FAMILY === "Darwin" && php_uname("m") === "arm64" ? 0 : 1);'
+          lipo -archs "$(php -r 'echo PHP_BINARY;')" | grep -qx arm64
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Validate metadata and install the isolated fixtures
+        run: |
+          composer validate --strict --no-check-lock
+          sh tests/install.sh
+      - name: Native warnings, both build paths and PHPUnit / Pest
+        run: |
+          "$CC" -O3 -Wall -Wextra -Werror -fPIC -bundle -undefined dynamic_lookup -DCOMPILE_DL_DAWDLE=1 $(php-config --includes) ext/dawdle.c -o "$RUNNER_TEMP/check.so"
+          lipo -archs "$RUNNER_TEMP/check.so" | grep -qx arm64
           composer test
           composer test:dist
       - name: PHPStan and benchmark integrity

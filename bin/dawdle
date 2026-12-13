@@ -5,10 +5,10 @@
 set -eu
 self=$0
 while [ -L "$self" ]; do
-    link=$(readlink -- "$self")
-    case $link in /*) self=$link ;; *) self=$(dirname -- "$self")/$link ;; esac
+    link=$(readlink "$self")
+    case $link in /*) self=$link ;; *) self=$(dirname "$self")/$link ;; esac
 done
-base=$(CDPATH= cd -- "$(dirname -- "$self")/.." && pwd)
+base=$(CDPATH= cd -- "$(dirname "$self")/.." && pwd)
 
 # Help must work even when the binary being diagnosed is missing or malformed.
 for arg in "$@"; do

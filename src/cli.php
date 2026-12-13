@@ -193,9 +193,10 @@ function run(array $args): int
         return 0;
     }
     $opts = options($args);
-    if (PHP_OS_FAMILY !== 'Linux' || PHP_INT_SIZE !== 8 || !supportedVersion(PHP_VERSION_ID)
+    if ((PHP_OS_FAMILY !== 'Linux' && !(isMac() && php_uname('m') === 'arm64'))
+        || PHP_INT_SIZE !== 8 || !supportedVersion(PHP_VERSION_ID)
         || (PHP_ZTS && PHP_VERSION_ID < 80600)) {
-        throw new RuntimeException('Use a Linux 64-bit PHP 8.2 to 8.6 CLI: non-thread-safe, or ZTS only on PHP 8.6 (single-threaded CLI).');
+        throw new RuntimeException('Use 64-bit PHP CLI 8.2 to 8.6 on Linux or macOS arm64: non-thread-safe, or ZTS only on PHP 8.6 (single-threaded CLI).');
     }
     checkPhpChoice($opts['php']);
     $build = $opts['action'] === 'build';

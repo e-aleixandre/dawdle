@@ -6,6 +6,28 @@ namespace Dawdle;
 
 use RuntimeException;
 
+function isMac(): bool
+{
+    return PHP_OS_FAMILY === 'Darwin';
+}
+
+/** Extra next-step advice, only where the platform has a well-known remedy. */
+function macHint(string $advice): string
+{
+    return isMac() ? " $advice" : '';
+}
+
+/** The /usr/bin/cc shim exists on every Mac but only works with Command Line Tools. */
+function commandLineToolsMissing(string $cc): bool
+{
+    if (!isMac() || dirname($cc) !== '/usr/bin' || !is_executable('/usr/bin/xcode-select')) {
+        return false;
+    }
+    $proc = proc_open(['/usr/bin/xcode-select', '-p'],
+        [['file', '/dev/null', 'r'], ['file', '/dev/null', 'w'], ['file', '/dev/null', 'w']], $pipes);
+    return !is_resource($proc) || proc_close($proc) !== 0;
+}
+
 /** A tool name is a single executable, never a shell expression. */
 function executable(string $name, string $hint): string
 {
@@ -48,7 +70,8 @@ function moduleLoads(string $path): bool
 function checkModule(string $path): void
 {
     if (!moduleLoads($path)) {
-        throw new RuntimeException('Cannot load Dawdle. Check PHP version, module ABI, permissions and noexec mounts.');
+        throw new RuntimeException('Cannot load Dawdle. Check PHP version, module ABI, permissions and noexec mounts.'
+            . macHint('On macOS also check that PHP and the compiler target the same architecture (arm64).'));
     }
 }
 
@@ -58,12 +81,14 @@ function checkModule(string $path): void
  */
 function phpConfig(): string
 {
+    $hint = 'Install the matching PHP development headers or set PHP_CONFIG.'
+        . macHint('If Laravel Herd lacks headers, use --php with Homebrew PHP (brew install php) and its php-config.');
     $explicit = getenv('PHP_CONFIG');
     if ($explicit !== false && $explicit !== '') {
-        $config = executable($explicit, 'Install the matching PHP development headers or set PHP_CONFIG.');
+        $config = executable($explicit, $hint);
         $version = tool([$config, '--vernum'], 'php-config --vernum failed.');
         if ($version !== (string) PHP_VERSION_ID) {
-            throw new RuntimeException("php-config ($version) does not match PHP " . PHP_VERSION . '. Set PHP_CONFIG.');
+            throw new RuntimeException("php-config ($version) does not match PHP " . PHP_VERSION . ". $hint");
         }
         return $config;
     }
@@ -91,21 +116,27 @@ function phpConfig(): string
         $found ??= $version;
     }
     if ($found !== null) {
-        throw new RuntimeException("php-config ($found) does not match PHP " . PHP_VERSION . '. Set PHP_CONFIG.');
+        throw new RuntimeException("php-config ($found) does not match PHP " . PHP_VERSION . ". $hint");
     }
-    throw new RuntimeException('Missing php-config. Install the matching PHP development headers or set PHP_CONFIG.');
+    throw new RuntimeException("Missing php-config. $hint");
 }
 
 function compileModule(string $target): void
 {
     $config = phpConfig();
-    $cc = executable(getenv('CC') ?: 'cc', 'Install a C compiler or set CC.');
+    $cc = executable(getenv('CC') ?: 'cc', 'Install a C compiler or set CC.' . macHint('On macOS run: xcode-select --install'));
+    if (commandLineToolsMissing($cc)) {
+        throw new RuntimeException('Apple Command Line Tools are missing (C compiler). Run: xcode-select --install, then retry.');
+    }
     $includes = preg_split('/\s+(?=-I)/', tool([$config, '--includes'], 'Cannot locate PHP headers.'));
     if (!$includes || !str_starts_with($includes[0], '-I')) {
         throw new RuntimeException('Invalid php-config --includes; install PHP development headers.');
     }
-    tool([$cc, '-O3', '-Wall', '-Wextra', '-fPIC', '-shared', '-DCOMPILE_DL_DAWDLE=1', ...$includes,
-        __DIR__ . '/../ext/dawdle.c', '-o', $target], 'Compilation failed; see compiler output above.');
+    // Mach-O modules resolve Zend symbols from the php binary when loaded.
+    $link = isMac() ? ['-bundle', '-undefined', 'dynamic_lookup'] : ['-shared'];
+    tool([$cc, '-O3', '-Wall', '-Wextra', '-fPIC', ...$link, '-DCOMPILE_DL_DAWDLE=1', ...$includes,
+        __DIR__ . '/../ext/dawdle.c', '-o', $target], 'Compilation failed; see compiler output above.'
+        . macHint('If the compiler is missing or outdated, run: xcode-select --install'));
     checkModule($target);
 }
 
@@ -123,7 +154,8 @@ function modulePath(string $scratch): string
     }
 
     $home = getenv('HOME');
-    $base = getenv('XDG_CACHE_HOME') ?: ($home ? "$home/.cache" : '');
+    $fallback = $home ? ($home . (isMac() ? '/Library/Caches' : '/.cache')) : '';
+    $base = getenv('XDG_CACHE_HOME') ?: $fallback;
     $cache = "$base/dawdle";
     if (!str_starts_with($base, '/') || (!is_dir($cache) && !@mkdir($cache, 0700, true) && !is_dir($cache))
         || is_link($cache) || fileowner($cache) !== fileowner($scratch) || (fileperms($cache) & 0077) !== 0) {

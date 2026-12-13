@@ -86,12 +86,12 @@ grep -q 'serial, in-process' "$out/stderr"
 # PHP selection: --php wins over PHP_BINARY, controller and runner share it.
 real=$(php -r 'echo PHP_BINARY;')
 mkdir "$out/phpbin"
-printf '%s\n' '<?php echo "BIN:", PHP_BINARY, "\n"; echo "PIPE:", str_contains((string) @file_get_contents("/proc/self/environ"), "DAWDLE_PIPE=3\0") ? "3" : "?", "\n";' >"$out/which.php"
+printf '%s\n' '<?php echo "BIN:", PHP_BINARY, "\n"; echo "ACTIVE:", (int) (extension_loaded("dawdle") && getenv("DAWDLE_PIPE") === false), "\n";' >"$out/which.php"
 cp "$real" "$out/phpbin/php-alt"
-alt=$(CDPATH= cd -- "$out/phpbin" && pwd)/php-alt
+alt=$(CDPATH= cd -- "$out/phpbin" && pwd -P)/php-alt
 expect 2 env -u PHP_BINARY "$cli" "$out/which.php"
 grep -Fxq "BIN:$real" "$out/stdout"
-grep -Fxq 'PIPE:3' "$out/stdout"
+grep -Fxq 'ACTIVE:1' "$out/stdout"
 expect 2 env PHP_BINARY="$alt" "$cli" "$out/which.php"
 grep -Fxq "BIN:$alt" "$out/stdout"
 expect 2 env PHP_BINARY="$real" "$cli" --php "$alt" "$out/which.php"
@@ -99,6 +99,17 @@ grep -Fxq "BIN:$alt" "$out/stdout"
 expect 2 env PHP_BINARY=/missing/php "$cli" --php=php-alt "$out/which.php"
 expect 2 env PATH="$out/phpbin:$PATH" "$cli" --php php-alt "$out/which.php"
 grep -Fxq "BIN:$alt" "$out/stdout"
+# Without XDG_CACHE_HOME the cache lives in the platform default under HOME.
+mkdir "$out/home"
+expect 0 env -u XDG_CACHE_HOME HOME="$out/home" "$cli" --build
+case $(uname -s) in Darwin) default=Library/Caches ;; *) default=.cache ;; esac
+test "$(dirname "$(cat "$out/stdout")")" = "$out/home/$default/dawdle"
+# Do not reuse a shared cache, or relax its permissions.
+mkdir -p "$out/shared/dawdle"
+chmod 0777 "$out/shared/dawdle"
+expect 0 env XDG_CACHE_HOME="$out/shared" "$cli" --build
+grep -q 'no private cache' "$out/stdout"
+test -z "$(ls -A "$out/shared/dawdle")"
 # A cache entry is private to the selected binary.
 expect 0 env XDG_CACHE_HOME="$out/alt-cache" "$cli" --php "$alt" --build
 grep -q 'dawdle/.*\.so$' "$out/stdout"
