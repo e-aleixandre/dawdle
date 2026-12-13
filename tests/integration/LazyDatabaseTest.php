@@ -37,6 +37,7 @@ final class LazyDatabaseTest extends TestCase
 
     protected function beforeRefreshingDatabase(): void
     {
+        DB::statement('CREATE TABLE reset_control (id INTEGER)');
         // Identical reads issued by the deferred reset must not count as factory reads.
         for ($i = 0; $i < 6; $i++) {
             DB::selectOne('SELECT 1 AS n');

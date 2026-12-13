@@ -30,7 +30,8 @@
     X(PasswordHash) X(PasswordVerify) X(FactoryBcrypt) X(FactoryArgon) X(FactoryHash) X(MockCreate) \
     X(MockExpect) X(MockVerify) X(MockCheck) X(ProphecyCreate) X(ProphecyExpect) X(ProphecyVerify) \
     X(Faker) X(CakeTable) X(CakeQuery) X(CakeConnection) X(CakeFixture) X(Hasher) \
-    X(Twig) X(Validator) X(Serializer) X(Messenger) X(Autoload) X(DoctrineLazyLoad) X(Other)
+    X(Twig) X(Validator) X(Serializer) X(Messenger) X(Autoload) X(DoctrineLazyLoad) \
+    X(SymfonyProfiler) X(DoctrineDebug) X(DoctrineLogger) X(LaravelQueryLog) X(QueryEvent) X(DatabaseTruncation) X(Other)
 /* clang-format on */
 #define ID(x) x,
 enum group { GROUPS(ID) COUNT };
@@ -42,6 +43,7 @@ typedef int64_t ns;
 #define HANDLES (1u << 18)
 #define SQL_SLOTS 4096
 #define REPEATED_READS 5
+#define STALL_NS 250000000
 #define MAX_FACTORIES 64
 static struct factory_stats {
     zend_class_entry *ce;
@@ -52,7 +54,8 @@ static struct {
     zend_execute_data *frame;
     int group;
     int factory;
-    ns start;
+    ns start, self;
+    int destructive;
 } stack[MAX_DEPTH];
 static struct {
     uint32_t visits, repeated;
@@ -88,6 +91,9 @@ static struct {
     int64_t sql_at_sleep;
     unsigned sql_between_sleeps, commands;
     char sleep_site[1024], process_site[1024];
+    unsigned ddl, truncates, stalls;
+    ns reset_pdo, max_sql_op, stalled_sql;
+    char reset_site[1024], stall_site[1024];
     unsigned setup_ops, setup_flushes, setup_builds, setup_loads;
     unsigned pest, factory_ops, factory_peak, factory_select_peak;
     ns factory_pdo;
@@ -211,6 +217,18 @@ static void write_case(ns elapsed)
         number(context.setup_loads);
         byte('\n');
     }
+    if (context.max_sql_op || context.ddl || context.truncates) {
+        byte('D');
+        number(context.max_sql_op);
+        number(context.stalls);
+        number(context.stalled_sql);
+        number(context.ddl);
+        number(context.truncates);
+        number(context.reset_pdo);
+        field(context.stall_site);
+        field(context.reset_site);
+        byte('\n');
+    }
     write_reads("request", &context.worst_request);
     write_reads("body", &context.body);
     if (context.lazy) {
@@ -260,8 +278,8 @@ static void write_case(ns elapsed)
 /* The first query inside a factory can trigger an unrelated lazy schema reset. */
 static inline int resetting(void)
 {
-    return active[RefreshDatabase] || active[DatabaseMigrations] || active[MigrateFresh] || active[Migrate] ||
-           active[Rollback];
+    return active[RefreshDatabase] || active[DatabaseMigrations] || active[DatabaseTruncation] ||
+           active[MigrateFresh] || active[Migrate] || active[Rollback];
 }
 
 static inline int factory_work(void)
@@ -311,15 +329,43 @@ static void app_read(zend_execute_data *e, struct reads *r, unsigned slot)
         first_site(e, r->site, sizeof r->site);
     }
 }
-/* Store only bounded, in-process equality tags. Never export SQL or its hashes. */
-static void sql(zend_execute_data *e)
+
+/* Read declared storage only, without invoking property hooks or user code. */
+static zval *declared_property(zend_execute_data *e, const char *name)
 {
-    if (!ZEND_CALL_NUM_ARGS(e))
-        return;
-    zval *z = ZEND_CALL_ARG(e, 1);
-    if (Z_TYPE_P(z) != IS_STRING)
-        return;
-    uint64_t hash = ZSTR_HASH(Z_STR_P(z));
+    if (Z_TYPE(e->This) != IS_OBJECT)
+        return NULL;
+    zend_property_info *pi = zend_hash_str_find_ptr(&e->func->common.scope->properties_info, name, strlen(name));
+    if (!pi || (pi->flags & ZEND_ACC_STATIC) || pi->offset < OBJ_PROP_TO_OFFSET(0))
+        return NULL;
+#if PHP_VERSION_ID >= 80400
+    if ((pi->flags & ZEND_ACC_VIRTUAL) || pi->offset == ZEND_VIRTUAL_PROPERTY_OFFSET)
+        return NULL;
+#endif
+    return OBJ_PROP(Z_OBJ(e->This), pi->offset);
+}
+
+/* Bound prefix work even on malformed or heavily indented statements. */
+static const char *sql_prefix(zval *z)
+{
+    if (!z || Z_TYPE_P(z) != IS_STRING)
+        return "";
+    const char *q = Z_STRVAL_P(z);
+    for (unsigned i = 0; i < 64 && (*q == ' ' || *q == '\t' || *q == '\n' || *q == '\r'); ++i)
+        ++q;
+    return q;
+}
+
+static inline int keyword(const char *q, const char *word)
+{
+    size_t n = strlen(word);
+    return !strncasecmp(q, word, n) && q[n] && strchr(" \r\n\t", q[n]);
+}
+
+/* Store only bounded, in-process equality tags. Never export SQL or its hashes. */
+static void sql_template(zend_execute_data *e, zend_string *query, int select)
+{
+    uint64_t hash = ZSTR_HASH(query);
     sql_count++;
     for (unsigned p = 0; p < SQL_SLOTS; p++) {
         unsigned slot = (hash + p) % SQL_SLOTS;
@@ -336,9 +382,6 @@ static void sql(zend_execute_data *e)
             duplicate++;
         if (n > sql_max)
             sql_max = n;
-        const char *q = Z_STRVAL_P(z);
-        q += strspn(q, " \r\n\t");
-        int select = !strncasecmp(q, "SELECT", 6) && q[6] && strchr(" \r\n\t", q[6]);
         if (factory_work()) {
             unsigned hits = ++templates[slot].factory_count;
             if (hits > context.factory_peak)
@@ -355,6 +398,60 @@ static void sql(zend_execute_data *e)
     clipped = 1;
 }
 
+static int manual_reset(zend_execute_data *e, const char *q)
+{
+    if (resetting() || active[LazyRefresh])
+        return 0;
+    if (keyword(q, "TRUNCATE"))
+        context.truncates++;
+    else if (keyword(q, "DROP") || keyword(q, "CREATE") || keyword(q, "ALTER"))
+        context.ddl++;
+    else
+        return 0;
+    first_site(e, context.reset_site, sizeof context.reset_site);
+    return 1;
+}
+
+/* Prepare counts templates, never operations. At execute, inspect only the
+ * declared queryString prefix, not bound values or driver-expanded SQL. */
+static int sql_begin(int g, zend_execute_data *e)
+{
+    zval *z = g == Execute ? declared_property(e, "queryString") :
+                            (ZEND_CALL_NUM_ARGS(e) ? ZEND_CALL_ARG(e, 1) : NULL);
+    const char *q = sql_prefix(z);
+    if (g == Direct && (!strncasecmp(q, "SAVEPOINT ", 10) || !strncasecmp(q, "RELEASE SAVEPOINT ", 18) ||
+                        !strncasecmp(q, "ROLLBACK TO ", 12)))
+        return Transaction;
+    if (g != Execute && z && Z_TYPE_P(z) == IS_STRING)
+        sql_template(e, Z_STR_P(z), keyword(q, "SELECT"));
+    if (g == Prepare)
+        return g;
+    stack[depth].destructive = manual_reset(e, q);
+    if (factory_work())
+        context.factory_ops++;
+    else {
+        struct reads *r = app_scope();
+        if (r)
+            r->ops++;
+    }
+    return g;
+}
+
+static void sql_end(zend_execute_data *e)
+{
+    /* Do not mistake time in observed callbacks (e.g. a SQLite UDF) for a lock. */
+    ns op = stack[depth].self;
+    if (op > context.max_sql_op)
+        context.max_sql_op = op;
+    if (op >= STALL_NS) {
+        context.stalls++;
+        context.stalled_sql += op;
+        first_site(e, context.stall_site, sizeof context.stall_site);
+    }
+    if (stack[depth].destructive)
+        context.reset_pdo += op;
+}
+
 static inline void tick(ns t)
 {
     int g = stack[depth - 1].group;
@@ -363,6 +460,7 @@ static inline void tick(ns t)
     prior = t;
     /* PDO groups form a contiguous block in GROUPS. */
     if (g >= Prepare && g <= Transaction) {
+        stack[depth - 1].self += d;
         if (factory_work())
             context.factory_pdo += d;
         else {
@@ -375,19 +473,6 @@ static inline void tick(ns t)
         in_setup += d;
     if (active[Request])
         in_http += d;
-}
-
-/* Read declared storage only, without invoking property hooks or user code. */
-static zval *test_property(zend_execute_data *e, const char *name)
-{
-    zend_property_info *pi = zend_hash_str_find_ptr(&e->func->common.scope->properties_info, name, strlen(name));
-    if (!pi || (pi->flags & ZEND_ACC_STATIC) || pi->offset < OBJ_PROP_TO_OFFSET(0))
-        return NULL;
-#if PHP_VERSION_ID >= 80400
-    if ((pi->flags & ZEND_ACC_VIRTUAL) || pi->offset == ZEND_VIRTUAL_PROPERTY_OFFSET)
-        return NULL;
-#endif
-    return OBJ_PROP(Z_OBJ(e->This), pi->offset);
 }
 
 static void exclude_case(void)
@@ -449,14 +534,14 @@ static void begin_case(zend_execute_data *e, ns t)
     /* The method is a declared property on PHPUnit's base. Avoid invoking magic methods. */
     const char *properties[] = {"methodName", "name"};
     for (int i = 0; i < 2; i++) {
-        zval *value = test_property(e, properties[i]);
+        zval *value = declared_property(e, properties[i]);
         if (value && Z_TYPE_P(value) == IS_STRING) {
             snprintf(method, sizeof method, "%s", Z_STRVAL_P(value));
             break;
         }
     }
-    zval *isolated = test_property(e, "runTestInSeparateProcess");
-    zval *isolated_class = test_property(e, "runClassInSeparateProcess");
+    zval *isolated = declared_property(e, "runTestInSeparateProcess");
+    zval *isolated_class = declared_property(e, "runClassInSeparateProcess");
     if ((isolated && Z_TYPE_P(isolated) == IS_TRUE) || (isolated_class && Z_TYPE_P(isolated_class) == IS_TRUE))
         invalid = "process_isolation";
     start = prior = t;
@@ -564,6 +649,9 @@ static void enter(int g, zend_execute_data *e)
         scan_base = exclusive[Managed];
         epoch++;
     }
+    stack[depth].destructive = 0;
+    if (g == Direct || g == Prepare || g == Execute)
+        g = sql_begin(g, e);
     if (active[Setup] && !resetting()) {
         if (g == Direct || g == Execute)
             context.setup_ops++;
@@ -573,17 +661,6 @@ static void enter(int g, zend_execute_data *e)
             context.setup_builds++;
         if ((g == Alice || g == DataFixtures || g == FixtureConvention) && !active[g])
             context.setup_loads++;
-    }
-    if (g == Direct || g == Prepare)
-        sql(e);
-    if (g == Direct || g == Execute) {
-        if (factory_work())
-            context.factory_ops++;
-        else {
-            struct reads *r = app_scope();
-            if (r)
-                r->ops++;
-        }
     }
     if (g == Request && !active[Request]) {
         ++context.request_id;
@@ -602,6 +679,7 @@ static void enter(int g, zend_execute_data *e)
     }
     if (g == Spawn || g == Wait || g == Poll)
         first_site(e, context.process_site, sizeof context.process_site);
+    stack[depth].self = 0;
     stack[depth].frame = e;
     stack[depth].group = g;
     stack[depth++].start = t;
@@ -629,6 +707,8 @@ static void leave(zend_execute_data *e, zval *value)
     ns elapsed = t - stack[depth].start;
     if (!--active[g])
         inclusive[g] += elapsed;
+    if (g == Direct || g == Execute || g == Transaction)
+        sql_end(e);
     if (g == Sleep && elapsed > context.max_sleep)
         context.max_sleep = elapsed;
     if ((g == LazyLoad || g == DoctrineLazyLoad) && !active[LazyLoad] && !active[DoctrineLazyLoad])
@@ -689,20 +769,29 @@ static void command(zend_execute_data *e)
     enter(Wait, e);
 }
 
-static void statement(zend_execute_data *e)
+/* Both methods run even with collection disabled. The flag can change during
+ * the call, so pair the end with the actual frame rather than rereading it. */
+static void collector_begin(zend_execute_data *e)
 {
     if (trace_fd < 0 || !in_test || invalid)
         return;
-    int group = Direct;
-    if (ZEND_CALL_NUM_ARGS(e) && Z_TYPE_P(ZEND_CALL_ARG(e, 1)) == IS_STRING) {
-        const char *q = Z_STRVAL_P(ZEND_CALL_ARG(e, 1));
-        while (*q == ' ' || *q == '\t' || *q == '\n')
-            ++q;
-        if (!strncasecmp(q, "SAVEPOINT ", 10) || !strncasecmp(q, "RELEASE SAVEPOINT ", 18) ||
-            !strncasecmp(q, "ROLLBACK TO ", 12))
-            group = Transaction;
-    }
-    enter(group, e);
+    int laravel = zend_string_equals_literal(e->func->common.function_name, "logQuery");
+    zval *flag = declared_property(e, laravel ? "loggingQueries" : "enabled");
+    if (flag && Z_TYPE_P(flag) == IS_TRUE)
+        enter(laravel ? LaravelQueryLog : SymfonyProfiler, e);
+}
+
+/* Dispatch happens even with logging off. Do not charge its listeners to the log. */
+static void query_event(zend_execute_data *e)
+{
+    if (trace_fd >= 0 && active[LaravelQueryLog])
+        enter(QueryEvent, e);
+}
+
+static void conditional_end(zend_execute_data *e, zval *value)
+{
+    if (trace_fd >= 0 && depth && stack[depth - 1].frame == e)
+        leave(e, value);
 }
 
 static void entity(zend_execute_data *e)
@@ -817,6 +906,8 @@ static zend_observer_fcall_handlers init(zend_execute_data *e)
     if ((IS("refreshDatabase") || IS("baseRefreshDatabase")) &&
         testing_trait(f, "/Foundation/Testing/RefreshDatabase.php"))
         MATCH(RefreshDatabase);
+    if (IS("truncateDatabaseTables") && testing_trait(f, "/Foundation/Testing/DatabaseTruncation.php"))
+        MATCH(DatabaseTruncation);
     if (IS("runDatabaseMigrations") && testing_trait(f, "/Foundation/Testing/DatabaseMigrations.php"))
         MATCH(DatabaseMigrations);
     if (IS("call") && testing_trait(f, "/Foundation/Testing/Concerns/MakesHttpRequests.php"))
@@ -851,7 +942,7 @@ static zend_observer_fcall_handlers init(zend_execute_data *e)
                 if (IS("prepare"))
                     MATCH(Prepare);
                 if (IS("query") || IS("exec"))
-                    return (zend_observer_fcall_handlers){statement, leave};
+                    MATCH(Direct);
                 if (IS("commit") || IS("rollBack") || IS("beginTransaction"))
                     MATCH(Transaction);
                 if (IS("__construct") || IS("connect"))
@@ -886,8 +977,14 @@ static zend_observer_fcall_handlers init(zend_execute_data *e)
                     if (CL("Illuminate\\Database\\Console\\Migrations\\RollbackCommand"))
                         MATCH(Rollback);
                 }
-                if (CL("Illuminate\\Database\\Connection") && IS("run"))
-                    MATCH(Connection);
+                if (CL("Illuminate\\Database\\Connection")) {
+                    if (IS("run"))
+                        MATCH(Connection);
+                    if (IS("event"))
+                        return (zend_observer_fcall_handlers){query_event, conditional_end};
+                    if (IS("logQuery"))
+                        return (zend_observer_fcall_handlers){collector_begin, conditional_end};
+                }
                 if (CL("Illuminate\\Database\\Eloquent\\Model")) {
                     if (IS("save") || IS("delete") || IS("refresh") || IS("newFromBuilder"))
                         MATCH(EloquentModel);
@@ -943,6 +1040,9 @@ static zend_observer_fcall_handlers init(zend_execute_data *e)
             if (PRE("Doctrine\\ORM\\") &&
                 (IS("execute") || IS("load") || IS("loadAll") || IS("parse") || IS("loadCollection")))
                 MATCH(Read);
+            if ((CL("Doctrine\\DBAL\\Logging\\Connection") && (IS("query") || IS("exec"))) ||
+                (CL("Doctrine\\DBAL\\Logging\\Statement") && IS("execute")))
+                MATCH(DoctrineLogger);
             if (PRE("Doctrine\\DBAL\\") &&
                 (IS("executeQuery") || IS("executeStatement") || IS("execute") || IS("prepare")))
                 MATCH(DBAL);
@@ -998,6 +1098,14 @@ static zend_observer_fcall_handlers init(zend_execute_data *e)
                 MATCH(Autoload);
             break;
         case 'S':
+            if (CL("Symfony\\Bridge\\Doctrine\\Middleware\\Debug\\DebugDataHolder") && IS("addQuery"))
+                MATCH(DoctrineDebug);
+            if (CL("Symfony\\Component\\HttpKernel\\Profiler\\Profiler")) {
+                if (IS("collect"))
+                    return (zend_observer_fcall_handlers){collector_begin, conditional_end};
+                if (IS("saveProfile"))
+                    MATCH(SymfonyProfiler);
+            }
             if (CL("Symfony\\Component\\HttpKernel\\Kernel")) {
                 if (IS("boot") || IS("shutdown") || IS("preBoot") || IS("reboot"))
                     MATCH(Kernel);

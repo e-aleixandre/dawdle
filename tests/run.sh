@@ -28,7 +28,7 @@ cp -R ext "$tmp/ext"
     trap 'rc=$?; if [ "$rc" != 0 ]; then cat "$tmp"/*.log >&2; fi' EXIT
     phpize >"$tmp/phpize.log"
     ./configure --enable-dawdle --with-php-config="${PHP_CONFIG:-php-config}" >"$tmp/configure.log"
-    make -j2 >"$tmp/make.log"
+    make -j2 CFLAGS="-O3 -Wall -Wextra -Werror" >"$tmp/make.log"
     NO_INTERACTION=1 REPORT_EXIT_STATUS=1 make test TESTS=tests/inactive.phpt >"$tmp/phpt.log"
     php -n -d extension="$tmp/ext/modules/dawdle.so" -r 'exit(phpversion("dawdle")==="0.1.0" ? 0 : 1);'
 )
@@ -42,8 +42,8 @@ sh ../../cli.sh "$tmp"
 for suite in orm modern; do
     cd "$root/tests/projects/$suite"
     case $suite in
-        orm) tests='RuntimeTest RecoveryTest DepthTest ObservationTest AdapterTest ToolsTest KernelTest DoctrineSuiteTest DoctrineReadsTest FoundryCascadeTest' ;;
-        modern) tests='RuntimeTest IsolationTest EcosystemTest LazyDatabaseTest LaravelSuiteTest CakeOrmTest PestFileTest LaravelReadsTest LaravelCascadeTest' ;;
+        orm) tests='RuntimeTest RecoveryTest DepthTest ObservationTest AdapterTest ToolsTest KernelTest DoctrineSuiteTest DoctrineDiagnosticsTest DoctrineReadsTest FoundryCascadeTest' ;;
+        modern) tests='IsolationTest EcosystemTest LazyDatabaseTest TruncationTest LaravelSuiteTest LaravelDiagnosticsTest CakeOrmTest PestFileTest LaravelReadsTest LaravelCascadeTest' ;;
     esac
     for test in $tests; do
         runner=vendor/bin/phpunit
@@ -66,4 +66,5 @@ for suite in orm modern; do
 done
 
 cd "$root"
+bin/dawdle diff --format json "$tmp/DoctrineDiagnosticsTest.json" "$tmp/LaravelDiagnosticsTest.json" >/dev/null
 TMPDIR="$tmp" php -n tests/diff.php "$tmp"

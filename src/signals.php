@@ -10,6 +10,9 @@ function tip(string $kind, array $entry): string
     if ($kind === 'sleep' && $entry['pattern'] === 'polling') {
         return 'Possible synchronization. Check the wait condition or use notification; do not freeze the clock.';
     }
+    if ($kind === 'destructive_db_reset' && $entry['has_subprocesses']) {
+        return 'Child processes may need committed state. Do not assume transactional isolation; check targeted cleanup instead.';
+    }
     return TIPS[$kind] ?? '';
 }
 
@@ -26,7 +29,7 @@ function findings(array $m, array $groups): array
         $bootMax = max($bootMax, $groups[$e]['inclusive'] ?? 0);
     }
     $reset = 0;
-    foreach (['RefreshDatabase', 'DatabaseMigrations', 'DatabaseTransactions', 'MigrateFresh', 'Migrate', 'Rollback'] as $e) {
+    foreach (['RefreshDatabase', 'DatabaseMigrations', 'DatabaseTruncation', 'DatabaseTransactions', 'MigrateFresh', 'Migrate', 'Rollback'] as $e) {
         $reset = max($reset, $groups[$e]['inclusive'] ?? 0);
     }
 
@@ -55,6 +58,9 @@ function recordSignal(array &$signals, string $kind, array $entry, float $minNs)
     }
     if (($entry['first_site'] ?? null) === '') {
         unset($entry['first_site']);
+    }
+    if ($kind === 'sleep' || $kind === 'destructive_db_reset' || $kind === 'profiler_in_test') {
+        $entry['recommendation'] = tip($kind, $entry);
     }
     $signals[$kind][] = $entry;
     if (count($signals[$kind]) >= 2 * MAX_PER_SIGNAL) {
@@ -118,9 +124,36 @@ function caseSignals(array &$signals, array $identity, array $m, array $groups, 
                 $entry += ['scans' => $m['scans'], 'visits' => $m['visits']];
                 break;
         }
-        $leads[$kind] = $entry;
+        $leads[$kind] = ($leads[$kind] ?? []) + $entry;
     }
     foreach ($leads as $kind => $entry) {
         recordSignal($signals, $kind, $identity + $entry, $minNs);
+    }
+}
+
+/** @param array<string, mixed> $m
+ * @param array<string, int|string> $context
+ * @param array<string, array<string, mixed>> $leads
+ */
+function databaseSignals(array $m, array $context, array &$leads, float $minNs): void
+{
+    $pdo = $m['layers_ns']['pdo'];
+    $max = $m['max_sql_op_ns'];
+    $stalled = $m['stalled_sql_ns'];
+    $stalls = $m['stalled_sql_ops'];
+    $operations = $m['sql_ops'] + ($m['events']['Transaction']['calls'] ?? 0);
+    if ($stalls && $max >= $minNs && $stalled >= .5 * $pdo) {
+        $leads['sql_lock_or_stall'] = ['exposed_ns' => $stalled, 'max_sql_op_ns' => $max, 'stalled_ops' => $stalls,
+            'total_sql_ops' => $operations, 'first_site' => relative((string) $context['stallSite'])];
+    }
+    if ($m['reset_pdo_ns']) {
+        $leads['destructive_db_reset'] = ['exposed_ns' => $m['reset_pdo_ns'], 'ddl_ops' => $m['ddl_ops'],
+            'truncate_ops' => $m['truncate_ops'], 'has_subprocesses' => $m['spawns'] > 0 || isset($m['events']['Wait']),
+            'first_site' => relative((string) $context['resetSite'])];
+    }
+    if ($m['layers_ns']['profiler']) {
+        $events = array_intersect_key($m['events'], array_flip(LAYERS['profiler']));
+        $leads['profiler_in_test'] = ['exposed_ns' => $m['layers_ns']['profiler'], 'collectors' => array_keys($events),
+            'calls' => array_sum(array_column($events, 'calls'))];
     }
 }

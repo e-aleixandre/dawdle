@@ -116,7 +116,43 @@ function checkCascades(array $report, string $namespace, int $top, int $nested, 
     }
 }
 
+function checkStall(array $r, string $name): void
+{
+    $t = $r['totals'];
+    ensure(array_column($r['signals']['sql_lock_or_stall'], 'method') === ['testBlockedWriteTimesOut'], "$name: lock and fast control");
+    $stall = $r['signals']['sql_lock_or_stall'][0];
+    ensure($t['max_sql_op_ns'] >= 250_000_000 && $stall['max_sql_op_ns'] === $t['max_sql_op_ns']
+        && $stall['exposed_ns'] === $stall['max_sql_op_ns'] && $stall['stalled_ops'] === 1, "$name: individual SQL timing");
+    ensure(str_contains($stall['first_site'], "$name.php:"), "$name: lock site");
+    ensure($t['layers_ns']['profiler'] === array_sum(array_column($r['signals']['profiler_in_test'], 'exposed_ns')), "$name: exclusive collection");
+}
+
 $checks = [
+    'DoctrineDiagnosticsTest' => static function (string $raw, string $name): void {
+        $r = validate($name, $raw, 11);
+        checkStall($r, $name);
+        $ddl = array_column($r['signals']['destructive_db_reset'], null, 'method');
+        ensure(count($ddl) === 2 && $ddl['testManualDdl']['ddl_ops'] === 5 && !$ddl['testManualDdl']['has_subprocesses'], 'direct and prepared DDL only');
+        ensure(str_contains($ddl['testManualDdl']['first_site'], "$name.php:"), 'DDL site');
+        $child = $ddl['testManualDdlWithChild'];
+        ensure($child['has_subprocesses'] && !str_contains($child['recommendation'], 'rollback'), 'no blind rollback with a child');
+        $debug = array_column($r['signals']['profiler_in_test'], null, 'method');
+        ensure(count($debug) === 3 && $debug['testProfilerEnabledCollects']['collectors'] === ['SymfonyProfiler'], 'enabled Symfony profiler only');
+        ensure($debug['testDebugMiddlewareCollectsQueries']['collectors'] === ['DoctrineDebug'], 'Symfony Doctrine debug middleware');
+        $logging = $debug['testLoggingMiddlewareWrapsConnection'];
+        ensure($logging['collectors'] === ['DoctrineLogger'] && $logging['calls'] === 2, 'Doctrine logging middleware');
+    },
+
+    'LaravelDiagnosticsTest' => static function (string $raw, string $name): void {
+        $r = validate($name, $raw, 5);
+        checkStall($r, $name);
+        exact($r['totals'], ['QueryEvent' => 4], $name);
+        ensure(array_column($r['signals']['destructive_db_reset'], 'ddl_ops') === [3, 3], 'Laravel direct and prepared DDL');
+        $debug = array_column($r['signals']['profiler_in_test'], null, 'method');
+        ensure(count($debug) === 2 && $debug['testQueryLogEnabledRecordsManualDdl']['calls'] === 3
+            && $debug['testControlWithoutDdl']['collectors'] === ['LaravelQueryLog'], 'query log on/off');
+    },
+
     'RuntimeTest' => static function (string $raw, string $name): void {
         $r = validate($name, $raw, 7);
         $t = $r['totals'];
@@ -232,9 +268,16 @@ $checks = [
         );
     },
 
+    'TruncationTest' => static function (string $raw, string $name): void {
+        $r = validate($name, $raw, 1);
+        exact($r['totals'], ['DatabaseTruncation' => 1], $name);
+        ensure(!isset($r['signals']['destructive_db_reset']), 'truncation trait is not a manual reset');
+    },
+
     'LazyDatabaseTest' => static function (string $raw, string $name): void {
         $r = validate($name, $raw, 1);
         $t = $r['totals'];
+        ensure($t['ddl_ops'] === 0 && !isset($r['signals']['destructive_db_reset']), 'Laravel reset DDL is not manual');
         exact($t, ['LazyRefresh' => 1, 'RefreshDatabase' => 1, 'MigrateFresh' => 1], $name);
         ensure(
             $t['factory_sql_ops'] === 1 && $t['factory_peak_select_count'] === 1

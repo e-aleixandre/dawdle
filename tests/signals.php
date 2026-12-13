@@ -90,3 +90,25 @@ expect(!signals($cases), 'do not pool unrelated classes, patterns or light setup
 $cases .= $fixture(7_000_000);
 expect(signals($cases, 21)['repeated_fixture_world'][0]['shared_cases'] === 3 && !signals($cases, 21.1), 'combined setup exposure');
 echo "OK: suite signals\n";
+
+function databaseCase(int $max, int $count, int $stalled): string
+{
+    $measurements = "D\t$max\t$count\t$stalled\t0\t0\t0\t\t\n";
+    return "T\t1000000000\t0\t0\t0\t0\t0\t0\tTest.php\tTest\tqueries\t\nX\t0\t0\t0\t0\t0\t\t\n"
+        . RUNTIME_ROW . $measurements . "G\tExecute\t1000\t700000000\t700000000\nG\tCase\t1\t300000000\t1000000000\n.\n";
+}
+
+$blocked = databaseCase(250_000_000, 2, 500_000_000);
+expect(signals($blocked, 250)['sql_lock_or_stall'][0]['stalled_ops'] === 2 && !signals($blocked, 251), 'min_ms applies to single op');
+expect(!signals(databaseCase(249_999_999, 0, 0)) && !signals(databaseCase(250_000_000, 1, 250_000_000)), 'fast or not dominant');
+$reset = sample(['Direct' => [1, 500]], RUNTIME_ROW . "D\t500\t0\t0\t0\t1\t500\t\t\n");
+expect(signals($reset)['destructive_db_reset'][0]['truncate_ops'] === 1 && !signals($reset, 1), 'truncate cost');
+$debug = sample(['SymfonyProfiler' => [1, 500], 'DoctrineLogger' => [3, 1000]]);
+expect(signals($debug)['profiler_in_test'][0]['calls'] === 4 && !signals($debug, 1), 'collector counts and threshold');
+try {
+    signals(databaseCase(700_000_001, 1, 700_000_001));
+    throw new LogicException('Impossible stall accepted');
+} catch (RuntimeException $error) {
+    expect(str_contains($error->getMessage(), 'PDO'), 'reject impossible stall');
+}
+echo "OK: database signals\n";

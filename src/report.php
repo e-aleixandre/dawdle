@@ -13,19 +13,23 @@ require __DIR__ . '/suite.php';
 
 const SCHEMA = 'dawdle/1';
 
+/** Per-operation stall threshold, mirrored by STALL_NS in the native probe. */
+const STALL_NS = 250_000_000;
+
 /** Layer name => event names whose exclusive time belongs to it. */
 const LAYERS = [
     'managed' => ['Managed'], 'scan_other' => ['Scan', 'Insert'], 'recompute' => ['Recompute'],
     'orm' => ['Write', 'Flush', 'Clear', 'Hydrate', 'Metadata', 'Read', 'DoctrineLazyLoad'],
     'pdo' => ['Prepare', 'Execute', 'Direct', 'Fetch', 'Connect', 'Transaction'], 'dbal' => ['DBAL'],
+    'profiler' => ['SymfonyProfiler', 'DoctrineDebug', 'DoctrineLogger', 'LaravelQueryLog'],
     'kernel' => ['Kernel', 'InitContainer', 'Container', 'Compile'], 'foundry' => ['Foundry'], 'alice' => ['Alice'],
     'data_fixtures' => ['DataFixtures'], 'fixture_convention' => ['FixtureConvention'], 'sleep' => ['Sleep'],
     'process' => ['Wait', 'Poll', 'Spawn'], 'gc' => ['GC'],
     'hasher' => ['Hasher', 'LaravelHash', 'Bcrypt', 'Argon', 'PasswordHash', 'PasswordVerify', 'FactoryBcrypt', 'FactoryArgon', 'FactoryHash'],
     'twig' => ['Twig'], 'framework' => ['Serializer', 'Validator', 'Messenger'],
     'laravel_app' => ['AppRefresh', 'AppBootstrap', 'AppBoot'],
-    'database_reset' => ['LazyRefresh', 'RefreshDatabase', 'DatabaseMigrations', 'DatabaseTransactions', 'MigrateFresh', 'Migrate', 'Rollback'],
-    'eloquent' => ['EloquentModel', 'EloquentBuilder', 'LazyLoad'], 'connection' => ['Connection'],
+    'database_reset' => ['LazyRefresh', 'RefreshDatabase', 'DatabaseMigrations', 'DatabaseTruncation', 'DatabaseTransactions', 'MigrateFresh', 'Migrate', 'Rollback'],
+    'eloquent' => ['EloquentModel', 'EloquentBuilder', 'LazyLoad'], 'connection' => ['Connection', 'QueryEvent'],
     'factory' => ['Factory', 'FactoryItem'], 'faker' => ['Faker'],
     'mockery' => ['MockCreate', 'MockExpect', 'MockVerify', 'MockCheck'], 'prophecy' => ['ProphecyCreate', 'ProphecyExpect', 'ProphecyVerify'],
     'cake_orm' => ['CakeTable', 'CakeQuery'], 'cake_db' => ['CakeConnection'], 'cake_fixtures' => ['CakeFixture'],
@@ -38,7 +42,7 @@ const BOOT_EVENTS = ['AppRefresh', 'AppBootstrap', 'AppBoot'];
 
 /** Metrics aggregated with max() instead of a sum. */
 const PEAK_METRICS = ['peak_template_count' => 1, 'factory_peak_template_count' => 1, 'factory_peak_select_count' => 1, 'max_depth' => 1,
-    'max_sleep_ns' => 1, 'peak_mem_bytes' => 1, 'peak_increase_bytes' => 1];
+    'max_sleep_ns' => 1, 'max_sql_op_ns' => 1, 'peak_mem_bytes' => 1, 'peak_increase_bytes' => 1];
 
 /** Entries kept per signal kind in the report. */
 const MAX_PER_SIGNAL = 10;
@@ -48,6 +52,9 @@ const HUMAN_SIGNALS = 3;
 
 const TIPS = [
     'sleep' => 'For a fixed delay, check whether a controllable clock would work.',
+    'destructive_db_reset' => 'Check what needs a clean schema. Consider transaction rollback only after verifying isolation and commit semantics.',
+    'sql_lock_or_stall' => 'Inspect lock contention, busy timeouts and query plans. A long PDO call alone does not prove a lock.',
+    'profiler_in_test' => 'Disable debug collection or query logging in the test environment unless the test needs it.',
     'over_booted_test' => 'No observed SQL or HTTP. Check whether a unit test can skip boot or database setup.',
     'kernel_reboot_churn' => 'Check repeated application lifecycles. Preserve request isolation when reusing a kernel.',
     'repeated_fixture_world' => 'Consider immutable setUpBeforeClass fixtures. Verify isolation before sharing state.',
@@ -227,6 +234,14 @@ function metrics(array $case, array $groups, array $scans, array $context): arra
         throw new \RuntimeException('Unbalanced factory measurements');
     }
 
+    $operations = ($groups['Execute']['calls'] ?? 0) + ($groups['Direct']['calls'] ?? 0);
+    if (isset($context['maxOp'])) {
+        $timings = [$context['maxOp'], $context['stalled'], $context['resetPdo']];
+        if (max($timings) > $layers['pdo'] || $context['stalls'] > $operations + ($groups['Transaction']['calls'] ?? 0)
+            || (int) $context['ddl'] + (int) $context['truncates'] > $operations) {
+            throw new \RuntimeException('Unbalanced PDO measurements');
+        }
+    }
     $hasDriver = isset($groups['DBAL']) || isset($groups['Connection']) || isset($groups['CakeConnection']);
     $noPdo = !isset($groups['Prepare']) && !isset($groups['Execute']) && !isset($groups['Direct']);
     return [
@@ -235,7 +250,9 @@ function metrics(array $case, array $groups, array $scans, array $context): arra
         'setup_sql_ops' => $context['setupOps'] ?? 0, 'setup_flushes' => $context['setupFlushes'] ?? 0,
         'scans' => count($scans), 'flushes' => $groups['Flush']['calls'] ?? 0, 'visits' => $visits,
         'revisited' => array_sum(array_column($scans, 'revisited')), 'growth_ns' => $growth, 'growth_cases' => (int) ($growth > 0),
-        'sql_ops' => ($groups['Execute']['calls'] ?? 0) + ($groups['Direct']['calls'] ?? 0), 'sql_template_calls' => (int) $case['sql'],
+        'sql_ops' => $operations, 'sql_template_calls' => (int) $case['sql'],
+        'max_sql_op_ns' => $context['maxOp'] ?? 0, 'stalled_sql_ops' => $context['stalls'] ?? 0, 'stalled_sql_ns' => $context['stalled'] ?? 0,
+        'ddl_ops' => $context['ddl'] ?? 0, 'truncate_ops' => $context['truncates'] ?? 0, 'reset_pdo_ns' => $context['resetPdo'] ?? 0,
         'sql_distinct_per_case_sum' => (int) $case['sql'] - (int) $case['duplicate'], 'sql_repeats' => (int) $case['duplicate'],
         'peak_template_count' => (int) $case['peak'], 'sleeps' => $groups['Sleep']['calls'] ?? 0,
         'spawns' => ($groups['Spawn']['calls'] ?? 0) + (int) $context['commands'], 'max_sleep_ns' => $context['maxSleep'],
@@ -398,6 +415,18 @@ function readTrace($fp, float $minMs): array
                         continue 2;
                     }
                     break;
+                case 'D':
+                    if ($context !== null && $n === 8 && !isset($context['maxOp'])) {
+                        [$maxOp, $stalls, $stalled, $ddl, $truncates, $resetPdo] = ints(array_slice($row, 0, 6));
+                        if (($maxOp >= STALL_NS) !== ($stalls > 0) || $stalled < $stalls * STALL_NS
+                            || $stalled > $maxOp * $stalls || ($stalls && $stalled < $maxOp)) {
+                            throw new \RuntimeException('Inconsistent SQL stall timings');
+                        }
+                        [$stallSite, $resetSite] = array_slice($row, 6);
+                        $context += compact('maxOp', 'stalls', 'stalled', 'ddl', 'truncates', 'resetPdo', 'stallSite', 'resetSite');
+                        continue 2;
+                    }
+                    break;
                 case 'R':
                     if ($case !== null && $context !== null && $n === 5 && in_array($row[0], ['request', 'body'], true)) {
                         $scope = $row[0];
@@ -479,6 +508,9 @@ function readTrace($fp, float $minMs): array
             add($files[$file], $m);
             add($total, $m);
             $context['sleepSite'] = $case['sleepSite'];
+            if (isset($context['maxOp']) || $m['layers_ns']['profiler']) {
+                databaseSignals($m, $context, $leads, $minNs);
+            }
             suiteSignals($m, $scans, $leads);
             if (isset($context['setupOps'])) {
                 $fixtures->observe($identity, $case['class'], $m, $context);
