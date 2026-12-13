@@ -1,0 +1,20 @@
+# Dawdle
+
+> Dawdle is an MIT-licensed local profiler for PHP functional tests. It shows which PHPUnit and Pest cases are slow and which framework operations explain the time.
+
+Dawdle runs serial tests on Linux with 64-bit PHP CLI 8.2–8.6. A small PHP extension is built locally with a C compiler and matching PHP headers. No telemetry or service is required. Only the main runner is observed; parallel and isolated workers are not traced. Database operation counts cover PDO only. Signals may overlap and are not estimates of guaranteed savings.
+
+## Start here
+
+- [Quickstart and requirements](https://github.com/e-aleixandre/dawdle#first-run): Install from GitHub with Composer and profile a test selection.
+- [Example profiles](https://dawdle.run/#profiles): Wallabag, Laravel.io, Kimai and CakePHP.
+- [Case studies](https://dawdle.run/#results): What changed and how the unprofiled results were measured.
+- [JSON report](https://github.com/e-aleixandre/dawdle/blob/main/docs/report.md): The dawdle/1 schema, attribution and limits.
+- [Benchmark method](https://github.com/e-aleixandre/dawdle/blob/main/bench/README.md): Measured overhead and methodology.
+
+## Project
+
+- [Source code](https://github.com/e-aleixandre/dawdle): PHP CLI and native C observer.
+- [Releases](https://github.com/e-aleixandre/dawdle/releases): Versions and release notes.
+- [Security and support](https://github.com/e-aleixandre/dawdle/blob/main/SECURITY.md): Supported versions and private reporting.
+- [MIT license](https://github.com/e-aleixandre/dawdle/blob/main/LICENSE)

@@ -1,0 +1,217 @@
+<!doctype html>
+<html lang="en" id="top">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="theme-color" content="#fff4dc">
+  <meta name="referrer" content="no-referrer">
+  <title>Dawdle — Local PHP test profiler for PHPUnit and Pest</title>
+  <meta name="description" content="Find slow PHP tests and see where time goes: database resets, password hashing, fixtures or sleeps. Profile PHPUnit and Pest locally, without telemetry.">
+  <link rel="canonical" href="https://dawdle.run/">
+  <meta property="og:site_name" content="Dawdle">
+  <meta property="og:title" content="Dawdle — Local PHP test profiler for PHPUnit and Pest">
+  <meta property="og:description" content="Find slow PHP tests and see where time goes: database resets, password hashing, fixtures or sleeps. Profile PHPUnit and Pest locally, without telemetry.">
+  <meta property="og:type" content="website">
+  <meta property="og:url" content="https://dawdle.run/">
+  <meta property="og:image" content="https://dawdle.run/assets/og-dawdle.png">
+  <meta property="og:image:type" content="image/png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:alt" content="Dawdle’s orange snail, Siesta. Find what's dawdling in your test suite.">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="Dawdle — Local PHP test profiler for PHPUnit and Pest">
+  <meta name="twitter:description" content="Find slow PHP tests and see where time goes: database resets, password hashing, fixtures or sleeps. Profile PHPUnit and Pest locally, without telemetry.">
+  <meta name="twitter:image" content="https://dawdle.run/assets/og-dawdle.png">
+  <meta name="twitter:image:alt" content="Dawdle’s orange snail, Siesta. Find what's dawdling in your test suite.">
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@graph": [
+      {
+        "@type": "SoftwareApplication",
+        "@id": "https://dawdle.run/#software",
+        "name": "Dawdle",
+        "description": "Find slow PHP tests and see where time goes: database resets, password hashing, fixtures or sleeps. Profile PHPUnit and Pest locally, without telemetry.",
+        "url": "https://dawdle.run/",
+        "image": "https://dawdle.run/assets/og-dawdle.png",
+        "applicationCategory": "DeveloperApplication",
+        "operatingSystem": "Linux",
+        "softwareVersion": "0.1.0",
+        "softwareRequirements": "64-bit PHP 8.2–8.6 CLI, matching php-config, C compiler, serial PHPUnit or Pest",
+        "license": "https://opensource.org/license/mit/",
+        "isAccessibleForFree": true,
+        "offers": {
+          "@type": "Offer",
+          "price": "0",
+          "priceCurrency": "USD"
+        },
+        "releaseNotes": "https://github.com/e-aleixandre/dawdle/releases/tag/v0.1.0",
+        "downloadUrl": "https://github.com/e-aleixandre/dawdle/releases/tag/v0.1.0"
+      },
+      {
+        "@type": "SoftwareSourceCode",
+        "@id": "https://dawdle.run/#source",
+        "name": "Dawdle",
+        "url": "https://github.com/e-aleixandre/dawdle",
+        "codeRepository": "https://github.com/e-aleixandre/dawdle",
+        "programmingLanguage": [
+          "PHP",
+          "C"
+        ],
+        "runtimePlatform": "PHP CLI 8.2–8.6",
+        "license": "https://opensource.org/license/mit/",
+        "targetProduct": {
+          "@id": "https://dawdle.run/#software"
+        }
+      }
+    ]
+  }
+  </script>
+  <link rel="icon" type="image/png" sizes="32x32" href="assets/dawdle-siesta-favicon-light.png">
+  <link rel="icon" type="image/svg+xml" href="assets/dawdle-siesta-favicon-light.svg">
+  <link rel="icon" type="image/svg+xml" media="(prefers-color-scheme: dark)" href="assets/dawdle-siesta-favicon-dark.svg">
+  <link rel="apple-touch-icon" href="assets/dawdle-siesta-avatar.png">
+  <link rel="preload" href="assets/lato-black.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="style.css">
+  <script defer src="main.js"></script>
+</head>
+<body>
+  <a class="skip" href="#main">Skip to content</a>
+  <svg class="symbols" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+    <symbol id="arrow" viewBox="0 0 24 24"><path d="M4 12h16m-7-7 7 7-7 7"/></symbol>
+    <symbol id="star" viewBox="-16 -20 32 40"><path fill="currentColor" d="M-1 -16Q0 -21 1 -16C3 -5 5 -3 13 -1Q17 0 13 1C5 3 3 5 1 16Q0 21 -1 16C-3 5 -5 3 -13 1Q-17 0 -13 -1C-5 -3 -3 -5 -1 -16Z"/></symbol>
+    <symbol id="terminal" viewBox="0 0 24 24"><path d="m4 6 6 6-6 6m9 0h7"/></symbol>
+  </svg>
+  <header class="wrap">
+    <a class="brand" href="#top" aria-label="Dawdle home"><img src="assets/dawdle-siesta-logo-light.svg" width="964" height="240" alt="Dawdle"></a>
+    <button class="menu" type="button" aria-controls="nav" aria-expanded="false" aria-label="Navigation menu"><svg class="icon" aria-hidden="true"><path d="M2 8H22M2 16H22"/></svg></button>
+    <nav id="nav" aria-label="Main">
+      <a href="#profiles">Profiler</a><a href="#results">Case studies</a><a href="#ecosystem">Ecosystem</a><a class="status" href="#release"><span></span>Get Dawdle</a>
+    </nav>
+  </header>
+  <main id="main">
+    <section class="wrap hero" aria-labelledby="tagline">
+      <div class="pitch">
+        <h1 id="tagline">Find what's <em>dawdling</em><br> in your test suite.</h1>
+        <p>A local profiler for PHP functional tests.<br> See where PHPUnit and Pest spend their time.</p>
+        <div class="actions">
+          <a class="cta" href="#profiles">Explore a profile <svg class="icon" aria-hidden="true"><use href="#arrow"/></svg></a>
+          <a class="secondary" href="#results">See results <svg class="icon down" aria-hidden="true"><use href="#arrow"/></svg></a>
+        </div>
+      </div>
+      <div class="art" aria-hidden="true">
+        <svg viewBox="0 0 642 510" fill="none">
+          <ellipse cx="338" cy="455" rx="172" ry="13" fill="#ffd393"/>
+          <g class="sparkles"><use href="#star" x="94" y="119" width="45" height="54"/><use href="#star" x="570" y="284" width="30" height="38"/><use href="#star" x="596" y="267" width="16" height="20"/><use href="#star" x="214" y="49" width="26" height="32" color="#ff5825"/></g>
+          <path d="M89 282L52 280M101 247L76 239M84 315L27 324" stroke="currentColor" stroke-linecap="round" stroke-width="7"/>
+        </svg>
+        <img src="assets/dawdle-siesta-mark-light.svg" width="320" height="320" alt="" fetchpriority="high">
+      </div>
+    </section>
+    <section class="wrap profiles" id="profiles" aria-labelledby="profile-heading">
+      <div class="intro"><h2 id="profile-heading">Where did the time go?</h2><p>Pick a project to explore its profile.</p></div>
+      <div class="console">
+        <div class="bar"><svg class="icon" aria-hidden="true"><use href="#terminal"/></svg><span>Profile explorer</span><span class="lights" aria-hidden="true"></span></div>
+        <nav class="picker" aria-label="Recorded runs">
+          <a href="#wallabag">Wallabag</a><a href="#laravel">Laravel.io</a><a href="#kimai">Kimai</a><a href="#cake">CakePHP</a>
+        </nav>
+        <article class="report" id="wallabag" aria-label="Wallabag profile">
+          <div class="breakdown"><p class="scope"><span aria-hidden="true">❯</span> 15 cases | 3.264 s | runner exit 0</p>
+          <table aria-label="Wallabag layer, time and share of run"><tbody><tr><th scope="row">sleep</th><td><i style="--value:61.3%"></i></td><td>2.000 s</td><td>61.3%</td></tr>
+<tr><th scope="row">other</th><td><i style="--value:30.5%"></i></td><td>0.994 s</td><td>30.5%</td></tr>
+<tr><th scope="row">autoload</th><td><i style="--value:3.9%"></i></td><td>0.126 s</td><td>3.9%</td></tr>
+<tr><th scope="row">kernel</th><td><i style="--value:2.4%"></i></td><td>0.077 s</td><td>2.4%</td></tr>
+<tr><th scope="row">orm</th><td><i style="--value:1.1%"></i></td><td>0.036 s</td><td>1.1%</td></tr>
+<tr><th scope="row">gc</th><td><i style="--value:0.2%"></i></td><td>0.008 s</td><td>0.2%</td></tr>
+</tbody></table></div>
+          <div class="finding"><p class="signal">sleep · 2.000s</p><h3>Two seconds, asleep.</h3><p><code>testTags</code> spent more than half of this file’s runtime waiting in a single <code>sleep()</code> call. The test only needed two distinct timestamps.</p><code class="file">FeedControllerTest.php:246</code></div>
+        </article>
+        <article class="report" id="laravel" aria-label="Laravel.io profile">
+          <div class="breakdown"><p class="scope"><span aria-hidden="true">❯</span> 43 cases | 11.677 s | runner exit 0</p>
+          <table aria-label="Laravel.io layer, time and share of run"><tbody><tr><th scope="row">laravel_app</th><td><i style="--value:35.6%"></i></td><td>4.159 s</td><td>35.6%</td></tr>
+<tr><th scope="row">database_reset</th><td><i style="--value:24.1%"></i></td><td>2.814 s</td><td>24.1%</td></tr>
+<tr><th scope="row">pdo</th><td><i style="--value:21.6%"></i></td><td>2.522 s</td><td>21.6%</td></tr>
+<tr><th scope="row">hasher</th><td><i style="--value:11.1%"></i></td><td>1.299 s</td><td>11.1%</td></tr>
+<tr><th scope="row">connection</th><td><i style="--value:2.6%"></i></td><td>0.305 s</td><td>2.6%</td></tr>
+<tr><th scope="row">autoload</th><td><i style="--value:1.3%"></i></td><td>0.156 s</td><td>1.3%</td></tr>
+</tbody></table></div>
+          <div class="finding"><p class="signal">database_reset · 0.189s in one test</p><h3>One migration per test.</h3><p>All 43 tests ran the migrator. Of the 42,238 PDO operations, just 167 happened inside factories. The schema setup was a better place to start.</p><code class="file">tests/Integration/Jobs/BanUserTest.php</code></div>
+        </article>
+        <article class="report" id="kimai" aria-label="Kimai profile">
+          <div class="breakdown"><p class="scope"><span aria-hidden="true">❯</span> 721 cases | 46.036 s | runner exit 0</p>
+          <table aria-label="Kimai layer, time and share of run"><tbody><tr><th scope="row">other</th><td><i style="--value:42.3%"></i></td><td>19.465 s</td><td>42.3%</td></tr>
+<tr><th scope="row">pdo</th><td><i style="--value:13.9%"></i></td><td>6.398 s</td><td>13.9%</td></tr>
+<tr><th scope="row">kernel</th><td><i style="--value:12.8%"></i></td><td>5.876 s</td><td>12.8%</td></tr>
+<tr><th scope="row">twig</th><td><i style="--value:10.7%"></i></td><td>4.904 s</td><td>10.7%</td></tr>
+<tr><th scope="row">gc</th><td><i style="--value:9.9%"></i></td><td>4.573 s</td><td>9.9%</td></tr>
+<tr><th scope="row">orm</th><td><i style="--value:6.7%"></i></td><td>3.096 s</td><td>6.7%</td></tr>
+</tbody></table></div>
+          <div class="finding"><p class="signal">repeated_sql · 0.095s total PDO in one test</p><h3>Repetition can be intentional.</h3><p>One SQL template appeared 504 times in <code>testMultiUpdate</code>. The fixture creates 501 tags to test a limit. Repeated writes alone don’t prove an N+1 problem.</p><code class="file">TimesheetTeamControllerTest.php</code></div>
+        </article>
+        <article class="report" id="cake" aria-label="CakePHP profile">
+          <div class="breakdown"><p class="scope"><span aria-hidden="true">❯</span> 1419 cases | 5.034 s | runner exit 0</p>
+          <table aria-label="CakePHP layer, time and share of run"><tbody><tr><th scope="row">sleep</th><td><i style="--value:39.7%"></i></td><td>2.000 s</td><td>39.7%</td></tr>
+<tr><th scope="row">pdo</th><td><i style="--value:16.6%"></i></td><td>0.837 s</td><td>16.6%</td></tr>
+<tr><th scope="row">cake_db</th><td><i style="--value:16.4%"></i></td><td>0.826 s</td><td>16.4%</td></tr>
+<tr><th scope="row">other</th><td><i style="--value:14.0%"></i></td><td>0.703 s</td><td>14.0%</td></tr>
+<tr><th scope="row">cake_orm</th><td><i style="--value:6.1%"></i></td><td>0.309 s</td><td>6.1%</td></tr>
+<tr><th scope="row">cake_fixtures</th><td><i style="--value:5.2%"></i></td><td>0.262 s</td><td>5.2%</td></tr>
+</tbody></table></div>
+          <div class="finding"><p class="signal">sleep · 2.000s</p><h3>A wait worth keeping?</h3><p><code>testExpiry</code> waits for a cache entry to expire. That’s 39.7% of this ORM and cache run. Removing the wait without controlling the clock would change the test.</p><code class="file">ArrayEngineTest.php:100</code></div>
+        </article>
+
+      </div>
+      <div class="notes"><p>Top six layers from each profile. Times include test setup and teardown.</p><details><summary>About these runs</summary><p>These are formatted excerpts from real CLI reports. Each bar shows a layer’s share of time inside the selected test cases. “Other” includes application code and work outside the tracked layers. The highlighted signals can overlap; they aren’t estimates of time saved.</p></details></div>
+    </section>
+    <section id="results" class="results">
+      <div class="wrap">
+        <p class="eyebrow">Case studies</p>
+        <h2>Same assertions. Less waiting.</h2>
+        <p class="lead">We changed test setup in local copies of two open-source projects, then timed each change with the profiler switched off.</p>
+        <article class="study">
+          <div class="study-copy"><h3>Wallabag</h3><code>FeedControllerTest</code>
+            <p>A feed test waited two seconds to put two updates in order. Setting the timestamps explicitly let the test check the same ordering without waiting.</p>
+            <details><summary>How we checked it</summary><p>Wallabag 2.6.10 · Symfony 4.4 · SQLite. We set two dates after the first flush and refreshed both entities. All 15 tests and 183 assertions passed. Swapping the dates caused the expected failure in <code>testTags</code>. This change tests sorting, not the timestamp callback.</p></details>
+          </div>
+          <figure><figcaption><strong>2.55×</strong> faster <span>15 tests · 183 assertions</span></figcaption>
+            <div class="metric"><span>Before</span><i style="--value:100%"></i><b>3.267 s</b></div>
+            <div class="metric after"><span>After</span><i style="--value:39.21%"></i><b>1.281 s</b></div>
+            <small>Median time for one test file</small>
+          </figure>
+        </article>
+        <article class="study">
+          <div class="study-copy"><h3>Laravel.io</h3><code>tests/Integration/Jobs</code>
+            <p>The schema was rebuilt for every test. Using <code>RefreshDatabase</code> with a fresh SQLite file per process let the tests share a schema and roll back their own changes.</p>
+            <details><summary>How we checked it</summary><p>Laravel 10.39 · Pest 2.30. We switched 16 files from <code>DatabaseMigrations</code> and moved from in-memory SQLite to a temporary file on tmpfs. The result measures both changes together. All 43 tests and 92 assertions passed, including a separate shuffled run. We counted migrations and PDO operations in separate profiled runs.</p></details>
+          </div>
+          <figure><figcaption><strong>1.92×</strong> faster <span>43 tests · 92 assertions</span></figcaption>
+            <div class="metric"><span>Before</span><i style="--value:100%"></i><b>11.060 s</b></div>
+            <div class="metric after"><span>After</span><i style="--value:52.05%"></i><b>5.757 s</b></div>
+            <small>Median time for the Jobs directory</small>
+            <dl class="counters"><div><dt>Migration runs</dt><dd>43 → 1</dd></div><div><dt>PDO operations</dt><dd>42,238 → 1,414</dd></div></dl>
+          </figure>
+        </article>
+        <p class="method">Each time is the median of five local runs per variant, using summed JUnit case times. These gains apply only to the selections shown. Dawdle identifies leads; it doesn’t rewrite your tests.</p>
+      </div>
+    </section>
+    <section id="ecosystem" class="wrap ecosystem">
+      <div><p class="eyebrow">Ecosystem</p><h2>Keep your test runner.</h2>
+        <p class="lead">A native C extension observes selected PHP calls while your tests run. A PHP analyzer turns those timings into a terminal report and local JSON.</p>
+      </div>
+      <div class="compat">
+        <h3>Tested with</h3><ul><li>PHPUnit 9–11</li><li>Pest 2–3</li><li>Symfony / Doctrine</li><li>Laravel / Eloquent</li><li>Mockery</li><li>CakePHP</li></ul>
+        <p>Linux, 64-bit PHP 8.2–8.6 CLI. Use NTS, or ZTS on PHP 8.6. Run tests serially: Dawdle profiles the main thread, not parallel workers or isolated processes.</p>
+      </div>
+    </section>
+    <section class="wrap private">
+      <svg class="lock" viewBox="0 0 64 64" aria-hidden="true"><g stroke="currentColor" stroke-width="4" stroke-linejoin="round"><path d="M17 29V19a15 15 0 0 1 30 0v10" fill="none"/><rect x="9" y="24" width="46" height="35" rx="9" fill="#ffb84c"/><path d="M24 40q3 10 14 0" fill="none" stroke-linecap="round"/></g></svg>
+      <div><h2>100% local. No telemetry.</h2><p>Dawdle sends nothing off your machine. It compares SQL templates in memory without saving queries, parameters or request bodies. Reports can include file paths and method names, so review them before sharing.</p></div>
+    </section>
+    <section id="release" class="release"><div class="wrap">
+      <img alt="" src="assets/dawdle-siesta-mark-dark.svg" width="320" height="320" loading="lazy">
+      <div><p class="eyebrow">v0.1.0 · MIT license</p><h2><a href="https://github.com/e-aleixandre/dawdle">View on GitHub</a></h2><p>Install Dawdle with Composer, then run your usual PHPUnit or Pest command. <a href="https://github.com/e-aleixandre/dawdle#first-run">Follow the setup guide</a> or <a href="https://github.com/e-aleixandre/dawdle/releases/tag/v0.1.0">read the release notes</a>.</p></div>
+    </div></section>
+  </main>
+  <footer><div class="wrap"><a href="#top" aria-label="Dawdle home"><img src="assets/dawdle-siesta-logo-dark.svg" alt="Dawdle" width="964" height="240"></a><a href="#top">Back to top <svg class="icon up" aria-hidden="true"><use href="#arrow"/></svg></a></div></footer>
+</body>
+</html>
