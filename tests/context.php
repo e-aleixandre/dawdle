@@ -29,7 +29,33 @@ try {
         }
         throw new RuntimeException('Invalid context accepted');
     }
+
+    $base = $header . "X\t0\t0\t0\t0\t0\t\t\n";
+    $read = "R\tbody\t6\t6\t500\t\n";
+    $lazy = "L\t500\tTest.php:9\nG\tLazyLoad\t6\t0\t500\n";
+    $profile = "F\t2\t2\t3\t600\t500\nC\tRootFactory\t2\t0\t600\nC\tChildFactory\t0\t2\t400\n";
+    $trace = $base . $read . $lazy . $profile . $tail;
+    file_put_contents($f, $trace);
+    $leads = analyze($f, 0.0005)['signals'];
+    if (!isset($leads['body_repeated_reads'], $leads['lazy_loading'], $leads['factory_cascade']) || isset($leads['body_repeated_reads'][0]['first_site'])
+        || analyze($f, 0.000501)['signals'] !== []) {
+        throw new RuntimeException('Scoped leads must respect min_ms and missing sites');
+    }
+    file_put_contents($f, str_replace("1000\t0", "1000\t1", $trace));
+    if (analyze($f, 0.0)['signals'] !== []) {
+        throw new RuntimeException('Clipped case produced scoped leads');
+    }
+    foreach ([$read . $read, "R\tsetup\t6\t6\t500\t\n", "R\tbody\t7\t6\t500\t\n", "R\tbody\t6\t6\t501\t\n", "L\t500\t\n",
+        $profile . $profile, $profile . "C\tRootFactory\t1\t1\t500\n", "F\t1\t1\t2\t500\t0\n", str_replace("F\t2", "F\t4", $profile)] as $bad) {
+        file_put_contents($f, $base . $bad . $tail);
+        try {
+            analyze($f);
+        } catch (RuntimeException) {
+            continue;
+        }
+        throw new RuntimeException('Invalid scoped lead accepted');
+    }
 } finally {
     unlink($f);
 }
-echo "OK: factory reads, repeated writes, clipping and invalid context\n";
+echo "OK: scoped reads, repeated writes, lazy loads, cascades, clipping and invalid context\n";

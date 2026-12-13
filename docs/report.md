@@ -27,7 +27,7 @@
 - `scope`: `TestCase::run` in one serial runner. For `php artisan test`, this is the PHPUnit or Pest child, not Artisan. `runner_ns` and `runner_exit` still describe the entire Artisan command.
 - `files`: keyed by path relative to the working directory (using `../` for external paths), sorted by `wall_ns` descending.
 - `totals` and each `files` entry share these valid-case metrics. Sums, except the
-  `*peak*` values, which are maxima:
+  `*peak*` values and `max_depth`, which are maxima:
   - `tests`, `wall_ns`, `setup_ns`, `http_ns`, `clipped_tests`, `pest_tests`, `db_without_pdo_tests` (database-layer activity without observed PDO statements)
   - `layers_ns`: exclusive ns per layer (`managed`, `orm`, `pdo`, `kernel`,
     `hasher`, `sleep`, `process`, `gc`, `factory`, `mockery`, `setup`, `body`, `teardown`, `request`, `other`, ...).
@@ -42,6 +42,9 @@
     `fixtures_inclusive_ns`.
   - Factories: `factory_sql_ops`, `factory_peak_template_count`,
     `factory_peak_select_count`, `factory_pdo_ns`, `factory_hash_ns`.
+    When logical factory builds were observed, `factory_profile` contains
+    `calls`, `top_level`, `nested`, `max_depth`, `inclusive_ns` (all roots)
+    and `cascade_ns` (roots with at least one nested build).
 
 ### Signals
 
@@ -55,6 +58,8 @@ descending (ties keep trace order). Entries have `file`, `method`, `case_index`
 | `sleep` | sleep layer | `first_site` |
 | `wait_or_spawn` | process layer | |
 | `repeated_sql` | all PDO time, when one exact template occurs 10+ times | `peak_template_count` |
+| `request_repeated_reads`, `body_repeated_reads` | all PDO time in the matching scope, when one SELECT template occurs 5+ times | `scope` (`request` or `body`), `peak_select_count`, `sql_ops`, `first_site` (if known) |
+| `lazy_loading` | inclusive time resolving Eloquent relations and initializing Doctrine collections or proxies | `calls`, `first_site` (if known) |
 | `gc`, `kernel`, `eloquent`, `mockery`, `prophecy`, `faker`, `cake_orm` | the layer | |
 | `hashing` | hasher layer | `first_nonfactory_hash_site` (if known) |
 | `fixtures` | largest inclusive fixture event | |
@@ -62,6 +67,7 @@ descending (ties keep trace order). Entries have `file`, `method`, `case_index`
 | `factory`, `cake_fixtures` | inclusive event time | |
 | `factory_hash` | factory hashing | `first_site` (if known) |
 | `factory_repeated_reads` | all factory PDO time, when 5+ selects of a template | `peak_select_count`, `factory_sql_ops` |
+| `factory_cascade` | inclusive time of roots with children, when the case has 2+ nested calls | `top_level`, `nested`, `calls`, `max_depth`, `by_class` |
 
 ## Semantics and limits
 
@@ -70,15 +76,54 @@ descending (ties keep trace order). Entries have `file`, `method`, `case_index`
 - `growing_managed_set` is a witness (16+ scans, at least doubling, mostly
   revisits, linear fit), not proof of complexity. `factory_repeated_reads`
   covers all factory PDO time and does not prove N+1.
-- A clipped case (`clipped_tests > 0`) hit a counter limit: its growth and
-  factory read signals are excluded and the terminal prints a warning.
+- A clipped case (`clipped_tests > 0`) hit a counter limit: its growth, scoped
+  reads, lazy-loading and cascade signals are excluded and the terminal prints a warning.
 - Subprocesses started by tests are not profiled; only selected waits and spawn calls appear as `process` time, not child execution traces.
 - Signal storage is bounded: only the best 10 entries per kind are kept; metrics are
   aggregated per file while reading, in a single pass.
 - Paths are reported relative to the working directory. Reports contain no SQL
-  text, credentials or dataset values.
+  text, SQL hashes, parameters, credentials or dataset values.
 
-`sql_ops` counts PDO execute, query and exec (excluding recognized direct savepoint commands). Template calls count prepare, query and exec. Multiple executions of an already prepared statement do not increase its template count. In-memory hashes can collide. Factory SELECT matching ignores leading whitespace but not comments or variable SQL literals. Only native `password_hash` inside actual factory frames counts as factory hashing. PHP evaluates arguments before entering a method.
+**Possible application N+1.** Each outermost Laravel HTTP or Symfony BrowserKit
+request in the test action stands alone (including redirects followed inside
+that call). If several qualify, the one with the
+most PDO time supplies all fields. `body` covers the rest of PHPUnit's `runTest`,
+never the request itself. Neither includes observed setup, teardown, factories,
+fixtures or database resets. Repetitions across separate requests do not count
+together. `first_site` is the first non-vendor caller found when the leading
+template crosses the threshold or takes the lead. Check loops on that endpoint or
+in the test action and compare eager loading (`with()` or `JOIN FETCH`). Repeated
+reads are evidence, not proof: intentional polling can look the same.
+
+**Lazy loading.** This is a separate, case-wide signal, even for one sufficiently
+slow load. `events.LazyLoad` measures Eloquent `getRelationshipFromMethod`;
+`events.DoctrineLazyLoad` (layer `orm`) measures `PersistentCollection::doInitialize`
+and `BasicEntityPersister::loadById` called directly from `ProxyFactory` (ORM
+2.20). A second-level cache or a custom persister can bypass the proxy hook.
+Already hydrated collections and ordinary `find()` calls are not proxy loads.
+`calls` counts observed resolutions, not SQL statements; `exposed_ns` counts
+nested intervals only once. The site is the first available non-vendor caller.
+
+**Factory cascades.** A root is depth 1. A factory building another factory
+inside it adds one level. A chain of three (`top_level: 1`, `nested: 2`,
+`max_depth: 3`) or repeated children can flag a case. Counts cover the whole
+case; unrelated flat builds don't contribute to `exposed_ns`. `by_class` maps
+factory classes to `calls`, `top_level`, `nested` and `inclusive_ns`; nested
+times overlap across classes, but recursion within one class counts time once.
+Inspect implicit relations and try `for()`, `recycle()` or shared fixtures
+where isolation allows.
+
+These are **logical calls, not inserted rows**. Laravel `create`, `make` and
+`raw` count, but delegation (`create` calling `make` or reapplying state) does
+not add depth. A Laravel `count(3)->create()` is one root. Foundry object
+factories count each individual `create` (`many(3)` has three roots), not
+collection wrappers, persistence helpers or `save`. Existing raw `Factory`,
+`FactoryItem` and `Foundry` events retain their own semantics. The profile is
+limited to 64 classes per case and 255 bytes per class name; exceeding either
+limit clips the case but keeps the aggregate counts and depth. Anonymous and
+eval-defined classes share `<anonymous>`.
+
+`sql_ops` counts PDO execute, query and exec (excluding recognized direct savepoint commands). Template calls count prepare, query and exec. Multiple executions of an already prepared statement do not increase its template count. In-memory hashes can collide. SELECT detection ignores leading whitespace but not comments; exact template matching does not normalize whitespace or variable SQL literals. Only native `password_hash` inside actual factory frames counts as factory hashing. PHP evaluates arguments before entering a method.
 
 The observer retains up to 32,768 scans and 4,096 distinct SQL identities per case and tracks handles below 262,144. A growing managed set requires at least 16 positive scans, a last-quarter median at least twice and at least 16 above the first-quarter median, positive slope, R² ≥ 0.80 and at least 70% estimated revisits. A sharp drop or a zero splits the run. Handles can be reused.
 

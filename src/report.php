@@ -13,7 +13,7 @@ const SCHEMA = 'dawdle/1';
 /** Layer name => event names whose exclusive time belongs to it. */
 const LAYERS = [
     'managed' => ['Managed'], 'scan_other' => ['Scan', 'Insert'], 'recompute' => ['Recompute'],
-    'orm' => ['Write', 'Flush', 'Clear', 'Hydrate', 'Metadata', 'Read'],
+    'orm' => ['Write', 'Flush', 'Clear', 'Hydrate', 'Metadata', 'Read', 'DoctrineLazyLoad'],
     'pdo' => ['Prepare', 'Execute', 'Direct', 'Fetch', 'Connect', 'Transaction'], 'dbal' => ['DBAL'],
     'kernel' => ['Kernel', 'InitContainer', 'Container', 'Compile'], 'foundry' => ['Foundry'], 'alice' => ['Alice'],
     'data_fixtures' => ['DataFixtures'], 'fixture_convention' => ['FixtureConvention'], 'sleep' => ['Sleep'],
@@ -34,7 +34,7 @@ const LAYERS = [
 const BOOT_EVENTS = ['AppRefresh', 'AppBootstrap', 'AppBoot'];
 
 /** Metrics aggregated with max() instead of a sum. */
-const PEAK_METRICS = ['peak_template_count' => 1, 'factory_peak_template_count' => 1, 'factory_peak_select_count' => 1];
+const PEAK_METRICS = ['peak_template_count' => 1, 'factory_peak_template_count' => 1, 'factory_peak_select_count' => 1, 'max_depth' => 1];
 
 /** Entries kept per signal kind in the report. */
 const MAX_PER_SIGNAL = 10;
@@ -45,6 +45,9 @@ const HUMAN_SIGNALS = 3;
 const TIPS = [
     'sleep' => 'Check if the test can control time instead.',
     'repeated_sql' => 'Check repeated templates; time includes ALL PDO for this case.',
+    'request_repeated_reads' => 'Possible N+1. Check eager loading (with() or JOIN FETCH) on this endpoint.',
+    'body_repeated_reads' => 'Possible N+1. Check loops in the test action for missing with() or JOIN FETCH.',
+    'lazy_loading' => 'Inspect relation access at the call site. Compare with eager loading (with() or JOIN FETCH).',
     'growing_managed_set' => 'Try batching fixture writes, then verify parity.',
     'wait_or_spawn' => 'Check child startup and synchronization.',
     'gc' => 'Check retained references before changing GC.',
@@ -54,6 +57,7 @@ const TIPS = [
     'laravel_boot' => 'Compare application refresh and provider boot, not only the test body.',
     'database_reset' => 'Check migration frequency. Verify rollback and isolation before reusing a schema.',
     'factory' => 'Check scenario size, nested factories and persisted rows.',
+    'factory_cascade' => 'Inspect nested factory relations. Try for(), recycle() or shared fixtures without losing isolation.',
     'factory_hash' => 'Inspect hash creation inside factories. Never lower production costs.',
     'factory_repeated_reads' => 'Repeated SELECT template inside factories; inspect relations. All factory PDO, not proven N+1.',
     'eloquent' => 'Check model saves, hydration and lazy loads.',
@@ -254,6 +258,50 @@ function add(array &$target, array $m): void
     }
 }
 
+/** Attach case-local evidence before aggregation. Keep class names only on bounded signal entries.
+ * @param array<string, mixed> $m
+ * @param array<string, array<string, mixed>> $leads
+ * @param array{top_level:int, nested:int, max_depth:int, inclusive_ns:int, cascade_ns:int}|null $factory
+ * @param array<string, array{top_level:int, nested:int, calls:int, inclusive_ns:int}> $classes
+ */
+function diagnostics(array &$m, array &$leads, ?array $factory, array $classes): void
+{
+    if (isset($leads['lazy_loading'])) {
+        $calls = ($m['events']['LazyLoad']['calls'] ?? 0) + ($m['events']['DoctrineLazyLoad']['calls'] ?? 0);
+        if (!$calls || $leads['lazy_loading']['exposed_ns'] > $m['wall_ns']) {
+            throw new \RuntimeException('Unbalanced lazy loading');
+        }
+        $leads['lazy_loading']['calls'] = $calls;
+    }
+    $readTime = ($leads['body_repeated_reads']['exposed_ns'] ?? 0) + ($leads['request_repeated_reads']['exposed_ns'] ?? 0);
+    if (array_sum(array_column($leads, 'sql_ops')) + $m['factory_sql_ops'] > $m['sql_ops']
+        || $readTime + $m['factory_pdo_ns'] > $m['layers_ns']['pdo']) {
+        throw new \RuntimeException('Unbalanced scoped reads');
+    }
+    if ($factory !== null) {
+        $top = $factory['top_level'];
+        $nested = $factory['nested'];
+        $depth = $factory['max_depth'];
+        if (!$top || !$depth || $depth > $nested + 1 || ($depth === 1) !== ($nested === 0)
+            || $factory['cascade_ns'] > $factory['inclusive_ns'] || $factory['inclusive_ns'] > $m['wall_ns']) {
+            throw new \RuntimeException('Unbalanced factory profile');
+        }
+        if ($nested && !$m['clipped_tests'] && ($top !== array_sum(array_column($classes, 'top_level'))
+            || $nested !== array_sum(array_column($classes, 'nested')))) {
+            throw new \RuntimeException('Unbalanced factory classes');
+        }
+        $counts = ['top_level' => $top, 'nested' => $nested, 'calls' => $top + $nested];
+        $m['factory_profile'] = $counts + $factory;
+        // Two hidden calls: a chain of at least three, or repeated children.
+        if ($nested >= 2) {
+            $leads['factory_cascade'] = $counts + ['max_depth' => $depth, 'exposed_ns' => $factory['cascade_ns'], 'by_class' => $classes];
+        }
+    }
+    if ($m['clipped_tests']) {
+        $leads = [];
+    }
+}
+
 /** Candidate signals of a case: kind => exposed ns.
  * @param array<string, mixed> $m
  * @param array<string, array{calls:int, exclusive:int, inclusive:int}> $groups
@@ -308,8 +356,9 @@ function readTrace($fp, float $minMs): array
         throw new \InvalidArgumentException('min_ms must be a finite number >= 0');
     }
     $minNs = $minMs * 1e6;
-    $files = $total = $signals = $groups = $scans = $slowest = $excluded = [];
-    $case = $context = null;
+    $files = $total = $signals = $groups = $scans = $slowest = $excluded = $leads = [];
+    $case = $context = $factory = null;
+    $classes = [];
     $done = false;
     $index = $invalid = 0;
     try {
@@ -336,7 +385,8 @@ function readTrace($fp, float $minMs): array
                         [$wall, $clipped, $sql, $duplicate, $peak, $setup, $http] = ints(array_slice($row, 0, 7));
                         [$file, , $method, $sleepSite] = array_slice($row, 7);
                         $case = compact('wall', 'clipped', 'sql', 'duplicate', 'peak', 'setup', 'http', 'file', 'method', 'sleepSite');
-                        $groups = $scans = [];
+                        $groups = $scans = $leads = $classes = [];
+                        $factory = null;
                         ++$index;
                         continue 2;
                     }
@@ -346,6 +396,45 @@ function readTrace($fp, float $minMs): array
                         [$pest, $factoryOps, $factoryPeak, $selectPeak, $factoryPdo] = ints(array_slice($row, 0, 5));
                         [$hashSite, $factoryHashSite] = array_slice($row, 5);
                         $context = compact('pest', 'factoryOps', 'factoryPeak', 'selectPeak', 'factoryPdo', 'hashSite', 'factoryHashSite');
+                        continue 2;
+                    }
+                    break;
+                case 'R':
+                    if ($case !== null && $context !== null && $n === 5 && in_array($row[0], ['request', 'body'], true)) {
+                        $scope = $row[0];
+                        $kind = $scope . '_repeated_reads';
+                        [$peak, $ops, $pdo] = ints(array_slice($row, 1, 3));
+                        if (isset($leads[$kind]) || $peak < 5 || $peak > $case['peak']) {
+                            throw new \RuntimeException('Invalid scoped reads');
+                        }
+                        $leads[$kind] = ['scope' => $scope, 'peak_select_count' => $peak, 'sql_ops' => $ops,
+                            'exposed_ns' => $pdo, 'first_site' => relative($row[4])];
+                        continue 2;
+                    }
+                    break;
+                case 'L':
+                    if ($context !== null && $n === 2 && !isset($leads['lazy_loading'])) {
+                        [$lazy] = ints([$row[0]]);
+                        $leads['lazy_loading'] = ['exposed_ns' => $lazy, 'first_site' => relative($row[1])];
+                        continue 2;
+                    }
+                    break;
+                case 'F':
+                    if ($context !== null && $factory === null && $n === 5) {
+                        [$top, $nested, $depth, $time, $cascade] = ints($row);
+                        $factory = ['top_level' => $top, 'nested' => $nested, 'max_depth' => $depth,
+                            'inclusive_ns' => $time, 'cascade_ns' => $cascade];
+                        continue 2;
+                    }
+                    break;
+                case 'C':
+                    if ($context !== null && $factory !== null && $factory['nested'] && $n === 4 && count($classes) < 64
+                        && $row[0] !== '' && !isset($classes[$row[0]])) {
+                        [$top, $nested, $time] = ints(array_slice($row, 1));
+                        if ($time > $factory['inclusive_ns'] || !$top && !$nested) {
+                            throw new \RuntimeException('Invalid factory class measurements');
+                        }
+                        $classes[$row[0]] = ['top_level' => $top, 'nested' => $nested, 'calls' => $top + $nested, 'inclusive_ns' => $time];
                         continue 2;
                     }
                     break;
@@ -375,6 +464,9 @@ function readTrace($fp, float $minMs): array
             }
 
             $m = metrics($case, $groups, $scans, $context);
+            if ($leads || $factory !== null) {
+                diagnostics($m, $leads, $factory, $classes);
+            }
             $file = relative($case['file']);
             $identity = ['file' => $file, 'method' => $case['method'], 'case_index' => $index];
             $slowest[] = $identity + ['wall_ns' => $case['wall']];
@@ -384,11 +476,21 @@ function readTrace($fp, float $minMs): array
             $files[$file] ??= [];
             add($files[$file], $m);
             add($total, $m);
-            foreach (findings($m, $groups) as $kind => $ns) {
+            $candidates = findings($m, $groups);
+            foreach ($leads as $kind => $lead) {
+                $candidates[$kind] = $lead['exposed_ns'];
+            }
+            foreach ($candidates as $kind => $ns) {
                 if ($ns <= 0 || $ns < $minNs) {
                     continue;
                 }
                 $entry = $identity + ['exposed_ns' => $ns];
+                if (isset($leads[$kind])) {
+                    $entry += $leads[$kind];
+                    if (($entry['first_site'] ?? null) === '') {
+                        unset($entry['first_site']);
+                    }
+                }
                 switch ($kind) {
                     case 'database_reset':
                         $entry['events'] = array_intersect_key($m['events'], array_flip(LAYERS['database_reset']));
@@ -485,7 +587,7 @@ function human(array $doc): void
         printf("  %-18s %8.3f s %5.1f%%\n", $k, $v / 1e9, 100 * $v / max(1, $time));
     }
     if ($a['clipped_tests']) {
-        printf("WARNING: counters clipped for %d case(s); growth and factory read signals are excluded there.\n", $a['clipped_tests']);
+        printf("WARNING: counters clipped for %d case(s); growth, scoped reads, lazy loading and factory cascades are excluded there.\n", $a['clipped_tests']);
     }
 
     echo "Slowest tests:\n";
