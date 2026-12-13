@@ -24,7 +24,7 @@ vendor/bin/dawdle vendor/bin/phpunit --filter Checkout
 vendor/bin/dawdle vendor/bin/pest tests/Feature
 ```
 
-**New in this checkout, not in v0.1.0:** serial Laravel tests and native ARM64 builds (ARM64 CI confirmation pending). If you installed v0.1.0, substitute the checkout's `bin/dawdle` for `vendor/bin/dawdle` below and run from your Laravel app directory.
+**Unreleased (not in v0.1.0):** serial `php artisan test`, native ARM64 CI coverage, [application read and factory diagnostics](docs/report.md#signals) and [`dawdle diff`](docs/diff.md). To try these features before release, run `/path/to/checkout/bin/dawdle` instead of `vendor/bin/dawdle` from your project directory.
 
 ```sh
 vendor/bin/dawdle php artisan test --filter Checkout
@@ -33,7 +33,7 @@ vendor/bin/dawdle --format=json php artisan test tests/Feature
 
 On the first profiling run, Dawdle compiles [one C file](ext/dawdle.c) locally and checks that PHP can load it. The private cache is `$XDG_CACHE_HOME/dawdle` if set, otherwise `~/.cache/dawdle` on Linux or `~/Library/Caches/dawdle` on macOS. No permanent PHP configuration or precompiled module downloads.
 
-You need `cc` and `php-config` matching the CLI. If they're missing:
+Profiling requires `cc` and `php-config` matching the CLI. If they're missing:
 
 | Test environment | Toolchain |
 | --- | --- |
@@ -133,7 +133,7 @@ The runner keeps its exit status. Invalid options, setup errors, empty selection
 
 ### Compare two runs (new in this checkout)
 
-Save a report on each revision with the same PHP version, working directory and test selection. Use a fresh path for each run:
+Save a report on each revision with the same PHP version, working directory, test selection and `--min-ms` threshold. Use a fresh path for each run:
 
 ```sh
 vendor/bin/dawdle --out base.json vendor/bin/phpunit tests/Feature
@@ -145,16 +145,18 @@ vendor/bin/dawdle diff --format=json --fail-on-regression base.json head.json
 
 `diff` reads two local `dawdle/1` files in PHP. It needs **no compiler, `php-config` or `dawdle.so`**. Check warnings first: different selections or partial reports can look like speedups. Verify timing changes with repeated runs without the profiler.
 
-With `--fail-on-regression`, exit **1** means case time grew by **more than 15% and at least 100 ms**, or SQL operations grew by **more than 10% and at least 20**. From zero, only the minimum applies. Invalid inputs or options exit **2**. See [thresholds, signal matching and `dawdle-diff/1`](docs/diff.md).
+Check `request_repeated_reads` for possible N+1 queries in a single HTTP request and `body_repeated_reads` for repetitions in the rest of the test action. Look for `lazy_loading` sites and `factory_cascade` breakdowns in the [original reports](docs/report.md#signals). The diff compares exposure, not call counts or factory classes. Signals alone never fail CI.
+
+With `--fail-on-regression` and the default thresholds, exit **1** means total case time grew by **more than 15% and at least 100 ms**, or SQL operations grew by **more than 10% and at least 20**. From zero, only the minimum applies. Invalid inputs or options exit **2**. See [thresholds, signal matching and `dawdle-diff/1`](docs/diff.md).
 
 ## Compatibility and scope
 
 | Component | Configurations and verification |
 | --- | --- |
 | Linux x86-64 | PHP CLI 8.2, 8.3, 8.4, 8.5 (NTS) and 8.6 (official ZTS CLI, main thread only) |
-| Linux ARM64 (`aarch64`) | Native PHP 8.4 CI job configured; not yet confirmed on the ARM runner. |
-| macOS Apple Silicon (`arm64`) | Native Homebrew PHP 8.4 CI job configured; not yet confirmed on macOS. No Intel or Rosetta support. |
-| `php artisan test` | Verified on Linux x86-64 with Laravel 12, Collision 8.9, Symfony Process 7.4 and both PHPUnit 11.5 and Pest 3.8. |
+| Linux ARM64 (`aarch64`) | Verified in native CI with PHP 8.4. |
+| macOS Apple Silicon (`arm64`) | Verified in native CI on macOS 15 with Homebrew PHP 8.4. No Intel or Rosetta support. |
+| `php artisan test` | Verified in serial mode with Laravel 12, Collision 8.9, Symfony Process 7.4 and both PHPUnit 11.5 and Pest 3.8. |
 | Test runners | PHPUnit 9.6 and 11.5, Pest 3.8 in CI; PHPUnit 10.5 and Pest 2.30 in the Laravel.io example |
 | Frameworks | Laravel 12 / Eloquent, Symfony 6.4 / Doctrine ORM 2.20, CakePHP 5.4. The example uses Laravel 10. |
 | Other integrations | PDO, Mockery, Prophecy, Faker, Foundry, Alice, Data Fixtures, password hashing, explicit waits, garbage collection and autoloading |

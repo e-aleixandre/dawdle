@@ -91,6 +91,12 @@ Signals match by kind, file and method, using the **largest reported exposure**
 for repeated invocations. Execution indices can shift; dataset values aren't
 available to pair invocations. `new` and `resolved` mean present only in head or
 base respectively, **not** proof that a problem appeared or disappeared. Each
-report retains just ten entries per kind above its signal threshold. For a
+report retains at most ten entries per kind meeting its signal threshold. For a
 match, `increased` or `decreased` requires a change of at least **10 ms and
 20%** of the base exposure. Signals can overlap; never add them up as savings.
+
+The same rules apply to `request_repeated_reads`, `body_repeated_reads`,
+`lazy_loading` and `factory_cascade`. A `new` signal may reflect a newer
+profiler rather than a code change. Check the [original reports](report.md#signals)
+for call sites, query counts, nesting depth and per-class factory timings;
+these fields are not compared. Use the same profiler revision on both sides.

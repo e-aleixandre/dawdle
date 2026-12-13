@@ -10,7 +10,6 @@ trap 'exit 143' TERM
 tmp=$(CDPATH= cd -- "$tmp" && pwd -P)
 unset DAWDLE_SO DAWDLE_NEGATIVE
 export XDG_CACHE_HOME="$tmp/cache"
-TMPDIR="$tmp" php -n tests/diff.php
 for suite in orm modern; do
     test -x "tests/projects/$suite/vendor/bin/dawdle" || {
         echo "Run composer install -d tests/projects/$suite first" >&2; exit 2;
@@ -64,3 +63,6 @@ for suite in orm modern; do
         php ../../integration/check.php "$test" "$tmp/$test.json"
     done
 done
+
+cd "$root"
+TMPDIR="$tmp" php -n tests/diff.php "$tmp"

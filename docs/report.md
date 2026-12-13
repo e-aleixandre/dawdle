@@ -1,6 +1,6 @@
 # Dawdle report
 
-`--format json` writes a single `dawdle/1` document to stdout. `--out` saves the same document. Treat fields as additive within this schema. Check the runner exit status and whether any cases were excluded before drawing conclusions. The CLI and JSON are the public interface; the native pipe is internal.
+When profiling, `--format json` writes a single `dawdle/1` document to stdout. `--out` saves the same document. Treat fields as additive within this schema. Check the runner exit status and whether any cases were excluded before drawing conclusions. The CLI and JSON are the public interface; the native pipe is internal.
 
 To compare two saved reports without the native module, use [`dawdle diff`](diff.md). Its output has a separate schema, `dawdle-diff/1`.
 
@@ -49,6 +49,11 @@ To compare two saved reports without the native module, use [`dawdle diff`](diff
     and `cascade_ns` (roots with at least one nested build).
 
 ### Signals
+
+This checkout adds `request_repeated_reads`, `body_repeated_reads`,
+`lazy_loading` and `factory_cascade` without changing the `dawdle/1` schema.
+Older reports may not contain these kinds. A missing signal does not imply
+that the operation never occurred.
 
 Each kind maps to a list of at most 10 entries, ordered by `exposed_ns`
 descending (ties keep trace order). Entries have `file`, `method`, `case_index`

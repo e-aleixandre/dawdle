@@ -142,8 +142,44 @@ function sigstatus(array $base, array $head): array
     return $r;
 }
 
+// Keep the cases and totals identical. Only the additive signal kinds are
+// absent from the baseline, so even sub-millisecond exposures must appear.
+function compareIntegrationReport(string $head, array $kinds): void
+{
+    global $dir;
+    $base = json_decode(file_get_contents($head), flags: JSON_THROW_ON_ERROR);
+    $expected = [];
+    foreach ($kinds as $kind) {
+        check(!empty($base->signals->$kind), "Missing $kind in $head");
+        foreach ($base->signals->$kind as $entry) {
+            $expected["$kind $entry->file::$entry->method"] = $entry->exposed_ns;
+        }
+        unset($base->signals->$kind);
+    }
+    $path = write('before.json', json_encode($base, JSON_THROW_ON_ERROR));
+    $out = "$dir/" . basename($head);
+    [$code, $human, $err] = dawdle(['--fail-on-regression', '--out', $out, $path, $head]);
+    check($code === 0, "diff failed on $head: $err");
+    $diff = json_decode(file_get_contents($out), flags: JSON_THROW_ON_ERROR);
+    check($diff->schema === 'dawdle-diff/1' && !$diff->warnings && !$diff->regressions
+        && count($diff->signals) === count($expected), "Unexpected changes for $head");
+    foreach ($diff->signals as $change) {
+        $key = "$change->kind $change->file::$change->method";
+        check($change->status === 'new' && $change->exposed_ns->delta === ($expected[$key] ?? null)
+            && str_contains($human, "new $change->kind ") && str_contains($human, "$change->file::$change->method"), $key);
+        unset($expected[$key]);
+    }
+}
+
 $ms = 1_000_000;
 try {
+    if (isset($argv[1])) {
+        compareIntegrationReport("$argv[1]/DoctrineReadsTest.json", ['body_repeated_reads', 'lazy_loading']);
+        compareIntegrationReport("$argv[1]/LaravelReadsTest.json", ['request_repeated_reads', 'lazy_loading']);
+        compareIntegrationReport("$argv[1]/FoundryCascadeTest.json", ['factory_cascade']);
+        compareIntegrationReport("$argv[1]/LaravelCascadeTest.json", ['factory_cascade']);
+        echo "OK: diff of scoped reads, lazy loads and factory cascades from real reports\n";
+    }
     // Offline launcher, help, argument errors.
     [$c, $o] = dawdle(['--help']);
     check($c === 0 && str_contains($o, '--fail-on-regression') && str_contains($o, 'diff'), 'help');
