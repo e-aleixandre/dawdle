@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Profile ParaTest, Pest and Artisan parallel runs and explicit PHPUnit process isolation with private per-worker traces. Count observed workers, reject incomplete traces, and keep the anonymous pipe for serial runs.
+- Combine CI shards with `dawdle merge` in PHP alone. Identify the slowest runner, estimate a file split using LPT, and compare the resulting `dawdle/1` report with `diff`.
 - Report GC yield, high-frequency or low-yield collection and net memory growth across cases. Classify sleeps as fixed or polling and point waits and sleeps to non-vendor callers when available.
 - Flag boot or reset work without observed SQL or HTTP, repeated kernel lifecycles, heavy Doctrine identity maps and repeated fixture setup in Symfony and Laravel suites.
 - Distinguish manual schema resets from Laravel reset traits, identify dominant slow PDO operations, and report active Symfony, Doctrine and Laravel debug collection. Keep SQL, parameters and command arguments out of reports.

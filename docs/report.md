@@ -1,8 +1,8 @@
 # Dawdle report
 
-When profiling, `--format json` writes a single `dawdle/1` document to stdout. `--out` saves the same document. Treat fields as additive within this schema. Check the runner exit status and whether any cases were excluded before drawing conclusions. The CLI and JSON are the public interface; the native pipe is internal.
+When profiling, `--format json` writes a single `dawdle/1` document to stdout. `--out` saves the same document. Treat fields as additive within this schema. Check the runner exit status and whether any cases were excluded before drawing conclusions. The CLI and JSON are the public interface; the native trace formats are internal.
 
-To compare two saved reports without the native module, use [`dawdle diff`](diff.md). Its output has a separate schema, `dawdle-diff/1`.
+To aggregate CI shards into another `dawdle/1` report, use [`dawdle merge`](merge.md). To compare two saved reports without the native module, use [`dawdle diff`](diff.md). Its output has a separate schema, `dawdle-diff/1`.
 
 ## JSON contract
 
@@ -25,8 +25,8 @@ To compare two saved reports without the native module, use [`dawdle diff`](diff
 - `runner_exit` is the test command's status. `runner_ns` measures the entire command, including bootstrap and teardown, not the module build.
 - `min_ms`: inclusive minimum for **all** signals (default 10). Zero includes any positive exposure. `signals` and `files` are objects even when empty.
 - `totals.tests` counts valid cases. `totals.invalid_tests` counts excluded cases. Their sum is the number of observed case invocations. `excluded` contains the first ten as `case_index`, `file`, `method` and `reason` (`fiber`, `stack`, `depth`, `aborted` or `process_isolation`). Excluded cases contribute no timing or signal data. With no valid cases, totals contain only the basic counts, wall time and empty layers. A missing footer or malformed stream is an error, not a partial report.
-- `slowest` lists up to ten valid cases by `wall_ns` descending. Indices are 1-based in execution order **including exclusions**, so repeated invocations remain distinguishable without exporting dataset values.
-- `scope`: `TestCase::run` in one serial runner. For `php artisan test`, this is the PHPUnit or Pest child, not Artisan. `runner_ns` and `runner_exit` still describe the entire Artisan command.
+- `slowest` lists up to ten valid cases by `wall_ns` descending. Indices are 1-based in trace order **including exclusions**, so repeated invocations remain distinguishable without exporting dataset values.
+- `scope`: by default, `TestCase::run` in one serial runner. For `php artisan test`, this is the PHPUnit or Pest child, not Artisan. `runner_ns` and `runner_exit` still describe the entire Artisan command.
 - `files`: keyed by path relative to the working directory (using `../` for external paths), sorted by `wall_ns` descending.
 - `totals` and each `files` entry share these valid-case metrics. Sums, except the
   `*peak*` and `max_*` values, which are maxima:
@@ -51,6 +51,47 @@ To compare two saved reports without the native module, use [`dawdle diff`](diff
     When logical factory builds were observed, `factory_profile` contains
     `calls`, `top_level`, `nested`, `max_depth`, `inclusive_ns` (all roots)
     and `cascade_ns` (roots with at least one nested build).
+
+### Parallel runners
+
+Dawdle selects worker collection for `vendor/bin/paratest`, Pest and
+`php artisan test` with `--parallel` / `-p`, and PHPUnit with explicit
+`--process-isolation`. Leave these flags **after** the runner. The CLI keeps
+the ordinary PHP ini scan list and appends a private directory via
+`PHP_INI_SCAN_DIR`. Each PHP CLI child must use a compatible PHP binary,
+inherit that environment and wait for its own workers. No global ini changes
+are needed.
+
+- `workers` is the number of traces with observed cases, **not** the requested
+  concurrency. A coordinator or helper that never runs a case creates no trace.
+  A fresh process per test can mean many workers without any concurrency.
+- `runner_ns` measures the outer command, including worker startup and waits,
+  not post-run aggregation. `totals.wall_ns` **sums** valid case times across
+  processes; it can exceed `runner_ns`. The exclusive layers still sum exactly
+  to `wall_ns`. Peak memory is the largest observed peak, not combined RSS.
+- `case_index` follows trace order within a worker, offset by all preceding
+  traces (filename order), not a global timeline. File totals are combined,
+  but warm-up exclusions, fixture patterns and memory series stay process-local.
+- Workers open a private file (`0600`) on their first case under
+  `DAWDLE_SPOOL_DIR` (`0700`). Each stream must close cleanly. Missing headers,
+  truncation, missing footers or no observed workers mean **no report**. The
+  CLI removes the spool and temporary ini on exit, including runner failures;
+  killing the controller forcibly can leave files in `TMPDIR`.
+- Coverage is observational. PHP started with `-n`, a stripped environment,
+  workers dying before their first case, failure to create a trace (check
+  stderr and free space), or a child with a different PHP ABI can leave no
+  trace. Compare case counts with the runner. A nested test
+  suite inheriting the environment can also contribute cases. Detached workers
+  and threaded runners are not supported.
+
+**Process isolation.** With explicit `--process-isolation`, Dawdle counts
+`TestCase::run` in the executing PHPUnit child, not the waiting parent. This
+was exercised with PHPUnit 9.6 and 11.5. Cases skipped before a child starts
+may be absent. Dawdle does not parse XML or annotations to select a transport.
+In serial mode, detected per-test isolation is excluded as `process_isolation`;
+use the explicit flag to measure the children. If a parallel runner also
+enables isolation by XML or attribute, the observer recognizes the PHPUnit
+handoff and drops the waiting parent.
 
 ### Signals
 
@@ -102,7 +143,7 @@ descending (ties keep trace order). Entries have `file`, `method`, `case_index`
 - A clipped case (`clipped_tests > 0`) hit a counter limit: its growth, scoped
   reads, lazy-loading, cascade and suite-pattern signals are excluded and the
   terminal prints a warning.
-- Subprocesses started by tests are not profiled; only selected waits and spawn calls appear as `process` time, not child execution traces.
+- `process` measures selected waits and spawn calls in the current case, not child execution time. In worker mode a child running cases can contribute its own trace.
 - Signal storage is bounded: only the best 10 entries per kind are kept; metrics are
   aggregated per file while reading, in a single pass.
 - Paths are reported relative to the working directory. Reports contain no SQL

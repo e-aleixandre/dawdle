@@ -9,7 +9,7 @@
 
 Dawdle shows **which tests are slow and what they spent time doing**. Did a factory hash 200 passwords? Did every test rerun migrations? Was the slowest database test actually waiting on `sleep()`?
 
-Run **serial PHPUnit or Pest** with **64-bit PHP CLI 8.2–8.6**. See [compatibility](#compatibility-and-scope) for Linux, Apple Silicon and Laravel’s `php artisan test`. No service, telemetry, test annotations or permanent PHP configuration.
+Run **PHPUnit or Pest** with **64-bit PHP CLI 8.2–8.6**. See [compatibility](#compatibility-and-scope) for Linux, Apple Silicon and Laravel’s `php artisan test`. No service, telemetry, test annotations or permanent PHP configuration.
 
 [Examples](https://dawdle.run) · [GitHub](https://github.com/e-aleixandre/dawdle) · [Report fields](docs/report.md) · [MIT](LICENSE)
 
@@ -24,7 +24,7 @@ vendor/bin/dawdle vendor/bin/phpunit --filter Checkout
 vendor/bin/dawdle vendor/bin/pest tests/Feature
 ```
 
-**Unreleased (not in v0.1.0):** serial `php artisan test`, native ARM64 CI coverage, [application read and factory diagnostics](docs/report.md#signals) and [`dawdle diff`](docs/diff.md). To try these features before release, run `/path/to/checkout/bin/dawdle` instead of `vendor/bin/dawdle` from your project directory.
+**Unreleased (not in v0.1.0):** parallel runners, `php artisan test`, [`dawdle merge`](docs/merge.md), native ARM64 CI coverage, [application read and factory diagnostics](docs/report.md#signals) and [`dawdle diff`](docs/diff.md). To try these features before release, run `/path/to/checkout/bin/dawdle` instead of `vendor/bin/dawdle` from your project directory.
 
 ```sh
 vendor/bin/dawdle php artisan test --filter Checkout
@@ -131,6 +131,22 @@ Put Dawdle options before the PHP runner. `--help`, `-h` and `--version` are res
 
 The runner keeps its exit status. Invalid options, setup errors, empty selections and broken reports after a successful runner exit with **2**. A failed test can still produce JSON. Check `runner_exit`, `totals.invalid_tests` and `totals.clipped_tests` before comparing reports.
 
+### Parallel runners and CI shards (new in this checkout)
+
+```sh
+vendor/bin/dawdle vendor/bin/paratest --processes=4
+vendor/bin/dawdle vendor/bin/pest --parallel --processes=4
+vendor/bin/dawdle --out shard-1.json php artisan test --parallel
+vendor/bin/dawdle vendor/bin/phpunit --process-isolation
+
+# In a final CI job, with a different report from each shard:
+vendor/bin/dawdle merge --out suite.json shard-1.json shard-2.json
+```
+
+Dawdle counts processes that actually run cases. **Case time is summed across workers** and can exceed `runner_ns`, the elapsed time of the outer command. A broken worker trace fails the report. Check the observed case count against the runner, especially with custom launchers. See [worker coverage and isolation](docs/report.md#parallel-runners).
+
+[`merge`](docs/merge.md) runs in PHP alone. It finds the slowest shard by runner time and proposes a file split based on observed case times. The estimate assumes comparable shards and does not predict speedup from parallel workers. The saved `dawdle/1` aggregate works with `diff`.
+
 ### Compare two runs (new in this checkout)
 
 Save a report on each revision with the same PHP version, working directory, test selection and `--min-ms` threshold. Use a fresh path for each run:
@@ -156,21 +172,21 @@ With `--fail-on-regression` and the default thresholds, exit **1** means total c
 | Linux x86-64 | PHP CLI 8.2, 8.3, 8.4, 8.5 (NTS) and 8.6 (official ZTS CLI, main thread only) |
 | Linux ARM64 (`aarch64`) | Verified in native CI with PHP 8.4. |
 | macOS Apple Silicon (`arm64`) | Verified in native CI on macOS 15 with Homebrew PHP 8.4. No Intel or Rosetta support. |
-| `php artisan test` | Verified in serial mode with Laravel 12, Collision 8.9, Symfony Process 7.4 and both PHPUnit 11.5 and Pest 3.8. |
+| `php artisan test` | Tested in serial and parallel modes with Laravel 12, Collision 8.9, Symfony Process 7.4 and both PHPUnit 11.5 and Pest 3.8. |
 | Test runners | PHPUnit 9.6 and 11.5, Pest 3.8 in CI; PHPUnit 10.5 and Pest 2.30 in the Laravel.io example |
 | Frameworks | Laravel 12 / Eloquent, Symfony 6.4 / Doctrine ORM 2.20, CakePHP 5.4. The example uses Laravel 10. |
 | Other integrations | PDO, Mockery, Prophecy, Faker, Foundry, Alice, Data Fixtures, password hashing, explicit waits, garbage collection and autoloading |
 
 - `runner_ns` includes startup, bootstrap and suite work. Case time covers `TestCase::run` including setup and teardown. Providers, class setup and `beforeAll` can run outside cases. Unobserved code belongs to its nearest observed parent.
-- Only the serial test process is measured. No ParaTest, `--parallel`, `-p`, `--processes`, `--process-isolation`, web SAPIs or worker threads.
-- For Artisan, `runner_ns` includes Artisan startup, but only its PHPUnit or Pest child contributes cases. JSON mode adds `--without-tty` so runner output goes to stderr. If a custom command or older Symfony Process uses a shell instead of Collision's standard argument array, run `vendor/bin/phpunit` or `vendor/bin/pest` directly.
-- A Fiber switch, stack mismatch, excessive observed nesting or detected isolated test excludes **that case**. The report lists the count and up to ten examples; valid neighbors stay in the totals. Each invocation has an index, not a dataset value.
+- Parallel coverage: ParaTest, Pest 3.8 and Laravel 12 `--parallel`, and explicit PHPUnit 9.6 / 11.5 `--process-isolation`. CLI processes only, not web SAPIs or worker threads.
+- For Artisan, `runner_ns` includes Artisan startup, but only test processes contribute cases. JSON mode adds `--without-tty` so runner output goes to stderr. If a custom command or older Symfony Process uses a shell instead of Collision's standard argument array, run `vendor/bin/phpunit` or `vendor/bin/pest` directly.
+- A Fiber switch, stack mismatch, excessive observed nesting or detected isolated test in serial mode excludes **that case**. The report lists the count and up to ten examples; valid neighbors stay in the totals. Each invocation has an index, not a dataset value.
 - SQL counts are **PDO only**. Native `mysqli`, `pgsql`, `sqlite3` and other drivers are not counted. Template matching uses in-memory hashes, so collisions are possible. A repeated SELECT is a lead, not proof of N+1.
 - Disable Xdebug, pcov and coverage when measuring. See the [version policy](SECURITY.md#supported-versions) before trying newer runtimes.
 
 ## Local by design
 
-Dawdle makes **no network requests**. The extension streams measurements through an anonymous pipe. For Artisan, a temporary private `.ini` loads the extension across the launch; only the test runner writes the trace. There is no raw trace file. Reports omit SQL, SQL hashes, parameters, passwords, dataset values and environment contents. Paths, class or method names and Pest descriptions encoded as methods can still be sensitive. Review reports before sharing. Your test process is not sandboxed; its own output, network traffic and side effects are unchanged.
+Dawdle makes **no network requests**. Serial runs stream measurements through an anonymous pipe. Parallel runs use a private temporary directory with one trace per observed worker. A temporary `.ini` loads the extension in Artisan and worker processes. Dawdle removes the temporary files on normal and error returns. Reports omit SQL, SQL hashes, parameters, passwords, dataset values and environment contents. Paths, class or method names and Pest descriptions encoded as methods can still be sensitive. Review reports before sharing. Your test process is not sandboxed; its own output, network traffic and side effects are unchanged.
 
 ## Build and troubleshooting
 
