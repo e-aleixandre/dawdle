@@ -5,13 +5,9 @@ out=$1
 vendor=$PWD/tests/projects/modern/vendor
 app=$out/artisan-app
 cp -R tests/fixtures/artisan "$app"
+sh tests/pest-vendor.sh "$vendor" "$app/vendor"
 cd "$app"
 mkdir -p bootstrap/cache storage/logs
-# Pest derives its project root from the real path of its executable. Linking
-# all of vendor would turn the temporary path into part of the test namespace.
-mkdir -p vendor/pestphp/pest/bin
-ln -s "$vendor/autoload.php" "$vendor/composer" "$vendor/bin" vendor/
-cp "$vendor/pestphp/pest/bin/pest" vendor/pestphp/pest/bin/
 
 run() {
     want=$1; shift

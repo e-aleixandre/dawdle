@@ -57,13 +57,10 @@ sed 's/<phpunit /<phpunit processIsolation="true" /' phpunit.xml > isolated.xml
 profile 0 'tests/AlphaTest.php::testAlphaPasses|tests/BetaTest.php::testBetaPasses' 2 $paratest -c isolated.xml --filter Passes
 echo 'OK: ParaTest (2 workers, exact cases, exit codes)'
 
-# Pest takes its project root from its executable's real path; copy it, link the rest.
 app=$out/pest-app
 cp -R "$OLDPWD/tests/fixtures/parallel" "$app"
+sh "$OLDPWD/tests/pest-vendor.sh" "$vendor" "$app/vendor"
 cd "$app"
-mkdir -p vendor/pestphp/pest/bin
-ln -s "$vendor/autoload.php" "$vendor/composer" "$vendor/bin" vendor/
-cp "$vendor/pestphp/pest/bin/pest" vendor/pestphp/pest/bin/
 gamma='tests/GammaTest.php::__pest_evaluable_it_runs_a_Pest_dataset'
 profile 0 "tests/AlphaTest.php::testAlphaPasses|tests/BetaTest.php::testBetaPasses|$gamma|$gamma" 4 \
     vendor/bin/pest --parallel --processes=2 --filter 'Dataset|Passes'
