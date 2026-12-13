@@ -2,6 +2,8 @@
 
 `--format json` writes a single `dawdle/1` document to stdout. `--out` saves the same document. Treat fields as additive within this schema. Check the runner exit status and whether any cases were excluded before drawing conclusions. The CLI and JSON are the public interface; the native pipe is internal.
 
+To compare two saved reports without the native module, use [`dawdle diff`](diff.md). Its output has a separate schema, `dawdle-diff/1`.
+
 ## JSON contract
 
 ```json

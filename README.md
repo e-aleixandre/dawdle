@@ -31,7 +31,7 @@ vendor/bin/dawdle php artisan test --filter Checkout
 vendor/bin/dawdle --format=json php artisan test tests/Feature
 ```
 
-On first use, Dawdle compiles [one C file](ext/dawdle.c) locally and checks that PHP can load it. The private cache is `$XDG_CACHE_HOME/dawdle` if set, otherwise `~/.cache/dawdle` on Linux or `~/Library/Caches/dawdle` on macOS. No permanent PHP configuration or precompiled module downloads.
+On the first profiling run, Dawdle compiles [one C file](ext/dawdle.c) locally and checks that PHP can load it. The private cache is `$XDG_CACHE_HOME/dawdle` if set, otherwise `~/.cache/dawdle` on Linux or `~/Library/Caches/dawdle` on macOS. No permanent PHP configuration or precompiled module downloads.
 
 You need `cc` and `php-config` matching the CLI. If they're missing:
 
@@ -130,6 +130,22 @@ Put Dawdle options before the PHP runner. `--help`, `-h` and `--version` are res
 | `--build` | Compile or check the cached module without starting the suite. |
 
 The runner keeps its exit status. Invalid options, setup errors, empty selections and broken reports after a successful runner exit with **2**. A failed test can still produce JSON. Check `runner_exit`, `totals.invalid_tests` and `totals.clipped_tests` before comparing reports.
+
+### Compare two runs (new in this checkout)
+
+Save a report on each revision with the same PHP version, working directory and test selection. Use a fresh path for each run:
+
+```sh
+vendor/bin/dawdle --out base.json vendor/bin/phpunit tests/Feature
+# Apply the change, then run the same tests.
+vendor/bin/dawdle --out head.json vendor/bin/phpunit tests/Feature
+vendor/bin/dawdle diff base.json head.json
+vendor/bin/dawdle diff --format=json --fail-on-regression base.json head.json
+```
+
+`diff` reads two local `dawdle/1` files in PHP. It needs **no compiler, `php-config` or `dawdle.so`**. Check warnings first: different selections or partial reports can look like speedups. Verify timing changes with repeated runs without the profiler.
+
+With `--fail-on-regression`, exit **1** means case time grew by **more than 15% and at least 100 ms**, or SQL operations grew by **more than 10% and at least 20**. From zero, only the minimum applies. Invalid inputs or options exit **2**. See [thresholds, signal matching and `dawdle-diff/1`](docs/diff.md).
 
 ## Compatibility and scope
 
