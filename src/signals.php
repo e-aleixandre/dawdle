@@ -5,7 +5,7 @@ declare(strict_types=1);
 namespace Dawdle;
 
 const TIPS = [
-    'sleep' => 'For a fixed delay, check whether a controllable clock would work.',
+    'sleep' => 'Check the call site for retries or expiry tests before substituting a controllable clock.',
     'destructive_db_reset' => 'Check what needs a clean schema. Consider transaction rollback only after verifying isolation and commit semantics.',
     'sql_lock_or_stall' => 'Inspect lock contention, busy timeouts and query plans. A long PDO call alone does not prove a lock.',
     'profiler_in_test' => 'Disable debug collection or query logging in the test environment unless the test needs it.',
@@ -16,8 +16,8 @@ const TIPS = [
     'gc_thrashing' => 'Check GC frequency and yield. Look for large live object graphs before changing GC.',
     'memory_retention' => 'Check static caches and references surviving teardown. Compare after warm-up.',
     'repeated_sql' => 'Check repeated templates; time includes ALL PDO for this case.',
-    'request_repeated_reads' => 'Possible N+1. Check eager loading (with() or JOIN FETCH) on this endpoint.',
-    'body_repeated_reads' => 'Possible N+1. Check loops in the test action for missing with() or JOIN FETCH.',
+    'request_repeated_reads' => 'Check whether reads grow with the number of items in this request before assuming N+1.',
+    'body_repeated_reads' => 'Rule out repeated assertions, then check whether a loop issues one query per item.',
     'lazy_loading' => 'Inspect relation access at the call site. Compare with eager loading (with() or JOIN FETCH).',
     'growing_managed_set' => 'Try batching fixture writes, then verify parity.',
     'wait_or_spawn' => 'Check child startup and synchronization.',
