@@ -45,7 +45,7 @@ try {
 
     // One valid case taking 20 ms, split in Sleep (15 ms) and Case (5 ms).
     $case = "T\t20000000\t0\t0\t0\t0\t0\t0\tTest.php\tTest\ttestSlow\tTest.php:7\n"
-        . "X\t0\t0\t0\t0\t0\t\t\nG\tCase\t1\t5000000\t20000000\nG\tSleep\t1\t15000000\t15000000\n.\n";
+        . "X\t0\t0\t0\t0\t0\t\t\n" . RUNTIME_ROW . "G\tCase\t1\t5000000\t20000000\nG\tSleep\t1\t15000000\t15000000\n.\n";
     $ok = fn(string $body) => file_put_contents($f, $body . "END\n");
 
     $ok($case);
@@ -88,7 +88,7 @@ try {
     $many = '';
     for ($i = 1; $i <= 45; $i++) {
         $s = 10000000 + $i;
-        $many .= "T\t$s\t0\t0\t0\t0\t0\t0\tT$i.php\tT\tm\t\nX\t0\t0\t0\t0\t0\t\t\nG\tCase\t1\t0\t$s\nG\tSleep\t1\t$s\t$s\n.\n";
+        $many .= "T\t$s\t0\t0\t0\t0\t0\t0\tT$i.php\tT\tm\t\nX\t0\t0\t0\t0\t0\t\t\n" . RUNTIME_ROW . "G\tCase\t1\t0\t$s\nG\tSleep\t1\t$s\t$s\n.\n";
     }
     $ok($many);
     $r = analyze($f);

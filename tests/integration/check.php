@@ -117,6 +117,24 @@ function checkCascades(array $report, string $namespace, int $top, int $nested, 
 }
 
 $checks = [
+    'RuntimeTest' => static function (string $raw, string $name): void {
+        $r = validate($name, $raw, 7);
+        $t = $r['totals'];
+        $signals = $r['signals'];
+        ensure($t['gc_collected'] >= 200 && $t['gc_calls'] >= 6, 'GC collection counts');
+        ensure(array_column($signals['gc_thrashing'], 'method') === ['testLowYield'], 'GC yield control');
+        $gc = array_column($signals['gc'], null, 'method');
+        ensure($gc['testCollectedCycles']['gc_collected'] >= 200 && !$gc['testCollectedCycles']['thrashing'], 'GC cycles');
+        ensure(array_column($signals['memory_retention'], 'method') === ['testRetainedAfterTeardown'], 'teardown control');
+        $retained = $signals['memory_retention'][0]['retained_bytes'];
+        ensure($retained > (4 << 20) && $t['mem_retained_bytes'] < $retained && $t['peak_mem_bytes'] > $retained, 'memory boundaries');
+        $sleep = array_column($signals['sleep'], null, 'method');
+        ensure($sleep['testFixedDelay']['pattern'] === 'fixed' && $sleep['testFixedDelay']['max_sleep_ns'] > 0, 'fixed delay');
+        ensure($sleep['testPollDatabase']['pattern'] === 'polling' && $sleep['testPollDatabase']['calls'] === 2, 'SQL polling');
+        ensure($sleep['testWaitForProcess']['pattern'] === 'polling' && $sleep['testWaitForProcess']['spawns_in_case'] === 1, 'child wait');
+        ensure(signalCount($r, 'wait_or_spawn') === 1 && str_contains($signals['wait_or_spawn'][0]['first_site'], 'RuntimeTest.php:'), 'spawn site');
+    },
+
     'LaravelCascadeTest' => static function (string $raw, string $name): void {
         checkCascades(validate($name, $raw, 5), 'Cascade', 8, 11, [
             'testThreeLevelCascadeInsertsParentsFirst' => [1, 2, 3],

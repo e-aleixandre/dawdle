@@ -10,6 +10,7 @@
 #include <errno.h>
 #include "Zend/zend_observer.h"
 #include "Zend/zend_gc.h"
+#include "Zend/zend_alloc.h"
 #include <time.h>
 #include <stdint.h>
 #include <unistd.h>
@@ -73,7 +74,7 @@ static pid_t owner;
 /* Only the main CLI thread gets a pipe. Other threads must never touch case state. */
 ZEND_TLS int trace_fd = -1;
 static uint32_t generation;
-static char file[1024], label[512], method[256], sleep_file[1024];
+static char file[1024], label[512], method[256];
 
 struct reads {
     unsigned ops, peak, slot;
@@ -81,6 +82,12 @@ struct reads {
     char site[1024];
 };
 static struct {
+    size_t memory_start, peak_start;
+    uint64_t collected;
+    ns max_sleep;
+    int64_t sql_at_sleep;
+    unsigned sql_between_sleeps, commands;
+    char sleep_site[1024], process_site[1024];
     unsigned pest, factory_ops, factory_peak, factory_select_peak;
     ns factory_pdo;
     char hash_site[1024], factory_hash_site[1024];
@@ -173,7 +180,7 @@ static void write_case(ns elapsed)
     field(file);
     field(label);
     field(method);
-    field(sleep_file);
+    field(context.sleep_site);
     byte('\n');
     byte('X');
     number(context.pest);
@@ -183,6 +190,17 @@ static void write_case(ns elapsed)
     number(context.factory_pdo);
     field(context.hash_site);
     field(context.factory_hash_site);
+    byte('\n');
+    byte('M');
+    number(context.memory_start);
+    number(zend_memory_usage(0));
+    number(context.peak_start);
+    number(zend_memory_peak_usage(0));
+    number(context.collected);
+    number(context.max_sleep);
+    number(context.sql_between_sleeps);
+    number(context.commands);
+    field(context.process_site);
     byte('\n');
     write_reads("request", &context.worst_request);
     write_reads("body", &context.body);
@@ -400,7 +418,8 @@ static void begin_case(zend_execute_data *e, ns t)
     nscan = sql_count = duplicate = sql_max = clipped = 0;
     epoch++;
     in_setup = in_http = 0;
-    sleep_file[0] = 0;
+    context.memory_start = zend_memory_usage(0);
+    context.peak_start = zend_memory_peak_usage(0);
     zend_class_entry *ce = Z_OBJCE(e->This);
     snprintf(file, sizeof file, "%s", ZSTR_VAL(ce->info.user.filename));
     snprintf(label, sizeof label, "%s", ZSTR_VAL(ce->name));
@@ -555,13 +574,15 @@ static void enter(int g, zend_execute_data *e)
         first_site(e, context.lazy_site, sizeof context.lazy_site);
     if (g == Factory || g == Foundry)
         stack[depth].factory = factory_begin(g, e);
-    if (g == Sleep && !sleep_file[0]) {
-        zend_execute_data *p = e->prev_execute_data;
-        if (p && p->func && p->func->type == ZEND_USER_FUNCTION && p->opline) {
-            snprintf(sleep_file, sizeof sleep_file, "%s:%u", ZSTR_VAL(p->func->op_array.filename),
-                     p->opline->lineno);
-        }
+    if (g == Sleep) {
+        first_site(e, context.sleep_site, sizeof context.sleep_site);
+        int64_t ops = calls[Execute] + calls[Direct];
+        if (calls[Sleep] && ops != context.sql_at_sleep)
+            context.sql_between_sleeps = 1;
+        context.sql_at_sleep = ops;
     }
+    if (g == Spawn || g == Wait || g == Poll)
+        first_site(e, context.process_site, sizeof context.process_site);
     stack[depth].frame = e;
     stack[depth].group = g;
     stack[depth++].start = t;
@@ -586,12 +607,15 @@ static void leave(zend_execute_data *e, zval *value)
     ns t = now();
     tick(t);
     int g = stack[--depth].group;
+    ns elapsed = t - stack[depth].start;
     if (!--active[g])
-        inclusive[g] += t - stack[depth].start;
+        inclusive[g] += elapsed;
+    if (g == Sleep && elapsed > context.max_sleep)
+        context.max_sleep = elapsed;
     if ((g == LazyLoad || g == DoctrineLazyLoad) && !active[LazyLoad] && !active[DoctrineLazyLoad])
-        context.lazy += t - stack[depth].start;
+        context.lazy += elapsed;
     if ((g == Factory || g == Foundry) && stack[depth].factory >= 0)
-        factory_end(stack[depth].factory, t - stack[depth].start);
+        factory_end(stack[depth].factory, elapsed);
     /* Do not pool unrelated HTTP calls or charge them to the winning request. */
     if (g == Request && !active[Request] && context.request.peak >= REPEATED_READS &&
         context.request.pdo > context.worst_request.pdo)
@@ -636,6 +660,14 @@ static void proxy_end(zend_execute_data *e, zval *value)
 {
     if (proxy_load(e))
         leave(e, value);
+}
+
+/* Synchronous commands launch a child but retain their historical Wait timing. */
+static void command(zend_execute_data *e)
+{
+    if (trace_fd >= 0 && in_test && !invalid)
+        context.commands++;
+    enter(Wait, e);
 }
 
 static void statement(zend_execute_data *e)
@@ -739,8 +771,9 @@ static zend_observer_fcall_handlers init(zend_execute_data *e)
             MATCH(Poll);
         if (IS("proc_open"))
             MATCH(Spawn);
-        if (IS("proc_close") || IS("exec") || IS("shell_exec") || IS("system") || IS("passthru") ||
-            IS("pcntl_waitpid"))
+        if (IS("exec") || IS("shell_exec") || IS("system") || IS("passthru"))
+            return (zend_observer_fcall_handlers){command, leave};
+        if (IS("proc_close") || IS("pcntl_waitpid"))
             MATCH(Wait);
         if (IS("password_hash"))
             return (zend_observer_fcall_handlers){hashing, leave};
@@ -984,6 +1017,8 @@ static int collect(void)
 {
     enter(GC, NULL);
     int n = old_gc();
+    if (trace_fd >= 0 && in_test && !invalid && n > 0)
+        context.collected += (unsigned)n;
     leave(NULL, NULL);
     return n;
 }

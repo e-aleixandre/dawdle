@@ -8,6 +8,8 @@ namespace Dawdle;
  * the dawdle/1 report. Loaded by the CLI via require; it has no side effects.
  */
 
+require __DIR__ . '/signals.php';
+
 const SCHEMA = 'dawdle/1';
 
 /** Layer name => event names whose exclusive time belongs to it. */
@@ -34,7 +36,8 @@ const LAYERS = [
 const BOOT_EVENTS = ['AppRefresh', 'AppBootstrap', 'AppBoot'];
 
 /** Metrics aggregated with max() instead of a sum. */
-const PEAK_METRICS = ['peak_template_count' => 1, 'factory_peak_template_count' => 1, 'factory_peak_select_count' => 1, 'max_depth' => 1];
+const PEAK_METRICS = ['peak_template_count' => 1, 'factory_peak_template_count' => 1, 'factory_peak_select_count' => 1, 'max_depth' => 1,
+    'max_sleep_ns' => 1, 'peak_mem_bytes' => 1, 'peak_increase_bytes' => 1];
 
 /** Entries kept per signal kind in the report. */
 const MAX_PER_SIGNAL = 10;
@@ -43,7 +46,9 @@ const MAX_PER_SIGNAL = 10;
 const HUMAN_SIGNALS = 3;
 
 const TIPS = [
-    'sleep' => 'Check if the test can control time instead.',
+    'sleep' => 'For a fixed delay, check whether a controllable clock would work.',
+    'gc_thrashing' => 'Check GC frequency and yield. Look for large live object graphs before changing GC.',
+    'memory_retention' => 'Check static caches and references surviving teardown. Compare after warm-up.',
     'repeated_sql' => 'Check repeated templates; time includes ALL PDO for this case.',
     'request_repeated_reads' => 'Possible N+1. Check eager loading (with() or JOIN FETCH) on this endpoint.',
     'body_repeated_reads' => 'Possible N+1. Check loops in the test action for missing with() or JOIN FETCH.',
@@ -227,6 +232,9 @@ function metrics(array $case, array $groups, array $scans, array $context): arra
         'sql_ops' => ($groups['Execute']['calls'] ?? 0) + ($groups['Direct']['calls'] ?? 0), 'sql_template_calls' => (int) $case['sql'],
         'sql_distinct_per_case_sum' => (int) $case['sql'] - (int) $case['duplicate'], 'sql_repeats' => (int) $case['duplicate'],
         'peak_template_count' => (int) $case['peak'], 'sleeps' => $groups['Sleep']['calls'] ?? 0,
+        'spawns' => ($groups['Spawn']['calls'] ?? 0) + (int) $context['commands'], 'max_sleep_ns' => $context['maxSleep'],
+        'mem_retained_bytes' => (int) $context['memoryEnd'] - (int) $context['memoryStart'], 'peak_mem_bytes' => $context['peakEnd'],
+        'peak_increase_bytes' => max(0, (int) $context['peakEnd'] - (int) $context['peakStart']), 'gc_collected' => $context['collected'],
         'gc_calls' => $groups['GC']['calls'] ?? 0, 'kernel_inits' => $groups['InitContainer']['calls'] ?? 0,
         'fixtures_inclusive_ns' => [
             'foundry' => $groups['Foundry']['inclusive'] ?? 0, 'alice' => $groups['Alice']['inclusive'] ?? 0,
@@ -302,38 +310,6 @@ function diagnostics(array &$m, array &$leads, ?array $factory, array $classes):
     }
 }
 
-/** Candidate signals of a case: kind => exposed ns.
- * @param array<string, mixed> $m
- * @param array<string, array{calls:int, exclusive:int, inclusive:int}> $groups
- * @return array<string, int>
- */
-function findings(array $m, array $groups): array
-{
-    $l = $m['layers_ns'];
-    $bootMax = 0;
-    foreach (BOOT_EVENTS as $e) {
-        $bootMax = max($bootMax, $groups[$e]['inclusive'] ?? 0);
-    }
-    $reset = 0;
-    foreach (['RefreshDatabase', 'DatabaseMigrations', 'DatabaseTransactions', 'MigrateFresh', 'Migrate', 'Rollback'] as $e) {
-        $reset = max($reset, $groups[$e]['inclusive'] ?? 0);
-    }
-
-    return [
-        'growing_managed_set' => $m['growth_ns'],
-        'sleep' => $l['sleep'], 'wait_or_spawn' => $l['process'],
-        'repeated_sql' => $m['peak_template_count'] >= 10 ? $l['pdo'] : 0,
-        'gc' => $l['gc'], 'kernel' => $l['kernel'], 'hashing' => $l['hasher'],
-        'fixtures' => max($m['fixtures_inclusive_ns']),
-        // Max avoids adding nested migration/boot calls to their parents.
-        'laravel_boot' => $bootMax, 'database_reset' => $reset,
-        'factory' => $groups['Factory']['inclusive'] ?? 0, 'factory_hash' => $m['factory_hash_ns'],
-        'factory_repeated_reads' => !$m['clipped_tests'] && $m['factory_peak_select_count'] >= 5 ? $m['factory_pdo_ns'] : 0,
-        'eloquent' => $l['eloquent'], 'mockery' => $l['mockery'], 'prophecy' => $l['prophecy'], 'faker' => $l['faker'],
-        'cake_orm' => $l['cake_orm'], 'cake_fixtures' => $groups['CakeFixture']['inclusive'] ?? 0,
-    ];
-}
-
 /**
  * Keep ties in case order.
  * @param list<array<string, mixed>> $entries
@@ -359,6 +335,7 @@ function readTrace($fp, float $minMs): array
     $files = $total = $signals = $groups = $scans = $slowest = $excluded = $leads = [];
     $case = $context = $factory = null;
     $classes = [];
+    $memory = new MemorySeries();
     $done = false;
     $index = $invalid = 0;
     try {
@@ -396,6 +373,14 @@ function readTrace($fp, float $minMs): array
                         [$pest, $factoryOps, $factoryPeak, $selectPeak, $factoryPdo] = ints(array_slice($row, 0, 5));
                         [$hashSite, $factoryHashSite] = array_slice($row, 5);
                         $context = compact('pest', 'factoryOps', 'factoryPeak', 'selectPeak', 'factoryPdo', 'hashSite', 'factoryHashSite');
+                        continue 2;
+                    }
+                    break;
+                case 'M':
+                    if ($context !== null && $n === 9 && !isset($context['memoryStart']) && in_array($row[6], ['0', '1'], true)) {
+                        [$memoryStart, $memoryEnd, $peakStart, $peakEnd, $collected, $maxSleep, $interleaved, $commands] = ints(array_slice($row, 0, 8));
+                        $context += compact('memoryStart', 'memoryEnd', 'peakStart', 'peakEnd', 'collected', 'maxSleep', 'interleaved', 'commands');
+                        $context['processSite'] = $row[8];
                         continue 2;
                     }
                     break;
@@ -463,6 +448,9 @@ function readTrace($fp, float $minMs): array
                 throw new \RuntimeException('Malformed or unbalanced trace');
             }
 
+            if (!isset($context['memoryStart'])) {
+                throw new \RuntimeException('Missing runtime measurements; rebuild the native module.');
+            }
             $m = metrics($case, $groups, $scans, $context);
             if ($leads || $factory !== null) {
                 diagnostics($m, $leads, $factory, $classes);
@@ -476,54 +464,9 @@ function readTrace($fp, float $minMs): array
             $files[$file] ??= [];
             add($files[$file], $m);
             add($total, $m);
-            $candidates = findings($m, $groups);
-            foreach ($leads as $kind => $lead) {
-                $candidates[$kind] = $lead['exposed_ns'];
-            }
-            foreach ($candidates as $kind => $ns) {
-                if ($ns <= 0 || $ns < $minNs) {
-                    continue;
-                }
-                $entry = $identity + ['exposed_ns' => $ns];
-                if (isset($leads[$kind])) {
-                    $entry += $leads[$kind];
-                    if (($entry['first_site'] ?? null) === '') {
-                        unset($entry['first_site']);
-                    }
-                }
-                switch ($kind) {
-                    case 'database_reset':
-                        $entry['events'] = array_intersect_key($m['events'], array_flip(LAYERS['database_reset']));
-                        break;
-                    case 'factory_repeated_reads':
-                        $entry += ['peak_select_count' => $m['factory_peak_select_count'], 'factory_sql_ops' => $m['factory_sql_ops']];
-                        break;
-                    case 'hashing':
-                        if (!empty($context['hashSite'])) {
-                            $entry['first_nonfactory_hash_site'] = relative($context['hashSite']);
-                        }
-                        break;
-                    case 'factory_hash':
-                        if (!empty($context['factoryHashSite'])) {
-                            $entry['first_site'] = relative($context['factoryHashSite']);
-                        }
-                        break;
-                    case 'sleep':
-                        $entry['first_site'] = relative($case['sleepSite']);
-                        break;
-                    case 'repeated_sql':
-                        $entry['peak_template_count'] = $m['peak_template_count'];
-                        break;
-                    case 'growing_managed_set':
-                        $entry += ['scans' => $m['scans'], 'visits' => $m['visits']];
-                        break;
-                }
-                $signals[$kind][] = $entry;
-                // Bound memory on long suites; ranking is repeated at the end.
-                if (count($signals[$kind]) >= 2 * MAX_PER_SIGNAL) {
-                    $signals[$kind] = ranked($signals[$kind]);
-                }
-            }
+            $context['sleepSite'] = $case['sleepSite'];
+            $memory->observe($identity, $m, $leads, $minNs);
+            caseSignals($signals, $identity, $m, $groups, $context, $leads, $minNs);
             $case = $context = null;
         }
     } finally {
@@ -538,6 +481,7 @@ function readTrace($fp, float $minMs): array
     // Even an entirely excluded selection must explain what happened.
     $total['invalid_tests'] = $invalid;
     $total += ['tests' => 0, 'wall_ns' => 0, 'layers_ns' => [], 'clipped_tests' => 0, 'db_without_pdo_tests' => 0];
+    $memory->finish($signals, $minNs);
     foreach ($signals as $kind => $entries) {
         $signals[$kind] = ranked($entries);
     }
@@ -610,7 +554,7 @@ function human(array $doc): void
     foreach (array_slice($top, 0, HUMAN_SIGNALS) as [$kind, $x]) {
         $site = $x['first_site'] ?? $x['first_nonfactory_hash_site'] ?? null;
         printf("  %s %.3f s  %s::%s%s\n    %s\n", $kind, $x['exposed_ns'] / 1e9, $x['file'], $x['method'],
-            $site !== null ? " ($site)" : '', TIPS[$kind] ?? '');
+            $site !== null ? " ($site)" : '', tip($kind, $x));
     }
     if (count($top) > HUMAN_SIGNALS) {
         printf("  +%d more signal kind(s) in the JSON report.\n", count($top) - HUMAN_SIGNALS);

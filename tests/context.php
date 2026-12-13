@@ -4,7 +4,7 @@ declare(strict_types=1);
 require __DIR__ . '/reader.php';
 
 $header = "T\t1000\t0\t6\t5\t6\t0\t0\tTest.php\tTest\ttestRun\t\n";
-$tail = "G\tCase\t1\t500\t1000\nG\tExecute\t6\t500\t500\n.\nEND\n";
+$tail = RUNTIME_ROW . "G\tCase\t1\t500\t1000\nG\tExecute\t6\t500\t500\n.\nEND\n";
 $x = "X\t0\t6\t6\t6\t500\t\t\n";
 $f = tempnam(sys_get_temp_dir(), 'dawdle-');
 try {

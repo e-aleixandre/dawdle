@@ -1,0 +1,66 @@
+<?php
+
+declare(strict_types=1);
+
+require __DIR__ . '/reader.php';
+
+function expect(bool $ok, string $test): void
+{
+    if (!$ok) {
+        throw new RuntimeException($test);
+    }
+}
+
+/** One 10 ms case; all times below are nanoseconds. */
+function sample(array $events = [], string $context = RUNTIME_ROW, int $setup = 0, string $class = 'Sample'): string
+{
+    $self = 10_000_000;
+    $rows = '';
+    foreach ($events as $name => [$calls, $time]) {
+        $self -= $time;
+        $rows .= "G\t$name\t$calls\t$time\t$time\n";
+    }
+    return "T\t10000000\t0\t0\t0\t0\t$setup\t0\tTest.php\t$class\ttestRun\t\nX\t0\t0\t0\t0\t0\t\t\n"
+        . $context . $rows . "G\tCase\t1\t$self\t10000000\n.\n";
+}
+
+function signals(string $cases, float $min = 0.0): array
+{
+    $fp = fopen('php://memory', 'w+');
+    fwrite($fp, $cases . "END\n");
+    rewind($fp);
+    return Dawdle\readTrace($fp, $min)['signals'];
+}
+
+function runtimeRow(int $growth, int $collected = 0): string
+{
+    $start = max(0, -$growth);
+    $end = max(0, $growth);
+    $peak = max($start, $end);
+    return "M\t$start\t$end\t$start\t$peak\t$collected\t0\t0\t0\t\n";
+}
+
+$gc = ['GC' => [3, 5_000_000]];
+$low = sample($gc, runtimeRow(0, 299));
+expect(isset(signals($low, 5)['gc_thrashing']) && !signals($low, 5.01), 'inclusive GC threshold');
+expect(!isset(signals(sample($gc, runtimeRow(0, 300)))['gc_thrashing']), 'efficient collections');
+expect(isset(signals(sample(['GC' => [10, 100]], runtimeRow(0, 5000)))['gc_thrashing']), 'frequent GC');
+
+$large = sample([], runtimeRow(4 << 20));
+$small = sample([], runtimeRow(2 << 20));
+expect(!signals($large) && !signals(sample() . $large, 11), 'warm-up and min_ms');
+expect(signals(sample() . $large)['memory_retention'][0]['scope'] === 'case', 'case retention');
+$series = sample() . str_repeat($small, 8);
+$file = signals($series, 80)['memory_retention'][0];
+expect($file['scope'] === 'file' && $file['retained_bytes'] === 16 << 20 && $file['case_index'] === 2, 'file retention');
+expect(!signals($series . sample([], runtimeRow(-1))), 'signed release cancels growth');
+expect(count(signals(sample() . str_repeat($large, 4))['memory_retention']) === 4, 'no duplicate witnesses');
+expect(signals(sample() . str_repeat($large, 4), 11)['memory_retention'][0]['scope'] === 'file', 'filtered case fallback');
+
+$fixed = signals(sample(['Sleep' => [1, 1000]]))['sleep'][0];
+$poll = signals(sample(['Sleep' => [5, 1000]]))['sleep'][0];
+expect($fixed['pattern'] === 'fixed' && $poll['pattern'] === 'polling', 'repeated sleeps');
+expect(str_contains(Dawdle\tip('sleep', $poll), 'do not freeze'), 'safe polling advice');
+expect(!isset(signals(sample(['Wait' => [1, 1]]))['wait_or_spawn'][0]['first_site']), 'no synthetic site');
+
+echo "OK: runtime signals\n";

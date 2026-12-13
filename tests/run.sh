@@ -17,6 +17,7 @@ for suite in orm modern; do
 done
 php -n tests/analyzer.php
 php -n tests/context.php
+php -n tests/signals.php
 first=$(bin/dawdle --build)
 test -f "$first"
 test "$(CC=not-a-compiler bin/dawdle --build)" = "$first"
@@ -41,8 +42,8 @@ sh ../../cli.sh "$tmp"
 for suite in orm modern; do
     cd "$root/tests/projects/$suite"
     case $suite in
-        orm) tests='RecoveryTest DepthTest ObservationTest AdapterTest ToolsTest KernelTest DoctrineReadsTest FoundryCascadeTest' ;;
-        modern) tests='IsolationTest EcosystemTest LazyDatabaseTest CakeOrmTest PestFileTest LaravelReadsTest LaravelCascadeTest' ;;
+        orm) tests='RuntimeTest RecoveryTest DepthTest ObservationTest AdapterTest ToolsTest KernelTest DoctrineReadsTest FoundryCascadeTest' ;;
+        modern) tests='RuntimeTest IsolationTest EcosystemTest LazyDatabaseTest CakeOrmTest PestFileTest LaravelReadsTest LaravelCascadeTest' ;;
     esac
     for test in $tests; do
         runner=vendor/bin/phpunit
