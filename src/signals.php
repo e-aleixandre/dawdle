@@ -90,12 +90,19 @@ function findings(array $m, array $groups): array
     ];
 }
 
+/** @param array<string, mixed> $entry */
+function meetsThreshold(string $kind, array $entry, float $minNs): bool
+{
+    return $entry['exposed_ns'] > 0 && $entry['exposed_ns'] >= $minNs
+        && ($kind !== 'sql_lock_or_stall' || ($entry['max_sql_op_ns'] ?? 0) >= $minNs);
+}
+
 /** @param array<string, list<array<string, mixed>>> $signals
  * @param array<string, mixed> $entry
  */
 function recordSignal(array &$signals, string $kind, array $entry, float $minNs): void
 {
-    if ($entry['exposed_ns'] <= 0 || $entry['exposed_ns'] < $minNs) {
+    if (!meetsThreshold($kind, $entry, $minNs)) {
         return;
     }
     if (($entry['first_site'] ?? null) === '') {
@@ -177,14 +184,14 @@ function caseSignals(array &$signals, array $identity, array $m, array $groups, 
  * @param array<string, int|string> $context
  * @param array<string, array<string, mixed>> $leads
  */
-function databaseSignals(array $m, array $context, array &$leads, float $minNs): void
+function databaseSignals(array $m, array $context, array &$leads): void
 {
     $pdo = $m['layers_ns']['pdo'];
     $max = $m['max_sql_op_ns'];
     $stalled = $m['stalled_sql_ns'];
     $stalls = $m['stalled_sql_ops'];
     $operations = $m['sql_ops'] + ($m['events']['Transaction']['calls'] ?? 0);
-    if ($stalls && $max >= $minNs && $stalled >= .5 * $pdo) {
+    if ($stalls && $stalled >= .5 * $pdo) {
         $leads['sql_lock_or_stall'] = ['exposed_ns' => $stalled, 'max_sql_op_ns' => $max, 'stalled_ops' => $stalls,
             'total_sql_ops' => $operations, 'first_site' => relative((string) $context['stallSite'])];
     }

@@ -36,11 +36,11 @@ try {
     $a['totals']['mem_retained_bytes'] = -5;
     $b['totals']['mem_retained_bytes'] = 1;
     $b['signals']['sleep'][0]['annotation'] = $b['extra'] = 'private_canary';
-    $counters = ['calls' => 3, 'inclusive_ns' => 50, 'annotation' => 'private_canary'];
-    $b['signals']['factory_cascade'][] = sig('D.php', 'testOne', 50) + [
+    $counters = ['calls' => 3, 'inclusive_ns' => 50_000_000, 'annotation' => 'private_canary'];
+    $b['signals']['factory_cascade'][] = sig('D.php', 'testOne', 50_000_000) + [
         'by_class' => ['Fixture' => $counters + ['top_level' => 1, 'nested' => 2]],
     ];
-    $b['signals']['database_reset'][] = sig('D.php', 'testOne', 50) + ['events' => ['Migrate' => $counters]];
+    $b['signals']['database_reset'][] = sig('D.php', 'testOne', 50_000_000) + ['events' => ['Migrate' => $counters]];
     $paths = [write('slow job.json', $a), write('fast.json', $b), write('short.json', $c)];
     $doc = merged([...$paths, '--out=all.json']);
     $p = $doc['pipeline'];
@@ -89,6 +89,17 @@ try {
     foreach (['PHP versions', 'runner_exit', 'invalid_tests', 'clipped_tests', 'min_ms'] as $label) {
         check($rc === 0 && str_contains($out, $label) && str_contains(implode(' ', $partial['warnings']), $label), "warning: $label");
     }
+    // Given ten stalls with high combined exposure but short individual calls,
+    // when the last shard raises the threshold, the qualifying lead must survive.
+    $low = shard(1, ['Slow.php' => 1]);
+    $low['min_ms'] = 250;
+    $low['signals'] = ['sql_lock_or_stall' => [sig('Slow.php', 'testOne', 500_000_000) + ['max_sql_op_ns' => 250_000_000]]];
+    $high = $low;
+    $high['min_ms'] = 251;
+    $high['signals']['sql_lock_or_stall'][0] = sig('Slow.php', 'testOne', 251_000_000) + ['max_sql_op_ns' => 251_000_000];
+    $stalls = merged([...array_fill(0, 10, write('low.json', $low)), write('high.json', $high)]);
+    check(array_column($stalls['signals']['sql_lock_or_stall'], 'case_index') === [11], 'single-op threshold before ranking');
+
     $many = merged(array_fill(0, 5, $paths[0]));
     check(count($many['slowest']) === 10 && array_column($many['signals']['sleep'], 'case_index') === [1, 4, 7, 10, 13, 2, 5, 8, 11, 14], 'bounded, stable ties');
     $empty = report(['tests' => 0, 'invalid_tests' => 1, 'wall_ns' => 0, 'sql_ops' => 0, 'layers_ns' => new stdClass()],

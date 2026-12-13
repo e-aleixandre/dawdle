@@ -522,7 +522,7 @@ function readTrace($fp, float $minMs, bool $allowEmpty = false): array
             add($total, $m);
             $context['sleepSite'] = $case['sleepSite'];
             if (isset($context['maxOp']) || $m['layers_ns']['profiler']) {
-                databaseSignals($m, $context, $leads, $minNs);
+                databaseSignals($m, $context, $leads);
             }
             suiteSignals($m, $scans, $leads);
             if (isset($context['setupOps'])) {

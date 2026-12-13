@@ -19,6 +19,10 @@ final class Aggregate
     private array $signals = [];
     private int $offset = 0;
 
+    public function __construct(private readonly bool $mixedThresholds = false)
+    {
+    }
+
     /** @param array<string, mixed> $report */
     public function append(array $report): void
     {
@@ -29,32 +33,44 @@ final class Aggregate
             add($this->files[$path], $metrics);
         }
         // A global top ten can only contain entries from a local top ten.
-        $this->slowest = ranked($this->combine($this->slowest, $report['slowest']), 'wall_ns');
-        $this->excluded = array_slice($this->combine($this->excluded, $report['excluded']), 0, MAX_PER_SIGNAL);
+        $this->extend($this->slowest, $report['slowest']);
+        $this->slowest = ranked($this->slowest, 'wall_ns');
+        $this->extend($this->excluded, $report['excluded']);
+        $this->excluded = array_slice($this->excluded, 0, MAX_PER_SIGNAL);
         foreach ($report['signals'] as $kind => $entries) {
-            $this->signals[$kind] = ranked($this->combine($this->signals[$kind] ?? [], $entries));
+            $this->signals[$kind] ??= [];
+            $this->extend($this->signals[$kind], $entries);
+            // Stall ranking uses combined exposure, but eligibility depends on a
+            // single operation. A later shard can disqualify the current top ten.
+            if (!$this->mixedThresholds || $kind !== 'sql_lock_or_stall') {
+                $this->signals[$kind] = ranked($this->signals[$kind]);
+            }
         }
         $this->offset += $totals['tests'] + $totals['invalid_tests'];
     }
 
     /** @param list<array<string, mixed>> $current
      * @param list<array<string, mixed>> $entries
-     * @return list<array<string, mixed>>
      */
-    private function combine(array $current, array $entries): array
+    private function extend(array &$current, array $entries): void
     {
         foreach ($entries as $entry) {
             $entry['case_index'] += $this->offset;
             $current[] = $entry;
         }
-        return $current;
     }
 
     /** @return array<string, mixed> */
-    public function summary(): array
+    public function summary(float $minNs = 0): array
     {
+        if ($this->mixedThresholds) {
+            foreach ($this->signals as $kind => $entries) {
+                $eligible = array_filter($entries, static fn(array $e): bool => meetsThreshold($kind, $e, $minNs));
+                $this->signals[$kind] = ranked(array_values($eligible));
+            }
+        }
         uasort($this->files, static fn(array $a, array $b): int => $b['wall_ns'] <=> $a['wall_ns']);
-        return ['totals' => $this->totals, 'files' => $this->files, 'signals' => $this->signals,
+        return ['totals' => $this->totals, 'files' => $this->files, 'signals' => array_filter($this->signals),
             'slowest' => $this->slowest, 'excluded' => $this->excluded];
     }
 }

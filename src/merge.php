@@ -58,7 +58,7 @@ function criticalPath(array $units): array
  */
 function mergeReports(array $paths, int $buckets): array
 {
-    $aggregate = new Aggregate();
+    $aggregate = new Aggregate(mixedThresholds: true);
     $units = $warnings = [];
     $exit = 0;
     // Bound each summand so sums remain integers, including on malformed input.
@@ -79,7 +79,6 @@ function mergeReports(array $paths, int $buckets): array
             }
         }
     }
-    $summary = $aggregate->summary();
     $versions = array_unique(array_column($units, 'php'));
     if (count($versions) > 1) {
         $warnings[] = 'PHP versions differ across shards.';
@@ -88,10 +87,8 @@ function mergeReports(array $paths, int $buckets): array
     $min = max($thresholds);
     if (min($thresholds) < $min) {
         $warnings[] = 'Different min_ms thresholds; keeping signals at the highest threshold only.';
-        foreach ($summary['signals'] as $kind => $entries) {
-            $summary['signals'][$kind] = array_values(array_filter($entries, static fn(array $e): bool => $e['exposed_ns'] >= $min * 1e6));
-        }
     }
+    $summary = $aggregate->summary($min * 1e6);
     $pipeline = criticalPath($units);
     $pipeline['lpt'] = rebalance($summary['files'], $buckets);
     return ['schema' => SCHEMA, 'php' => count($versions) === 1 ? $versions[0] : 'mixed',
