@@ -172,6 +172,14 @@ function eventLayers(): array
     return $map;
 }
 
+/** Count timed calls, not just executions: prepare can block before execute.
+ * @param array<string, array{calls:int}> $events
+ */
+function timedSqlCalls(int $operations, array $events): int
+{
+    return $operations + ($events['Prepare']['calls'] ?? 0) + ($events['Transaction']['calls'] ?? 0);
+}
+
 /**
  * @param array<string, int|string> $case
  * @param array<string, array{calls:int, exclusive:int, inclusive:int}> $groups
@@ -212,7 +220,7 @@ function metrics(array $case, array $groups, array $scans, array $context): arra
     }
     if (isset($context['maxOp'])) {
         $timings = [$context['maxOp'], $context['stalled'], $context['resetPdo']];
-        if (max($timings) > $layers['pdo'] || $context['stalls'] > $operations + ($groups['Transaction']['calls'] ?? 0)
+        if (max($timings) > $layers['pdo'] || $context['stalls'] > timedSqlCalls($operations, $events)
             || (int) $context['ddl'] + (int) $context['truncates'] > $operations) {
             throw new \RuntimeException('Unbalanced PDO measurements');
         }

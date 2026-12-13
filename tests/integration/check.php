@@ -150,6 +150,18 @@ function checkStall(array $r, string $name): void
 }
 
 $checks = [
+    'PrepareTest' => static function (string $raw, string $name): void {
+        $r = validate($name, $raw, 2);
+        $t = $r['totals'];
+        exact($t, ['Prepare' => 2, 'Execute' => 1], $name);
+        ensure($t['sql_ops'] === 1, 'preparation is not execution');
+        $stalls = $r['signals']['sql_lock_or_stall'];
+        ensure(array_column($stalls, 'method') === ['testBlockedPrepareTimesOut'], 'blocked prepare only');
+        $stall = $stalls[0];
+        ensure($stall['total_sql_ops'] === 1 && $stall['stalled_ops'] === 1 && str_contains($stall['first_site'], "$name.php:"), 'prepare stall');
+        ensure($stall['exposed_ns'] === $t['max_sql_op_ns'] && $t['max_sql_op_ns'] >= 250_000_000, 'prepare timing');
+    },
+
     'DoctrineDiagnosticsTest' => static function (string $raw, string $name): void {
         $r = validate($name, $raw, 13);
         checkStall($r, $name);

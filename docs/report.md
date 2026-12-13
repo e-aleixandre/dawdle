@@ -218,9 +218,12 @@ and rollback scopes are excluded. A spawn or observed process wait sets
 `has_subprocesses`: check targeted cleanup rather than assuming a rollback
 would be visible to children. Absence of a spawn is not proof of isolation.
 
-`max_sql_op_ns` covers PDO direct calls, executions and transaction operations
-(including recognized direct savepoints). `total_sql_ops` includes transaction
-calls, unlike `sql_ops`. Times exclude nested observed calls. A stall takes
+`max_sql_op_ns` covers `PDO::prepare`, direct calls (`query` and `exec`),
+statement executions and transactions (including recognized direct savepoints).
+`sql_lock_or_stall.total_sql_ops` counts these calls, even if they fail. A
+prepare followed by one execution counts as two timed calls but only one
+`sql_ops` operation. A blocked prepare alone can trigger the signal with zero
+executions. Times exclude nested observed calls. A stall takes
 at least 250 ms; the signal requires the longest operation to also reach
 `--min-ms` and the stalls together to account for at least half the PDO layer.
 A slow schema operation may qualify for both signals. Check contention, timeouts

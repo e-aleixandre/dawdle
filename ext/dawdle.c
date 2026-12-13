@@ -453,7 +453,7 @@ static int manual_reset(zend_execute_data *e, const char *q)
     return 1;
 }
 
-/* Prepare counts templates, never operations. At execute, inspect only the
+/* Prepare counts templates, not executions. At execute, inspect only the
  * declared queryString prefix, not bound values or driver-expanded SQL. */
 static int sql_begin(int g, zend_execute_data *e)
 {
@@ -790,7 +790,7 @@ static void leave(zend_execute_data *e, zval *value)
     ns elapsed = t - stack[depth].start;
     if (!--active[g])
         inclusive[g] += elapsed;
-    if (g == Direct || g == Execute || g == Transaction)
+    if (g == Prepare || g == Direct || g == Execute || g == Transaction)
         sql_end(e);
     if (g == Sleep && elapsed > context.max_sleep)
         context.max_sleep = elapsed;

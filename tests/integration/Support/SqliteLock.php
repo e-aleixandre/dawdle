@@ -17,11 +17,11 @@ final class SqliteLock
     public readonly string $path;
     private ?PDO $holder;
 
-    public function __construct()
+    public function __construct(bool $exclusive = false)
     {
         $this->path = tempnam(sys_get_temp_dir(), 'dawdle-lock-');
         $this->holder = new PDO('sqlite:' . $this->path);
-        $this->holder->exec('BEGIN IMMEDIATE');
+        $this->holder->exec($exclusive ? 'BEGIN EXCLUSIVE' : 'BEGIN IMMEDIATE');
     }
 
     public function release(): void

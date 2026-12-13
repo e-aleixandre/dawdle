@@ -190,10 +190,9 @@ function databaseSignals(array $m, array $context, array &$leads): void
     $max = $m['max_sql_op_ns'];
     $stalled = $m['stalled_sql_ns'];
     $stalls = $m['stalled_sql_ops'];
-    $operations = $m['sql_ops'] + ($m['events']['Transaction']['calls'] ?? 0);
     if ($stalls && $stalled >= .5 * $pdo) {
         $leads['sql_lock_or_stall'] = ['exposed_ns' => $stalled, 'max_sql_op_ns' => $max, 'stalled_ops' => $stalls,
-            'total_sql_ops' => $operations, 'first_site' => relative((string) $context['stallSite'])];
+            'total_sql_ops' => timedSqlCalls($m['sql_ops'], $m['events']), 'first_site' => relative((string) $context['stallSite'])];
     }
     if ($m['reset_pdo_ns']) {
         $leads['destructive_db_reset'] = ['exposed_ns' => $m['reset_pdo_ns'], 'ddl_ops' => $m['ddl_ops'],
