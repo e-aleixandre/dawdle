@@ -29,7 +29,7 @@ Use the same filter, working directory, PHP version, database state, coverage
 settings and signal threshold. Check `warnings` before attributing a change to
 an optimization. Dawdle warns about nonzero runner exits (even if equal),
 different valid case counts overall or by file, exclusions, clipped counters,
-and differences in PHP version or `min_ms`. Matching counts do **not** prove
+and differences in PHP version, `min_ms`, report scope or observed process count. Matching counts do **not** prove
 the same cases ran. A removed file may just be a rename or a changed filter.
 
 Only valid cases contribute to totals. In an entirely excluded run, omitted
@@ -78,7 +78,7 @@ zero for the calculation.
 - `warnings`: list of strings. `thresholds`: effective `max_wall_pct`,
   `min_wall_delta_ms`, `max_sql_pct`, `min_sql_delta`. `regressions`: list of
   triggered metric names, populated even without `--fail-on-regression`.
-- `totals`: metrics for `wall_ns`, `runner_ns` (whole command), `sql_ops`,
+- `totals`: metrics for `wall_ns`, `runner_ns` (whole command, or longest shard for a [merged report](merge.md)), `sql_ops`,
   `factory_sql_ops`, `sleeps`, `gc_calls` and `kernel_inits`.
 - `layers_ns`: object keyed by exclusive layer name, including unchanged layers.
 - `files`: object keyed by exact report path. Each value has `status` (`added`,

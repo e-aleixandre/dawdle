@@ -24,6 +24,11 @@ function comparisonWarnings(stdClass $base, stdClass $head): array
     $a = runInfo($base);
     $b = runInfo($head);
     $warnings = [];
+    if ($base->scope !== $head->scope) {
+        $warnings[] = 'Report scopes differ; runner and case times may not be comparable.';
+    } elseif (($base->workers ?? null) !== ($head->workers ?? null)) {
+        $warnings[] = 'Different numbers of observed test processes.';
+    }
     foreach (['runner_exit' => 'runner did not succeed', 'invalid_tests' => 'cases excluded',
         'clipped_tests' => 'counters clipped'] as $key => $reason) {
         if ($a[$key] || $b[$key]) {

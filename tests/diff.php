@@ -315,6 +315,11 @@ try {
     [$c] = dawdle(['file://' . $dir . '/b.json', 'b.json']);
     check($c === 2, 'reject stream wrappers');
 
+    [$scopes] = jdiff(report(), report([], ['scope' => 'combined shards']));
+    check(str_contains(implode(' ', $scopes['warnings']), 'scopes differ'), 'scope changes');
+    [$workers] = jdiff(report([], ['workers' => 2]), report([], ['workers' => 3]));
+    check(str_contains(implode(' ', $workers['warnings']), 'observed test processes'), 'worker changes');
+
     // --out and paths.
     $bf = write('base.json', report());
     $hf = write('head.json', report(['wall_ns' => 1_300_000_000]));
