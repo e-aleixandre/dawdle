@@ -5,6 +5,8 @@
 - Profile serial `php artisan test` through Laravel Collision, keeping the command’s exit code and JSON output separate from runner logs.
 - Add a local Apple Silicon module build and native CI jobs for macOS and Linux ARM64. Native runner verification is pending.
 - Add a copyable workflow for coding agents and simplify installation via Packagist.
+- Flag possible N+1 reads separately for HTTP requests and test bodies, and show Eloquent and Doctrine lazy-loading sites.
+- Profile Laravel and Foundry factory cascades by class, distinguishing top-level builds from nested calls and reporting maximum depth.
 
 ## v0.1.0 — 2026-12-13
 
