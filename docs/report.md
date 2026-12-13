@@ -29,19 +29,23 @@ To compare two saved reports without the native module, use [`dawdle diff`](diff
 - `scope`: `TestCase::run` in one serial runner. For `php artisan test`, this is the PHPUnit or Pest child, not Artisan. `runner_ns` and `runner_exit` still describe the entire Artisan command.
 - `files`: keyed by path relative to the working directory (using `../` for external paths), sorted by `wall_ns` descending.
 - `totals` and each `files` entry share these valid-case metrics. Sums, except the
-  `*peak*` values and `max_depth`, which are maxima:
+  `*peak*` and `max_*` values, which are maxima:
   - `tests`, `wall_ns`, `setup_ns`, `http_ns`, `clipped_tests`, `pest_tests`, `db_without_pdo_tests` (database-layer activity without observed PDO statements)
   - `layers_ns`: exclusive ns per layer (`managed`, `orm`, `pdo`, `kernel`,
-    `hasher`, `sleep`, `process`, `gc`, `factory`, `mockery`, `setup`, `body`, `teardown`, `request`, `other`, ...).
+    `hasher`, `sleep`, `process`, `gc`, `profiler`, `factory`, `mockery`, `setup`, `body`, `teardown`, `request`, `other`, ...).
     Layers sum exactly to `wall_ns`.
   - `events`: per event `calls` and `inclusive_ns`. Inclusive times overlap and
     must not be added together.
   - SQL: `sql_ops`, `sql_template_calls`, `sql_distinct_per_case_sum`,
-    `sql_repeats`, `peak_template_count`. Only counts and timings; no SQL text.
+    `sql_repeats`, `peak_template_count`, `max_sql_op_ns`, `stalled_sql_ops`,
+    `stalled_sql_ns`, `ddl_ops`, `truncate_ops`, `reset_pdo_ns`. Only counts
+    and timings; no SQL text, hashes or parameters.
   - Managed set: `scans`, `visits`, `revisited`, `flushes`, `growth_ns`,
     `growth_cases`.
-  - Other counters: `sleeps`, `gc_calls`, `kernel_inits`,
-    `fixtures_inclusive_ns`.
+  - Setup: `setup_sql_ops`, `setup_flushes` outside observed boot/reset work.
+  - Runtime: `sleeps`, `max_sleep_ns`, `spawns`, `gc_calls`, `gc_collected`,
+    `mem_retained_bytes` (signed), `peak_mem_bytes`, `peak_increase_bytes`.
+  - Other counters: `kernel_inits`, `fixtures_inclusive_ns`.
   - Factories: `factory_sql_ops`, `factory_peak_template_count`,
     `factory_peak_select_count`, `factory_pdo_ns`, `factory_hash_ns`.
     When logical factory builds were observed, `factory_profile` contains
@@ -50,10 +54,9 @@ To compare two saved reports without the native module, use [`dawdle diff`](diff
 
 ### Signals
 
-This checkout adds `request_repeated_reads`, `body_repeated_reads`,
-`lazy_loading` and `factory_cascade` without changing the `dawdle/1` schema.
-Older reports may not contain these kinds. A missing signal does not imply
-that the operation never occurred.
+Older `dawdle/1` reports may omit newer kinds and fields. A missing signal
+never implies that the operation did not occur. If using a manually built
+module via `DAWDLE_SO`, rebuild it with the matching sources after upgrading.
 
 Each kind maps to a list of at most 10 entries, ordered by `exposed_ns`
 descending (ties keep trace order). Entries have `file`, `method`, `case_index`
@@ -62,12 +65,21 @@ descending (ties keep trace order). Entries have `file`, `method`, `case_index`
 | Kind | Exposed time | Extra fields |
 | --- | --- | --- |
 | `growing_managed_set` | scan time of a steadily growing set | `scans`, `visits` |
-| `sleep` | sleep layer | `first_site` |
-| `wait_or_spawn` | process layer | |
+| `sleep` | sleep layer | `pattern`, `calls`, `max_sleep_ns`, `spawns_in_case`, `first_site`, `recommendation` |
+| `wait_or_spawn` | process layer | `spawns`, `first_site` |
+| `gc`, `gc_thrashing` | GC layer | `gc_calls`, `gc_collected`, `collected_per_call`, `thrashing`, `peak_mem_bytes` |
+| `memory_retention` | affected case wall time or sum of eligible case times in a file | `scope`, `retained_bytes`, `peak_mem_bytes`, `cases` (file only) |
+| `over_booted_test` | kernel, Laravel app and database reset layers | `boots`, `database_reset_ns`, `requests`, `sql_ops` |
+| `kernel_reboot_churn` | kernel and Laravel app layers | `kernel_inits`, `app_refreshes`, `requests` |
+| `heavy_identity_map` | managed time in the costliest run of heavy revisits | `scans`, `peak_visits`, `revisit_pct` |
+| `repeated_fixture_world` | combined scenario setup time | `phase`, `shared_cases`, `setup_sql_ops`, `setup_flushes`, `has_subprocesses` |
+| `destructive_db_reset` | PDO time of manual DDL and truncation attempts | `ddl_ops`, `truncate_ops`, `has_subprocesses`, `first_site`, `recommendation` |
+| `sql_lock_or_stall` | time in stalled PDO operations | `max_sql_op_ns`, `stalled_ops`, `total_sql_ops`, `first_site` |
+| `profiler_in_test` | profiler layer | `collectors`, `calls`, `recommendation` |
 | `repeated_sql` | all PDO time, when one exact template occurs 10+ times | `peak_template_count` |
 | `request_repeated_reads`, `body_repeated_reads` | all PDO time in the matching scope, when one SELECT template occurs 5+ times | `scope` (`request` or `body`), `peak_select_count`, `sql_ops`, `first_site` (if known) |
 | `lazy_loading` | inclusive time resolving Eloquent relations and initializing Doctrine collections or proxies | `calls`, `first_site` (if known) |
-| `gc`, `kernel`, `eloquent`, `mockery`, `prophecy`, `faker`, `cake_orm` | the layer | |
+| `kernel`, `eloquent`, `mockery`, `prophecy`, `faker`, `cake_orm` | the layer | |
 | `hashing` | hasher layer | `first_nonfactory_hash_site` (if known) |
 | `fixtures` | largest inclusive fixture event | |
 | `laravel_boot`, `database_reset` | largest inclusive event | `database_reset`: `events` |
@@ -84,12 +96,102 @@ descending (ties keep trace order). Entries have `file`, `method`, `case_index`
   revisits, linear fit), not proof of complexity. `factory_repeated_reads`
   covers all factory PDO time and does not prove N+1.
 - A clipped case (`clipped_tests > 0`) hit a counter limit: its growth, scoped
-  reads, lazy-loading and cascade signals are excluded and the terminal prints a warning.
+  reads, lazy-loading, cascade and suite-pattern signals are excluded and the
+  terminal prints a warning.
 - Subprocesses started by tests are not profiled; only selected waits and spawn calls appear as `process` time, not child execution traces.
 - Signal storage is bounded: only the best 10 entries per kind are kept; metrics are
   aggregated per file while reading, in a single pass.
 - Paths are reported relative to the working directory. Reports contain no SQL
   text, SQL hashes, parameters, credentials or dataset values.
+
+### Runtime and waits
+
+`first_site` is optional: the first available non-vendor caller (`file:line`)
+within 64 frames, skipping eval and generated Doctrine proxy paths. `spawns`
+counts `proc_open` and synchronous command calls (`exec`, `shell_exec`,
+`system`, `passthru`), not successful children. No command arguments leave
+the observer. Synchronous commands retain their `Wait` event.
+
+`sleep.pattern` is `polling` with three or more sleeps, a poll, a process
+wait or launch in the same case, or a PDO statement executed **between**
+sleeps. Otherwise it is `fixed`. This is a conservative hint: check for
+synchronization before replacing delays with a fake clock. `max_sleep_ns`
+measures the longest observed call, not the requested delay.
+
+`gc_collected` sums positive returns from Zend's cycle collector, including
+implicit runs. `gc_thrashing` requires at least ten collections, or at least
+three with fewer than 100 collected per call on average. Both `gc` and
+`gc_thrashing` respect the same GC-time minimum. High frequency or low yield
+is a reason to check live references, not to disable GC.
+
+`mem_retained_bytes` sums **end minus start** Zend memory usage across valid
+cases, including teardown. A release can make this negative. It is not RSS
+and excludes changes between cases. `peak_mem_bytes` is the maximum Zend
+high-water mark seen at case end, which may have been set by an earlier case.
+`peak_increase_bytes` is the largest positive increase in that mark during
+one case. Dawdle does not reset the application's peak counter; an exact local
+peak below a previous high is not observable from these samples.
+
+`memory_retention` skips the first invocation, container compilation and
+cases with 50+ autoload calls to reduce cold-start noise. It flags at least
+4 MiB of net growth in a case, or 16 MiB across eligible cases of one file
+when no individual case qualifies. The file entry names the largest contributor.
+Like other signals, ranking and `--min-ms` apply to exposed **time**, not bytes.
+Check caches, pending GC and references surviving teardown before inferring a leak.
+
+### Suite patterns
+
+- `over_booted_test` requires boot or database reset work with no observed
+  statement, prepare, non-PDO driver-only activity, HTTP request or spawn.
+  Laravel refresh, bootstrap and boot counts use the maximum to avoid counting
+  nested phases three times. Check whether the test needs the container;
+  the observer does not see every driver or HTTP client.
+- `kernel_reboot_churn` needs at least five Symfony container initializations
+  or Laravel application refreshes in one case (combined). Requests are
+  allowed here: check lifecycle costs without sacrificing request isolation.
+- `heavy_identity_map` complements growth: four or more consecutive scans
+  with at least 200 visits and at least 80% revisits **each**, in a case
+  without detected growth. Look for redundant flushes after a large load.
+- `repeated_fixture_world` groups at least three cases of one file and class
+  with the same nonempty counts of setup SQL operations, flushes, factory
+  work and fixture loads. The setup portion outside observed framework boot
+  and database resets must reach 70% of wall time in **each** case. `phase`
+  is `setup`; counts describe one occurrence and the first case identifies
+  the group. At most eight patterns are tracked per file. Matching counts do
+  not prove identical data. Share only immutable fixtures and verify isolation,
+  especially when subprocesses may need committed state.
+
+### Database and debug collection
+
+`destructive_db_reset` counts manual `TRUNCATE` separately from `CREATE`,
+`ALTER` and `DROP`. Classification checks one case-insensitive keyword followed
+by whitespace, skipping up to 64 leading whitespace bytes, not comments or
+later statements in a batch. It covers direct calls and native prepared
+executions with a readable `queryString`, not preparation alone. Attempts can
+fail or deliberately test migrations. Laravel refresh, migration, truncation
+and rollback scopes are excluded. A spawn or observed process wait sets
+`has_subprocesses`: check targeted cleanup rather than assuming a rollback
+would be visible to children. Absence of a spawn is not proof of isolation.
+
+`max_sql_op_ns` covers PDO direct calls, executions and transaction operations
+(including recognized direct savepoints). `total_sql_ops` includes transaction
+calls, unlike `sql_ops`. Times exclude nested observed calls. A stall takes
+at least 250 ms; the signal requires the longest operation to also reach
+`--min-ms` and the stalls together to account for at least half the PDO layer.
+A slow schema operation may qualify for both signals. Check contention, timeouts
+and query plans; no lock is inferred from volume alone.
+
+`profiler_in_test` identifies actual collection during tests, not the value of
+an environment variable. `collectors` lists the observed events:
+`SymfonyProfiler` (enabled `collect` or `saveProfile`), `DoctrineDebug`
+(Symfony bridge `DebugDataHolder::addQuery`), `DoctrineLogger` (DBAL logging
+middleware query, exec or statement execution) and `LaravelQueryLog`
+(`logQuery` with query logging enabled). Nested PDO work and Laravel query
+event dispatch (`QueryEvent`, layer `connection`) are not charged to the
+profiler. Wrapper time is exposure, not the cost of the log append alone.
+Disable collection in test configuration unless the test relies on it.
+
+### ORM and factories
 
 **Possible application N+1.** Each outermost Laravel HTTP or Symfony BrowserKit
 request in the test action stands alone (including redirects followed inside
@@ -130,7 +232,7 @@ limited to 64 classes per case and 255 bytes per class name; exceeding either
 limit clips the case but keeps the aggregate counts and depth. Anonymous and
 eval-defined classes share `<anonymous>`.
 
-`sql_ops` counts PDO execute, query and exec (excluding recognized direct savepoint commands). Template calls count prepare, query and exec. Multiple executions of an already prepared statement do not increase its template count. In-memory hashes can collide. SELECT detection ignores leading whitespace but not comments; exact template matching does not normalize whitespace or variable SQL literals. Only native `password_hash` inside actual factory frames counts as factory hashing. PHP evaluates arguments before entering a method.
+`sql_ops` counts PDO execute, query and exec (excluding recognized direct savepoint commands). Template calls count prepare, query and exec. Multiple executions of an already prepared statement do not increase its template count. In-memory hashes can collide. SELECT detection skips up to 64 leading whitespace bytes but not comments; exact template matching does not normalize whitespace or variable SQL literals. Only native `password_hash` inside actual factory frames counts as factory hashing. PHP evaluates arguments before entering a method.
 
 The observer retains up to 32,768 scans and 4,096 distinct SQL identities per case and tracks handles below 262,144. A growing managed set requires at least 16 positive scans, a last-quarter median at least twice and at least 16 above the first-quarter median, positive slope, R² ≥ 0.80 and at least 70% estimated revisits. A sharp drop or a zero splits the run. Handles can be reused.
 

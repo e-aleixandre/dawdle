@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Report GC yield, high-frequency or low-yield collection and net memory growth across cases. Classify sleeps as fixed or polling and point waits and sleeps to non-vendor callers when available.
+- Flag boot or reset work without observed SQL or HTTP, repeated kernel lifecycles, heavy Doctrine identity maps and repeated fixture setup in Symfony and Laravel suites.
+- Distinguish manual schema resets from Laravel reset traits, identify dominant slow PDO operations, and report active Symfony, Doctrine and Laravel debug collection. Keep SQL, parameters and command arguments out of reports.
+- Extend `dawdle/1` additively. Rebuild any manually supplied `DAWDLE_SO` to match the new private trace records.
 - Compare saved reports with `dawdle diff`, including JSON output and optional CI regression thresholds, without building the native module.
 - Profile serial `php artisan test` through Laravel Collision, keeping the command’s exit code and JSON output separate from runner logs.
 - Build locally on Apple Silicon and test natively on macOS arm64 and Linux aarch64 with PHP 8.4.
