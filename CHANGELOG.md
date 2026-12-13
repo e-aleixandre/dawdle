@@ -1,6 +1,6 @@
 # Changelog
 
-## v0.1.0 — Unreleased
+## v0.1.0 — 2026-12-13
 
 - Profile serial PHPUnit and Pest cases locally with a native PHP CLI observer on Linux, PHP 8.2–8.6.
 - Rank slow tests and attribute time to framework setup, database work, fixtures, hashing, sleeps and other selected operations.

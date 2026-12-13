@@ -9,7 +9,7 @@
         "issues": "https://github.com/e-aleixandre/dawdle/issues",
         "source": "https://github.com/e-aleixandre/dawdle"
     },
-    "keywords": ["phpunit", "pest", "profiler", "performance", "testing"],
+    "keywords": ["php", "phpunit", "pest", "symfony", "laravel", "doctrine", "eloquent", "cakephp", "profiler", "performance", "testing", "ci"],
     "require": {
         "php": ">=8.2 <8.7",
         "php-64bit": "*"

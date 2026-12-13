@@ -17,11 +17,11 @@ Run **serial PHPUnit or Pest** on **Linux, 64-bit PHP CLI 8.2–8.6**. On macOS 
 
 On first use, Dawdle compiles [one C file](ext/dawdle.c) (about 830 lines) with your compiler and PHP headers. It checks the module, caches it in `~/.cache/dawdle` or `$XDG_CACHE_HOME/dawdle`, and loads it for the test process with `-d extension=…`. No `php.ini` edits. Composer installation itself does not compile or download a binary.
 
-Install **inside the environment running your tests**, with Composer 2. For a checkout with GitHub access, configure the VCS repository first:
+Install **inside the environment running your tests**, with Composer 2. To install v0.1.0 directly from GitHub, configure the VCS repository first:
 
 ```sh
 composer config repositories.dawdle vcs https://github.com/e-aleixandre/dawdle
-composer require --dev dawdle/dawdle:dev-main
+composer require --dev dawdle/dawdle:0.1.0
 vendor/bin/dawdle vendor/bin/phpunit --filter Checkout
 # Or:
 vendor/bin/dawdle vendor/bin/pest tests/Feature
