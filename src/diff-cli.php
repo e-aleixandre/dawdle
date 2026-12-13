@@ -1,0 +1,143 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Dawdle;
+
+use InvalidArgumentException;
+
+/** @param list<string> $args */
+function runDiff(array $args): int
+{
+    $format = 'human';
+    $out = null;
+    $fail = false;
+    $thresholds = DIFF_THRESHOLDS;
+    $paths = [];
+    while ($args) {
+        $arg = array_shift($args);
+        if ($arg === '--') {
+            $paths = [...$paths, ...$args];
+            break;
+        }
+        if (!str_starts_with($arg, '-')) {
+            $paths[] = $arg;
+            continue;
+        }
+        if ($arg === '--fail-on-regression') {
+            $fail = true;
+            continue;
+        }
+        $parts = explode('=', $arg, 2);
+        $key = $parts[0];
+        $name = str_replace('-', '_', substr($key, 2));
+        if ($key === '--format') {
+            $format = optionValue($key, $parts[1] ?? null, $args);
+        } elseif ($key === '--out') {
+            $out = optionValue($key, $parts[1] ?? null, $args);
+        } elseif (str_starts_with($key, '--') && !str_contains($key, '_') && isset($thresholds[$name])) {
+            $value = optionValue($key, $parts[1] ?? null, $args);
+            if (!is_numeric($value) || (float) $value < 0 || !is_finite((float) $value * 1e6)) {
+                throw new InvalidArgumentException("$key requires a finite non-negative number.");
+            }
+            $thresholds[$name] = (float) $value;
+        } else {
+            throw new InvalidArgumentException("Unknown diff option $key. Try --help.");
+        }
+    }
+    if (count($paths) !== 2) {
+        throw new InvalidArgumentException('Usage: dawdle diff [options] base.json head.json');
+    }
+    checkOutput($out);
+    $diff = compareReports(readDiffReport($paths[0], 'base'), readDiffReport($paths[1], 'head'), $thresholds);
+    if ($out !== null || $format === 'json') {
+        $mask = umask(0077);
+        try {
+            emitJson($diff, $format, $out);
+        } finally {
+            umask($mask);
+        }
+    }
+    if ($format === 'human') {
+        humanDiff($diff);
+    }
+    return $fail && $diff['regressions'] ? 1 : 0;
+}
+
+/** Reports can come from other checkouts. Don't replay terminal control codes. */
+function diffLabel(string $value): string
+{
+    return (string) preg_replace('/\p{Cc}/u', '?', $value);
+}
+
+function diffValue(int $n, bool $time, bool $signed = false): string
+{
+    $sign = $signed && $n > 0 ? '+' : '';
+    return $sign . ($time ? sprintf('%.3f ms', $n / 1e6) : $n);
+}
+
+/** @param array<string, int|float|null> $change */
+function diffDelta(array $change, bool $time): string
+{
+    if ($change['delta'] === 0) {
+        return $time ? '0 ms' : '0';
+    }
+    $pct = $change['pct'];
+    return diffValue((int) $change['delta'], $time, true) . ($pct === null ? ' (n/a)' : sprintf(' (%+.1f%%)', $pct));
+}
+
+/** @param array<string, mixed> $diff */
+function humanDiff(array $diff): void
+{
+    $a = $diff['base'];
+    $b = $diff['head'];
+    printf("Dawdle diff | base -> head | %d -> %d cases\n", $a['tests'], $b['tests']);
+    foreach ($diff['warnings'] as $warning) {
+        echo 'WARNING: ', diffLabel($warning), "\n";
+    }
+    foreach (['wall_ns' => 'Cases', 'runner_ns' => 'Runner', 'sql_ops' => 'SQL ops', 'factory_sql_ops' => 'Factory SQL',
+        'sleeps' => 'Sleeps', 'gc_calls' => 'GC calls', 'kernel_inits' => 'Kernel inits'] as $key => $label) {
+        $c = $diff['totals'][$key];
+        $time = str_ends_with($key, '_ns');
+        printf("  %-12s %13s -> %13s  %s\n", $label, diffValue($c['base'], $time), diffValue($c['head'], $time), diffDelta($c, $time));
+    }
+    if ($diff['regressions']) {
+        echo 'Regression thresholds exceeded: ', implode(', ', $diff['regressions']), "\n";
+    }
+    $layers = array_filter((array) $diff['layers_ns'], static fn(array $c): bool => $c['delta'] !== 0);
+    uasort($layers, static fn(array $a, array $b): int => abs($b['delta']) <=> abs($a['delta']));
+    if ($layers) {
+        echo "Largest exclusive layer changes:\n";
+        foreach (array_slice($layers, 0, 5, true) as $name => $c) {
+            printf("  %-16s %s\n", diffLabel((string) $name), diffDelta($c, true));
+        }
+    }
+    $files = (array) $diff['files'];
+    foreach (['wall_ns' => 'case time', 'sql_ops' => 'SQL ops'] as $metric => $label) {
+        uasort($files, static fn(array $a, array $b): int => $b[$metric]['delta'] <=> $a[$metric]['delta']);
+        foreach ([1 => 'increases', -1 => 'decreases'] as $sign => $direction) {
+            $top = $sign === 1 ? array_slice($files, 0, 3, true) : array_reverse(array_slice($files, -3, 3, true), true);
+            $title = "Largest $label $direction by file:\n";
+            foreach ($top as $path => $file) {
+                if ($sign * $file[$metric]['delta'] <= 0) {
+                    break;
+                }
+                echo $title;
+                $title = '';
+                $status = $file['status'] === 'matched' ? '' : ' [' . $file['status'] . ']';
+                printf("  %-24s %s%s\n", diffDelta($file[$metric], $metric === 'wall_ns'), diffLabel((string) $path), $status);
+            }
+        }
+    }
+    if ($diff['signals']) {
+        echo "Signal changes (top 10 per kind only, not savings):\n";
+        foreach (array_slice($diff['signals'], 0, 5) as $s) {
+            printf("  %s %s  %s  %s::%s\n", $s['status'], diffLabel($s['kind']), diffDelta($s['exposed_ns'], true),
+                diffLabel($s['file']), diffLabel($s['method']));
+        }
+        if (count($diff['signals']) > 5) {
+            printf("  +%d more in JSON.\n", count($diff['signals']) - 5);
+        }
+    }
+    echo "Verify timing changes with repeated runs of the same tests without the profiler.\n";
+}

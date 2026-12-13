@@ -36,6 +36,14 @@ expect 2 "$cli" --out "$out/result with spaces.json" vendor/bin/phpunit "$fixtur
 cmp "$out/reference" "$out/result with spaces.json"
 expect 1 env DAWDLE_NEGATIVE=1 "$cli" --format=json vendor/bin/phpunit --no-configuration "$fixture"
 php -r '$j=json_decode(file_get_contents($argv[1]), flags: JSON_THROW_ON_ERROR); exit($j->runner_exit===1 && $j->totals->tests===1 ? 0 : 1);' "$out/stdout"
+# Feed actual successful and failing PHPUnit reports back through the installed proxy.
+cp "$out/stdout" "$out/failed.json"
+expect 0 env DAWDLE_SO="$out/missing.so" "$cli" diff --format=json "$out/reference" "$out/failed.json"
+php -n -r '
+    $j = json_decode(file_get_contents($argv[1]), flags: JSON_THROW_ON_ERROR);
+    exit($j->schema === "dawdle-diff/1" && $j->base->runner_exit === 0 && $j->head->runner_exit === 1
+        && str_contains(implode(" ", $j->warnings), "runner_exit") && count((array) $j->files) === 1 ? 0 : 1);
+' "$out/stdout"
 expect 2 "$cli" --out "$out/empty.json" vendor/bin/phpunit --no-configuration --filter nonExistentCase "$fixture"
 test ! -e "$out/empty.json"
 printf '%s\n' '<?php exit(23);' >"$out/error.php"

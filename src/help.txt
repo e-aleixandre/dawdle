@@ -3,6 +3,7 @@ Dawdle — Find what's dawdling in your test suite
   dawdle [options] vendor/bin/phpunit [runner arguments...]
   dawdle [options] vendor/bin/pest [runner arguments...]
   dawdle [options] php artisan test [runner arguments...]
+  dawdle diff [options] base.json head.json
 
   --format human|json   Print a summary (default) or only JSON to stdout
   --out PATH            Also save a new JSON file; never overwrite
@@ -15,3 +16,14 @@ Dawdle — Find what's dawdling in your test suite
 Put Dawdle options before the PHP runner. --help and --version are global.
 JSON mode sends runner output to stderr. Use a serial runner: no --parallel,
 ParaTest or process isolation. Use --php PATH to select a PHP binary.
+
+Compare two local dawdle/1 reports (no compiler or native module needed):
+  dawdle diff --format=json --fail-on-regression base.json head.json
+  --format human|json    Print a summary (default) or dawdle-diff/1 JSON
+  --out PATH             Also save a new JSON file; never overwrite
+  --fail-on-regression   Exit 1 for a case time or SQL regression (errors: 2)
+  --max-wall-pct N       Case time increase above N percent (default 15)
+  --min-wall-delta-ms N  And at least N ms more (default 100)
+  --max-sql-pct N        SQL ops increase above N percent (default 10)
+  --min-sql-delta N      And at least N more SQL ops (default 20)
+From zero, only the absolute minimum applies. Signals are advisory.
