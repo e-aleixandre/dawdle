@@ -95,6 +95,7 @@ static struct {
     ns reset_pdo, max_sql_op, stalled_sql;
     char reset_site[1024], stall_site[1024];
     unsigned setup_ops, setup_flushes, setup_builds, setup_loads;
+    ns scenario;
     unsigned pest, factory_ops, factory_peak, factory_select_peak;
     ns factory_pdo;
     char hash_site[1024], factory_hash_site[1024];
@@ -174,30 +175,8 @@ static void write_reads(const char *scope, const struct reads *r)
     byte('\n');
 }
 
-static void write_case(ns elapsed)
+static void write_measurements(void)
 {
-    byte('T');
-    number(elapsed);
-    number(clipped);
-    number(sql_count);
-    number(duplicate);
-    number(sql_max);
-    number(in_setup);
-    number(in_http);
-    field(file);
-    field(label);
-    field(method);
-    field(context.sleep_site);
-    byte('\n');
-    byte('X');
-    number(context.pest);
-    number(context.factory_ops);
-    number(context.factory_peak);
-    number(context.factory_select_peak);
-    number(context.factory_pdo);
-    field(context.hash_site);
-    field(context.factory_hash_site);
-    byte('\n');
     byte('M');
     number(context.memory_start);
     number(zend_memory_usage(0));
@@ -215,6 +194,7 @@ static void write_case(ns elapsed)
         number(context.setup_flushes);
         number(context.setup_builds);
         number(context.setup_loads);
+        number(context.scenario);
         byte('\n');
     }
     if (context.max_sql_op || context.ddl || context.truncates) {
@@ -229,6 +209,10 @@ static void write_case(ns elapsed)
         field(context.reset_site);
         byte('\n');
     }
+}
+
+static void write_profiles(void)
+{
     write_reads("request", &context.worst_request);
     write_reads("body", &context.body);
     if (context.lazy) {
@@ -255,6 +239,34 @@ static void write_case(ns elapsed)
             byte('\n');
         }
     }
+}
+
+static void write_case(ns elapsed)
+{
+    byte('T');
+    number(elapsed);
+    number(clipped);
+    number(sql_count);
+    number(duplicate);
+    number(sql_max);
+    number(in_setup);
+    number(in_http);
+    field(file);
+    field(label);
+    field(method);
+    field(context.sleep_site);
+    byte('\n');
+    byte('X');
+    number(context.pest);
+    number(context.factory_ops);
+    number(context.factory_peak);
+    number(context.factory_select_peak);
+    number(context.factory_pdo);
+    field(context.hash_site);
+    field(context.factory_hash_site);
+    byte('\n');
+    write_measurements();
+    write_profiles();
     for (int i = 0; i < COUNT; i++)
         if (calls[i] || exclusive[i]) {
             byte('G');
@@ -280,6 +292,14 @@ static inline int resetting(void)
 {
     return active[RefreshDatabase] || active[DatabaseMigrations] || active[DatabaseTruncation] ||
            active[MigrateFresh] || active[Migrate] || active[Rollback];
+}
+
+/* A tiny fixture should not inherit the cost of starting the application. */
+static inline int building_scenario(void)
+{
+    return active[Setup] && !active[Kernel] && !active[Compile] && !active[AppRefresh] &&
+           !active[AppBootstrap] && !active[AppBoot] && !active[LazyRefresh] &&
+           !active[DatabaseTransactions] && !resetting();
 }
 
 static inline int factory_work(void)
@@ -416,8 +436,11 @@ static int manual_reset(zend_execute_data *e, const char *q)
  * declared queryString prefix, not bound values or driver-expanded SQL. */
 static int sql_begin(int g, zend_execute_data *e)
 {
-    zval *z = g == Execute ? declared_property(e, "queryString") :
-                            (ZEND_CALL_NUM_ARGS(e) ? ZEND_CALL_ARG(e, 1) : NULL);
+    zval *z = NULL;
+    if (g == Execute)
+        z = declared_property(e, "queryString");
+    else if (ZEND_CALL_NUM_ARGS(e))
+        z = ZEND_CALL_ARG(e, 1);
     const char *q = sql_prefix(z);
     if (g == Direct && (!strncasecmp(q, "SAVEPOINT ", 10) || !strncasecmp(q, "RELEASE SAVEPOINT ", 18) ||
                         !strncasecmp(q, "ROLLBACK TO ", 12)))
@@ -469,8 +492,11 @@ static inline void tick(ns t)
                 r->pdo += d;
         }
     }
-    if (active[Setup])
+    if (active[Setup]) {
         in_setup += d;
+        if (building_scenario())
+            context.scenario += d;
+    }
     if (active[Request])
         in_http += d;
 }
@@ -652,7 +678,7 @@ static void enter(int g, zend_execute_data *e)
     stack[depth].destructive = 0;
     if (g == Direct || g == Prepare || g == Execute)
         g = sql_begin(g, e);
-    if (active[Setup] && !resetting()) {
+    if (building_scenario()) {
         if (g == Direct || g == Execute)
             context.setup_ops++;
         if (g == Flush)

@@ -55,7 +55,7 @@ final class LaravelSuiteTest extends TestCase
             $table->id();
             $table->string('name');
         });
-        Widget::factory()->count(60)->create();
+        Widget::factory()->count(250)->create();
     }
 
     public function testBootOnly(): void
@@ -76,12 +76,12 @@ final class LaravelSuiteTest extends TestCase
 
     public function testFixtureCount(): void
     {
-        self::assertSame(60, Widget::max('id'));
+        self::assertSame(250, Widget::max('id'));
     }
 
     public function testFixtureFirstCase(): void
     {
-        self::assertSame(60, Widget::count());
+        self::assertSame(250, Widget::count());
     }
 
     public function testFixtureSecondCase(): void

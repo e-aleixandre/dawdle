@@ -63,6 +63,8 @@ expect($fixed['pattern'] === 'fixed' && $poll['pattern'] === 'polling', 'repeate
 expect(str_contains(Dawdle\tip('sleep', $poll), 'do not freeze'), 'safe polling advice');
 expect(!isset(signals(sample(['Wait' => [1, 1]]))['wait_or_spawn'][0]['first_site']), 'no synthetic site');
 
+$autoload = sample(['Autoload' => [50, 5_000_000]], runtimeRow(5 << 20));
+expect(!signals(sample() . $autoload), 'cold autoload control');
 echo "OK: runtime signals\n";
 
 $boot = sample(['AppRefresh' => [1, 2_000_000], 'AppBoot' => [1, 1_000_000]]);
@@ -83,12 +85,14 @@ foreach ([['visits' => 199], ['revisited' => 159]] as $drop) {
 }
 
 $fixture = fn(int $ns, string $class = 'Sample', int $loads = 1) => sample(['Setup' => [1, $ns]],
-    RUNTIME_ROW . "A\t0\t0\t0\t$loads\n", $ns, $class);
+    RUNTIME_ROW . "A\t0\t0\t0\t$loads\t$ns\n", $ns, $class);
 $two = str_repeat($fixture(7_000_000), 2);
 $cases = $two . $fixture(6_999_999) . $fixture(7_000_000, 'Other') . $fixture(7_000_000, loads: 2);
 expect(!signals($cases), 'do not pool unrelated classes, patterns or light setups');
 $cases .= $fixture(7_000_000);
 expect(signals($cases, 21)['repeated_fixture_world'][0]['shared_cases'] === 3 && !signals($cases, 21.1), 'combined setup exposure');
+$bootSetup = sample(['Setup' => [1, 200_000], 'AppRefresh' => [1, 9_000_000]], RUNTIME_ROW . "A\t0\t0\t1\t0\t200000\n", 9_200_000);
+expect(!isset(signals(str_repeat($bootSetup, 3))['repeated_fixture_world']), 'factory does not inherit boot time');
 echo "OK: suite signals\n";
 
 function databaseCase(int $max, int $count, int $stalled): string

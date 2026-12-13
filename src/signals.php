@@ -4,6 +4,41 @@ declare(strict_types=1);
 
 namespace Dawdle;
 
+const TIPS = [
+    'sleep' => 'For a fixed delay, check whether a controllable clock would work.',
+    'destructive_db_reset' => 'Check what needs a clean schema. Consider transaction rollback only after verifying isolation and commit semantics.',
+    'sql_lock_or_stall' => 'Inspect lock contention, busy timeouts and query plans. A long PDO call alone does not prove a lock.',
+    'profiler_in_test' => 'Disable debug collection or query logging in the test environment unless the test needs it.',
+    'over_booted_test' => 'No observed SQL or HTTP. Check whether a unit test can skip boot or database setup.',
+    'kernel_reboot_churn' => 'Check repeated application lifecycles. Preserve request isolation when reusing a kernel.',
+    'repeated_fixture_world' => 'Consider immutable setUpBeforeClass fixtures. Verify isolation before sharing state.',
+    'heavy_identity_map' => 'Check redundant flushes. Batch and clear managed entities only where safe.',
+    'gc_thrashing' => 'Check GC frequency and yield. Look for large live object graphs before changing GC.',
+    'memory_retention' => 'Check static caches and references surviving teardown. Compare after warm-up.',
+    'repeated_sql' => 'Check repeated templates; time includes ALL PDO for this case.',
+    'request_repeated_reads' => 'Possible N+1. Check eager loading (with() or JOIN FETCH) on this endpoint.',
+    'body_repeated_reads' => 'Possible N+1. Check loops in the test action for missing with() or JOIN FETCH.',
+    'lazy_loading' => 'Inspect relation access at the call site. Compare with eager loading (with() or JOIN FETCH).',
+    'growing_managed_set' => 'Try batching fixture writes, then verify parity.',
+    'wait_or_spawn' => 'Check child startup and synchronization.',
+    'gc' => 'Check retained references before changing GC.',
+    'kernel' => 'Compare request and container lifetimes.',
+    'fixtures' => 'Measure scenario construction separately from the action.',
+    'hashing' => 'Separate hash creation, verification and fixture work.',
+    'laravel_boot' => 'Compare application refresh and provider boot, not only the test body.',
+    'database_reset' => 'Check migration frequency. Verify rollback and isolation before reusing a schema.',
+    'factory' => 'Check scenario size, nested factories and persisted rows.',
+    'factory_cascade' => 'Inspect nested factory relations. Try for(), recycle() or shared fixtures without losing isolation.',
+    'factory_hash' => 'Inspect hash creation inside factories. Never lower production costs.',
+    'factory_repeated_reads' => 'Repeated SELECT template inside factories; inspect relations. All factory PDO, not proven N+1.',
+    'eloquent' => 'Check model saves, hydration and lazy loads.',
+    'faker' => 'Check generator volume and uniqueness retries.',
+    'mockery' => 'Compare mock creation with expectations and verification.',
+    'prophecy' => 'Inspect doubles and prediction checks.',
+    'cake_orm' => 'Check table operations and result materialization.',
+    'cake_fixtures' => 'Compare fixture lifetime with ORM work.',
+];
+
 /** @param array<string, mixed> $entry */
 function tip(string $kind, array $entry): string
 {

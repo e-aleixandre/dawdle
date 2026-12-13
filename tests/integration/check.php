@@ -301,7 +301,7 @@ $checks = [
         ensure(array_column($r['signals']['over_booted_test'], 'method') === ['testBootOnly'], 'Laravel SQL and HTTP controls');
         ensure(!isset($r['signals']['kernel_reboot_churn']), 'nested application boot events are not reboots');
         $world = $r['signals']['repeated_fixture_world'][0];
-        ensure($world['shared_cases'] >= 3 && $world['shared_cases'] <= 4 && $world['setup_sql_ops'] === 61, 'Eloquent factory setup');
+        ensure($world['shared_cases'] >= 3 && $world['shared_cases'] <= 4 && $world['setup_sql_ops'] === 251, 'Eloquent factory setup');
     },
 
     'KernelTest' => static function (string $raw, string $name): void {

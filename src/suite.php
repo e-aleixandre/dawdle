@@ -19,7 +19,7 @@ final class MemorySeries
      */
     public function observe(array $identity, array $m, array &$leads, float $minNs): void
     {
-        if ($identity['case_index'] === 1 || isset($m['events']['Compile'])) {
+        if ($identity['case_index'] === 1 || isset($m['events']['Compile']) || ($m['events']['Autoload']['calls'] ?? 0) >= 50) {
             return;
         }
         $bytes = $m['mem_retained_bytes'];
@@ -68,7 +68,7 @@ final class FixtureSeries
      */
     public function observe(array $identity, string $class, array $m, array $context): void
     {
-        $setup = $m['setup_ns'];
+        $setup = (int) $context['scenario'];
         if ($m['clipped_tests'] || !$setup || $setup * 10 < $m['wall_ns'] * 7) {
             return;
         }
