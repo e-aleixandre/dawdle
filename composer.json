@@ -1,0 +1,26 @@
+{
+    "name": "dawdle/dawdle",
+    "description": "Find what's dawdling in your PHP test suite. A local profiler for PHPUnit and Pest.",
+    "type": "library",
+    "license": "MIT",
+    "authors": [{"name": "Dawdle contributors"}],
+    "homepage": "https://dawdle.run",
+    "support": {
+        "issues": "https://github.com/e-aleixandre/dawdle/issues",
+        "source": "https://github.com/e-aleixandre/dawdle"
+    },
+    "keywords": ["phpunit", "pest", "profiler", "performance", "testing"],
+    "require": {
+        "php": ">=8.2 <8.7",
+        "php-64bit": "*"
+    },
+    "require-dev": {
+        "phpstan/phpstan": "^2.1"
+    },
+    "bin": ["bin/dawdle"],
+    "scripts": {
+        "test": "sh tests/run.sh",
+        "test:dist": "sh tests/dist.sh",
+        "analyse": "phpstan analyse --no-progress"
+    }
+}

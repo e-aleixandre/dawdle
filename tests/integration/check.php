@@ -1,0 +1,188 @@
+<?php
+
+declare(strict_types=1);
+
+/**
+ * Validates one Dawdle JSON report against what its integration test must produce.
+ *
+ * Usage: php check.php <name> <json-path>   e.g. php check.php ObservationTest out.json
+ */
+
+function ensure(bool $ok, string $why): void
+{
+    if (!$ok) {
+        throw new RuntimeException($why);
+    }
+}
+
+function calls(array $totals, string $event): int
+{
+    return $totals['events'][$event]['calls'] ?? 0;
+}
+
+function signalCount(array $report, string $kind): int
+{
+    return count($report['signals'][$kind] ?? []);
+}
+
+/** Checks shared by every report: contract, accounting and privacy. */
+function validate(string $name, string $raw, int $tests): array
+{
+    $strict = json_decode($raw, false, 512, JSON_THROW_ON_ERROR);
+    ensure($strict instanceof stdClass && ($strict->signals ?? null) instanceof stdClass, "$name: signals must be a JSON object");
+    $r = json_decode($raw, true, 512, JSON_THROW_ON_ERROR);
+
+    ensure(($r['schema'] ?? null) === 'dawdle/1', "$name: schema must be dawdle/1");
+    ensure(array_key_exists('min_ms', $r) && is_numeric($r['min_ms']), "$name: min_ms is missing");
+    ensure(($r['runner_exit'] ?? null) === 0, "$name: runner exit status");
+    ensure(!str_contains($raw, 'canary') && !str_contains($raw, 'eval()'), "$name: sensitive or generated data in the report");
+
+    $t = $r['totals'];
+    ensure($t['tests'] === $tests, "$name: expected $tests cases, got {$t['tests']}");
+    ensure($t['invalid_tests'] === (in_array($name, ['RecoveryTest', 'IsolationTest'], true) ? 1 : 0), "$name: invalid cases");
+    ensure($t['clipped_tests'] === 0, "$name: clipped cases");
+    ensure(array_sum(array_column($r['files'], 'tests')) === $t['tests'], "$name: file inventory");
+    foreach ([$t, ...array_values($r['files'])] as $v) {
+        ensure(array_sum($v['layers_ns']) === $v['wall_ns'], "$name: layers do not add up to wall time");
+        ensure(
+            $v['factory_peak_select_count'] <= $v['factory_peak_template_count']
+            && $v['factory_peak_template_count'] <= $v['peak_template_count']
+            && $v['factory_sql_ops'] <= $v['sql_ops'],
+            "$name: factory scope exceeds total scope",
+        );
+    }
+
+    return $r;
+}
+
+function exact(array $t, array $events, string $name): void
+{
+    foreach ($events as $event => $n) {
+        ensure(calls($t, $event) === $n, "$name: event $event expected $n, got " . calls($t, $event));
+    }
+}
+
+function positive(array $t, array $events, string $name): void
+{
+    foreach ($events as $event) {
+        ensure(calls($t, $event) > 0, "$name: event $event not observed");
+    }
+}
+
+$checks = [
+    'IsolationTest' => static function (string $raw, string $name): void {
+        $r = validate($name, $raw, 1);
+        ensure($r['excluded'][0]['reason'] === 'process_isolation', 'isolated test reported');
+        ensure($r['slowest'][0]['method'] === 'testInProcess', 'serial test preserved');
+    },
+
+    'RecoveryTest' => static function (string $raw, string $name): void {
+        $r = validate($name, $raw, 2);
+        $t = $r['totals'];
+        ensure($t['invalid_tests'] === 1 && count($r['excluded']) === 1, 'one excluded case');
+        $bad = $r['excluded'][0];
+        ensure($bad['case_index'] === 2 && $bad['method'] === 'testFiber' && $bad['reason'] === 'fiber', 'excluded identity');
+        exact($t, ['Setup' => 2, 'Teardown' => 2, 'Sleep' => 3], $name);
+        $byIndex = array_column($r['slowest'], 'method', 'case_index');
+        ensure($byIndex[1] === 'testBefore' && $byIndex[3] === 'testAfter', 'valid neighbors preserved');
+        ensure(count($r['signals']['sleep']) === 2, 'invalid metrics did not leak');
+    },
+
+    // Positive: growing identity map, repeated SQL, sleeps and GC. Negative: the flat dataset adds no growth case.
+    'ObservationTest' => static function (string $raw, string $name): void {
+        $r = validate($name, $raw, 2);
+        $t = $r['totals'];
+        ensure(
+            $t['growth_cases'] === 1 && $t['scans'] === 80 && $t['visits'] === 780 && $t['revisited'] === 741
+            && $t['sleeps'] === 2 && $t['gc_calls'] >= 2 && $t['sql_repeats'] >= 78,
+            "$name: unexpected observation totals",
+        );
+        if ($r['min_ms'] == 0) {
+            ensure(signalCount($r, 'growing_managed_set') === 1, "$name: growth must be reported for exactly one case");
+            ensure(signalCount($r, 'sleep') === 2, "$name: both sleeps must be reported");
+        }
+    },
+
+    'AdapterTest' => static function (string $raw, string $name): void {
+        $t = validate($name, $raw, 3)['totals'];
+        foreach (['foundry', 'alice', 'data_fixtures'] as $adapter) {
+            ensure($t['fixtures_inclusive_ns'][$adapter] > 0, "$name: adapter $adapter not observed");
+        }
+        ensure($t['fixtures_inclusive_ns']['fixture_convention'] === 0, "$name: unexpected fallback classification");
+        ensure($t['sql_ops'] === 3, "$name: expected 3 SQL operations, got {$t['sql_ops']}");
+    },
+
+    'ToolsTest' => static function (string $raw, string $name): void {
+        $t = validate($name, $raw, 1)['totals'];
+        positive($t, ['ProphecyCreate', 'ProphecyExpect', 'ProphecyVerify', 'Hasher', 'PasswordVerify'], $name);
+        ensure($t['sql_ops'] === 0 && $t['pest_tests'] === 0, "$name: unexpected SQL or Pest cases");
+    },
+
+    // Positive: repeated factory reads in the first case. Negative: write-only second case reports none.
+    'EcosystemTest' => static function (string $raw, string $name): void {
+        $r = validate($name, $raw, 2);
+        $t = $r['totals'];
+        exact($t, [
+            'FactoryItem' => 13, 'DatabaseTransactions' => 2, 'FactoryBcrypt' => 13, 'Bcrypt' => 1,
+            'FactoryArgon' => 1, 'PasswordVerify' => 2, 'Faker' => 13, 'MockCreate' => 1,
+            'MockExpect' => 1, 'MockCheck' => 1, 'Request' => 1,
+        ], $name);
+        ensure(calls($t, 'MockVerify') > 0 && $t['http_ns'] > 0 && $t['pest_tests'] === 0, "$name: Mockery or Testbench request not observed");
+        $reads = $r['signals']['factory_repeated_reads'] ?? [];
+        ensure(
+            count($reads) === 1 && $reads[0]['method'] === 'testReadsWithinFactory'
+            && $reads[0]['peak_select_count'] === 6 && $t['factory_peak_select_count'] === 6,
+            "$name: repeated factory reads must be reported for the reading case only",
+        );
+    },
+
+    'LazyDatabaseTest' => static function (string $raw, string $name): void {
+        $r = validate($name, $raw, 1);
+        $t = $r['totals'];
+        exact($t, ['LazyRefresh' => 1, 'RefreshDatabase' => 1, 'MigrateFresh' => 1], $name);
+        ensure(
+            $t['factory_sql_ops'] === 1 && $t['factory_peak_select_count'] === 1
+            && !isset($r['signals']['factory_repeated_reads']),
+            "$name: reset reads leaked into the factory scope",
+        );
+    },
+
+    // Positive: cold-cache boot. Negative: the second case never initializes a container.
+    'KernelTest' => static function (string $raw, string $name): void {
+        $t = validate($name, $raw, 2)['totals'];
+        ensure($t['kernel_inits'] === 1, "$name: expected exactly one container initialization, got {$t['kernel_inits']}");
+        ensure($t['layers_ns']['kernel'] > 0, "$name: kernel layer has no time");
+        positive($t, ['Kernel', 'InitContainer'], $name);
+        ensure(calls($t, 'Kernel') >= 2, "$name: boot and shutdown must both be observed");
+    },
+
+    'CakeOrmTest' => static function (string $raw, string $name): void {
+        $t = validate($name, $raw, 2)['totals'];
+        positive($t, ['CakeTable', 'CakeQuery', 'CakeConnection', 'Execute', 'Prepare', 'Fetch'], $name);
+        ensure($t['layers_ns']['cake_orm'] > 0 && $t['layers_ns']['cake_db'] > 0, "$name: Cake layers have no time");
+        ensure($t['pest_tests'] === 0 && $t['kernel_inits'] === 0, "$name: unexpected Pest or kernel activity");
+    },
+
+    // Real Pest file: every case is a generated Pest case.
+    'PestFileTest' => static function (string $raw, string $name): void {
+        $t = validate($name, $raw, 4)['totals'];
+        ensure($t['pest_tests'] === $t['tests'], "$name: every case must be a Pest case");
+        exact($t, ['Bcrypt' => 1, 'PasswordVerify' => 1], $name);
+        ensure($t['sql_ops'] > 0, "$name: no SQL observed");
+    },
+];
+
+[$script, $name, $path] = $argv + [null, null, null];
+if ($name === null || $path === null || !isset($checks[$name])) {
+    fwrite(STDERR, "Usage: php check.php <" . implode('|', array_keys($checks)) . "> <json-path>\n");
+    exit(2);
+}
+try {
+    $raw = file_get_contents($path);
+    ensure($raw !== false, "$name: cannot read $path");
+    $checks[$name]($raw, $name);
+} catch (Throwable $e) {
+    fwrite(STDERR, 'FAIL: ' . $e->getMessage() . "\n");
+    exit(1);
+}
+echo "OK: $name\n";

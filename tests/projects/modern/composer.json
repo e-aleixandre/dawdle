@@ -1,0 +1,20 @@
+{
+    "name": "dawdle/modern-fixture",
+    "repositories": [
+        {"type": "path", "url": "../../..", "options": {"symlink": true, "versions": {"dawdle/dawdle": "dev-main"}}}
+    ],
+    "require-dev": {
+        "dawdle/dawdle": "dev-main",
+        "laravel/framework": "^12.0",
+        "orchestra/testbench": "^10.0",
+        "phpunit/phpunit": "^11.5",
+        "pestphp/pest": "^3.8",
+        "mockery/mockery": "^1.6",
+        "fakerphp/faker": "^1.24",
+        "cakephp/cakephp": "^5.2"
+    },
+    "config": {
+        "platform": {"php": "8.2.26"},
+        "allow-plugins": {"pestphp/pest-plugin": true}
+    }
+}

@@ -1,0 +1,134 @@
+#!/bin/sh
+# Run inside the ORM Composer project via the real generated binary proxy.
+set -eu
+out=$1
+cli=vendor/bin/dawdle
+fixture=../../fixtures/ExitTest.php
+expect() {
+    expected=$1; shift
+    actual=0
+    "$@" >"$out/stdout" 2>"$out/stderr" || actual=$?
+    if [ "$expected" != "$actual" ]; then
+        cat "$out/stderr" "$out/stdout" >&2
+        echo "Expected exit $expected; got $actual: $*" >&2
+        exit 1
+    fi
+}
+expect 0 "$cli" --help
+grep -q -- '--min-ms' "$out/stdout"
+expect 0 "$cli" --version
+grep -Fxq 'Dawdle 0.1.0' "$out/stdout"
+expect 2 "$cli" --format bad vendor/bin/phpunit
+expect 2 "$cli" --min-ms -1 vendor/bin/phpunit
+expect 2 "$cli" --out missing-dir/result.json vendor/bin/phpunit
+expect 2 "$cli" no-such-runner
+expect 2 env DAWDLE_SO="$out/missing.so" "$cli" --build
+expect 2 env XDG_CACHE_HOME="$out/no-headers" PHP_CONFIG=absent-php-config "$cli" --build
+grep -q 'development headers' "$out/stderr"
+expect 2 env XDG_CACHE_HOME="$out/no-cc" CC=absent-cc "$cli" --build
+grep -q 'compiler' "$out/stderr"
+expect 0 "$cli" --format json --min-ms=0.1 --out "$out/result with spaces.json" -- vendor/bin/phpunit --no-configuration --filter testExitStatus "$fixture"
+cmp "$out/stdout" "$out/result with spaces.json"
+grep -q 'PHPUnit' "$out/stderr"
+php -r '$j=json_decode(file_get_contents($argv[1]), flags: JSON_THROW_ON_ERROR); exit($j->schema==="dawdle/1" && $j->min_ms===0.1 && is_object($j->signals) && $j->totals->tests===1 && !$j->runner_exit ? 0 : 1);' "$out/stdout"
+cp "$out/stdout" "$out/reference"
+expect 2 "$cli" --out "$out/result with spaces.json" vendor/bin/phpunit "$fixture"
+cmp "$out/reference" "$out/result with spaces.json"
+expect 1 env DAWDLE_NEGATIVE=1 "$cli" --format=json vendor/bin/phpunit --no-configuration "$fixture"
+php -r '$j=json_decode(file_get_contents($argv[1]), flags: JSON_THROW_ON_ERROR); exit($j->runner_exit===1 && $j->totals->tests===1 ? 0 : 1);' "$out/stdout"
+expect 2 "$cli" --out "$out/empty.json" vendor/bin/phpunit --no-configuration --filter nonExistentCase "$fixture"
+test ! -e "$out/empty.json"
+printf '%s\n' '<?php exit(23);' >"$out/error.php"
+expect 23 "$cli" "$out/error.php"
+
+# --help/--version anywhere among Dawdle's own options, even with a runner or bad values after.
+expect 0 "$cli" --help vendor/bin/phpunit
+grep -q -- '--php' "$out/stdout"
+expect 0 "$cli" --format json -h no-such-runner
+expect 0 "$cli" --min-ms 5 --version vendor/bin/phpunit
+grep -Fxq 'Dawdle 0.1.0' "$out/stdout"
+expect 0 "$cli" --bogus --help
+expect 0 "$cli" vendor/bin/phpunit --help
+grep -q -- '--min-ms' "$out/stdout"
+expect 2 "$cli" --bogus
+grep -q 'Unknown option --bogus' "$out/stderr"
+expect 2 "$cli"
+expect 2 "$cli" php vendor/bin/phpunit
+grep -q 'Drop the leading php' "$out/stderr"
+expect 2 "$cli" php artisan test
+grep -q 'php artisan test' "$out/stderr"
+expect 2 "$cli" vendor/bin/paratest
+grep -q ParaTest "$out/stderr"
+expect 2 "$cli" --parallel
+grep -q 'starts workers' "$out/stderr"
+
+# Unsupported runners are refused before anything starts.
+printf '%s\n' '<?php file_put_contents(getenv("DAWDLE_MARK"), "ran");' >"$out/mark.php"
+cp "$out/mark.php" "$out/paratest"
+cp "$out/mark.php" "$out/artisan"
+rm -f "$out/marker"
+for bad in "$out/mark.php --parallel" "$out/mark.php -p" "$out/mark.php --processes=2" "$out/mark.php --process-isolation" \
+    "$out/paratest" "$out/artisan test"; do
+    # shellcheck disable=SC2086
+    expect 2 env DAWDLE_MARK="$out/marker" "$cli" $bad
+    grep -Eq 'serial|process isolation|own child process' "$out/stderr"
+    test ! -e "$out/marker"
+done
+rm -f "$out/marker"
+expect 2 env DAWDLE_MARK="$out/marker" "$cli" -- "$out/mark.php" -- --parallel
+test -e "$out/marker"
+grep -q 'serial, in-process' "$out/stderr"
+
+# PHP selection: --php wins over PHP_BINARY, controller and runner share it.
+real=$(php -r 'echo PHP_BINARY;')
+mkdir "$out/phpbin"
+printf '%s\n' '<?php echo "BIN:", PHP_BINARY, "\n"; echo "PIPE:", str_contains((string) @file_get_contents("/proc/self/environ"), "DAWDLE_PIPE=3\0") ? "3" : "?", "\n";' >"$out/which.php"
+if cp "$real" "$out/phpbin/php-alt" 2>/dev/null && "$out/phpbin/php-alt" -n -r 'exit(0);' 2>/dev/null; then
+    alt=$(CDPATH= cd -- "$out/phpbin" && pwd)/php-alt
+    expect 2 env -u PHP_BINARY "$cli" "$out/which.php"
+    grep -Fxq "BIN:$real" "$out/stdout"
+    grep -Fxq 'PIPE:3' "$out/stdout"
+    expect 2 env PHP_BINARY="$alt" "$cli" "$out/which.php"
+    grep -Fxq "BIN:$alt" "$out/stdout"
+    expect 2 env PHP_BINARY="$real" "$cli" --php "$alt" "$out/which.php"
+    grep -Fxq "BIN:$alt" "$out/stdout"
+    expect 2 env PHP_BINARY=/missing/php "$cli" --php=php-alt "$out/which.php"
+    expect 2 env PATH="$out/phpbin:$PATH" "$cli" --php php-alt "$out/which.php"
+    grep -Fxq "BIN:$alt" "$out/stdout"
+    # A cache entry is private to the selected binary.
+    expect 0 env XDG_CACHE_HOME="$out/alt-cache" "$cli" --php "$alt" --build
+    grep -q 'dawdle/.*\.so$' "$out/stdout"
+    expect 2 env PHP_BINARY="$alt" "$cli" "$out/which.php" --php "$real"
+    grep -Fxq "BIN:$alt" "$out/stdout"
+    # Started by hand with another binary: refuse instead of mixing PHPs.
+    root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+    expect 2 "$alt" -n "$root/src/cli.php" --php "$real" "$out/which.php"
+    grep -q 'must be the PHP that runs Dawdle' "$out/stderr"
+fi
+expect 2 "$cli" --php "$out/mark.php" "$out/which.php"
+expect 2 "$cli" --php "$out/missing-php" "$out/which.php"
+grep -q 'not found or not executable' "$out/stderr"
+expect 2 "$cli" --php
+expect 2 env PHP_BINARY="$out/missing-php" "$cli" "$out/which.php"
+
+# A cached module that no longer loads is rebuilt, not trusted.
+heal="$out/heal-cache"
+cached=$(XDG_CACHE_HOME="$heal" "$cli" --build)
+test -f "$cached"
+printf 'invalid module' >"$cached"
+expect 0 env XDG_CACHE_HOME="$heal" "$cli" --build
+test "$(cat "$out/stdout")" = "$cached"
+php -n -d "extension=$cached" -r 'exit(phpversion("dawdle") === "0.1.0" ? 0 : 1);'
+
+# Xdebug/pcov warning only appears when such an extension is really active.
+expect 23 "$cli" "$out/error.php"
+if php -r 'exit(extension_loaded("xdebug") && !in_array(getenv("XDEBUG_MODE"), ["off"], true) ? 0 : 1);'; then
+    grep -q 'Xdebug is active' "$out/stderr"
+else
+    ! grep -q 'can affect timings' "$out/stderr"
+fi
+
+# JSON contract owned by the controller: schema first, then runner measurements.
+php -r '$j=json_decode(file_get_contents($argv[1]), true, flags: JSON_THROW_ON_ERROR);
+$k=array_keys($j); exit($k[0]==="schema" && in_array("runner_exit",$k,true) && is_int($j["runner_ns"]) && $j["runner_ns"]>0 && $j["runner_ns"]>=$j["totals"]["wall_ns"] ? 0 : 1);' "$out/reference"
+echo 'OK: CLI arguments, build errors, no overwrite, clean JSON, empty and failed runners'

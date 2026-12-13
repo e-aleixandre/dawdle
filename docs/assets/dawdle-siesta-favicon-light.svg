@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 32 32" role="img">
+<title>Dawdle · Siesta · favicon · light background</title>
+<g stroke-linecap="round" stroke-linejoin="round">
+<path fill="none" stroke="#20182c" stroke-width="1.6" d="M23 13Q23 9 20 6M26 13Q26 9 28.5 6"/>
+<circle cx="19.5" cy="6" r="2" fill="#20182c"/>
+<circle cx="28.5" cy="6" r="2" fill="#20182c"/>
+<path fill="#fff6df" stroke="#20182c" stroke-width="1.65" d="M14 21C18 18 17 10.5 24 10.5A6.5 6.5 0 0 1 25 23.4C23 26 18.5 27 12 27C5.8 27 1.8 25 1 21Q8 23 14 21Z"/>
+<path fill="#ff5227" stroke="#20182c" stroke-width="1.75" d="M2.5 16C2.5 10.7 6.1 7 11 7C15.85 7 19 10.8 19 15.1C19 19.8 15.5 23 10.7 23C5.7 23 2.5 20.25 2.5 16Z"/>
+<path fill="#20182c" d="M11 23C7 22.5 5.2 19.75 5.2 16.9A5.75 5.75 0 0 1 11 11C13.8 11 16 13 16 15.8C16 18 14.45 19.8 12.2 19.8C9.15 19.8 7.1 15.7 12.7 14.4C10.7 16.9 11.6 17.6 12.4 17.6C13.3 17.6 13.85 16.6 13.85 15.8A2.8 2.8 0 0 0 11 13C9 13 7.2 14.8 7.2 16.9Q7.2 22 13.3 22Z"/>
+<path fill="#20182c" d="M20.5 15H23.5V16C23.5 18.2 20.5 18.2 20.5 16ZM26 15H29V16C29 18.2 26 18.2 26 16Z"/>
+<path fill="none" stroke="#20182c" stroke-width="1.1" d="M23.75 19.5Q25 20.5 26.2 19"/>
+</g>
+</svg>

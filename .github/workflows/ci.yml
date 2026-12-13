@@ -1,0 +1,49 @@
+name: Test Dawdle
+on:
+  push:
+    branches: [main]
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    strategy:
+      fail-fast: false
+      matrix:
+        php: ['8.2', '8.3', '8.4', '8.5', '8.6']
+    container: php:${{ matrix.php }}-cli
+    env:
+      COMPOSER_ALLOW_SUPERUSER: '1'
+      CC: ${{ matrix.php == '8.4' && 'clang' || 'gcc' }}
+    steps:
+      - name: Install build dependencies and Composer
+        run: |
+          apt-get update -qq
+          DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends git unzip libicu-dev libonig-dev $(if [ "$CC" = clang ]; then echo clang; fi)
+          extensions=intl
+          if ! php -m | grep -q '^mbstring$'; then extensions="$extensions mbstring"; fi
+          docker-php-ext-install -j2 $extensions
+          curl -fsSL https://getcomposer.org/download/2.11.3/composer.phar -o /usr/local/bin/composer
+          echo '04f8b003da4e3a2459056591fbfebd02b4dc3e5adeb158616b90cf55a65113ec  /usr/local/bin/composer' | sha256sum -c -
+          chmod +x /usr/local/bin/composer
+          php -v
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Validate metadata and install the isolated fixtures
+        run: |
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          composer validate --strict --no-check-lock
+          sh tests/install.sh
+      - name: Native warnings, both build paths and PHPUnit / Pest
+        run: |
+          "$CC" -O3 -Wall -Wextra -Werror -fPIC -shared -DCOMPILE_DL_DAWDLE=1 $(php-config --includes) ext/dawdle.c -o /tmp/check.so
+          composer test
+          composer test:dist
+      - name: PHPStan and benchmark integrity
+        run: |
+          composer install --prefer-dist --no-interaction --no-progress --no-scripts
+          composer analyse
+          php bench/verify.php

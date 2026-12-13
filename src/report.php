@@ -1,0 +1,516 @@
+<?php
+declare(strict_types=1);
+
+namespace Dawdle;
+
+/**
+ * Streaming analyzer. Reads the private pipe from the extension and builds
+ * the dawdle/1 report. Loaded by the CLI via require; it has no side effects.
+ */
+
+const SCHEMA = 'dawdle/1';
+
+/** Layer name => event names whose exclusive time belongs to it. */
+const LAYERS = [
+    'managed' => ['Managed'], 'scan_other' => ['Scan', 'Insert'], 'recompute' => ['Recompute'],
+    'orm' => ['Write', 'Flush', 'Clear', 'Hydrate', 'Metadata', 'Read'],
+    'pdo' => ['Prepare', 'Execute', 'Direct', 'Fetch', 'Connect', 'Transaction'], 'dbal' => ['DBAL'],
+    'kernel' => ['Kernel', 'InitContainer', 'Container', 'Compile'], 'foundry' => ['Foundry'], 'alice' => ['Alice'],
+    'data_fixtures' => ['DataFixtures'], 'fixture_convention' => ['FixtureConvention'], 'sleep' => ['Sleep'],
+    'process' => ['Wait', 'Poll', 'Spawn'], 'gc' => ['GC'],
+    'hasher' => ['Hasher', 'LaravelHash', 'Bcrypt', 'Argon', 'PasswordHash', 'PasswordVerify', 'FactoryBcrypt', 'FactoryArgon', 'FactoryHash'],
+    'twig' => ['Twig'], 'framework' => ['Serializer', 'Validator', 'Messenger'],
+    'laravel_app' => ['AppRefresh', 'AppBootstrap', 'AppBoot'],
+    'database_reset' => ['LazyRefresh', 'RefreshDatabase', 'DatabaseMigrations', 'DatabaseTransactions', 'MigrateFresh', 'Migrate', 'Rollback'],
+    'eloquent' => ['EloquentModel', 'EloquentBuilder', 'LazyLoad'], 'connection' => ['Connection'],
+    'factory' => ['Factory', 'FactoryItem'], 'faker' => ['Faker'],
+    'mockery' => ['MockCreate', 'MockExpect', 'MockVerify', 'MockCheck'], 'prophecy' => ['ProphecyCreate', 'ProphecyExpect', 'ProphecyVerify'],
+    'cake_orm' => ['CakeTable', 'CakeQuery'], 'cake_db' => ['CakeConnection'], 'cake_fixtures' => ['CakeFixture'],
+    'autoload' => ['Autoload'], 'setup' => ['Setup'], 'body' => ['Body'], 'teardown' => ['Teardown'],
+    'request' => ['Request'], 'other' => ['Case', 'Other'],
+];
+
+/** Signals whose inclusive time is the max of several nested events, not their sum. */
+const BOOT_EVENTS = ['AppRefresh', 'AppBootstrap', 'AppBoot'];
+
+/** Metrics aggregated with max() instead of a sum. */
+const PEAK_METRICS = ['peak_template_count' => 1, 'factory_peak_template_count' => 1, 'factory_peak_select_count' => 1];
+
+/** Entries kept per signal kind in the report. */
+const MAX_PER_SIGNAL = 10;
+
+/** Signals shown by human(). */
+const HUMAN_SIGNALS = 3;
+
+const TIPS = [
+    'sleep' => 'Check if the test can control time instead.',
+    'repeated_sql' => 'Check repeated templates; time includes ALL PDO for this case.',
+    'growing_managed_set' => 'Try batching fixture writes, then verify parity.',
+    'wait_or_spawn' => 'Check child startup and synchronization.',
+    'gc' => 'Check retained references before changing GC.',
+    'kernel' => 'Compare request and container lifetimes.',
+    'fixtures' => 'Measure scenario construction separately from the action.',
+    'hashing' => 'Separate hash creation, verification and fixture work.',
+    'laravel_boot' => 'Compare application refresh and provider boot, not only the test body.',
+    'database_reset' => 'Check migration frequency. Verify rollback and isolation before reusing a schema.',
+    'factory' => 'Check scenario size, nested factories and persisted rows.',
+    'factory_hash' => 'Inspect hash creation inside factories. Never lower production costs.',
+    'factory_repeated_reads' => 'Repeated SELECT template inside factories; inspect relations. All factory PDO, not proven N+1.',
+    'eloquent' => 'Check model saves, hydration and lazy loads.',
+    'faker' => 'Check generator volume and uniqueness retries.',
+    'mockery' => 'Compare mock creation with expectations and verification.',
+    'prophecy' => 'Inspect doubles and prediction checks.',
+    'cake_orm' => 'Check table operations and result materialization.',
+    'cake_fixtures' => 'Compare fixture lifetime with ORM work.',
+];
+
+/** @param list<int> $xs */
+function median(array $xs): float
+{
+    sort($xs, SORT_NUMERIC);
+    $n = count($xs);
+
+    return ($xs[intdiv($n, 2)] + $xs[intdiv($n - 1, 2)]) / 2;
+}
+
+/**
+ * Exposed time of one run of scans [visits, revisited, ns] if the managed set
+ * grows steadily. A growing run is a witness, not a proof of complexity.
+ * @param list<array{visits:int, revisited:int, ns:int}> $run
+ */
+function growth(array $run): int
+{
+    $n = count($run);
+    if ($n < 16) {
+        return 0;
+    }
+    $ys = array_column($run, 'visits');
+    $q = intdiv($n, 4);
+    $first = median(array_slice($ys, 0, $q));
+    $last = median(array_slice($ys, -$q));
+    if ($last - $first < 16 || $last < 2 * $first) {
+        return 0;
+    }
+    $sum = array_sum($ys);
+    if (array_sum(array_column($run, 'revisited')) < .70 * $sum) {
+        return 0;
+    }
+    $mean = $sum / $n;
+    $xy = $yy = 0.;
+    foreach ($ys as $i => $v) {
+        $xy += (2 * $i + 1 - $n) * $v;
+        $yy += ($v - $mean) ** 2;
+    }
+    $xx = $n * ($n * $n - 1) / 3;
+    if ($xy <= 0 || $yy <= 0 || $xy * $xy / ($xx * $yy) < .80) {
+        return 0;
+    }
+
+    return array_sum(array_column($run, 'ns'));
+}
+
+/** Splits scans into runs at a collapse of the managed set (a clear) and sums their growth.
+ * @param list<array{visits:int, revisited:int, ns:int}> $scans
+ */
+function growthTime(array $scans): int
+{
+    $result = 0;
+    $part = [];
+    $lastVisits = 0;
+    foreach ($scans as $s) {
+        if ($part && 2 * $s['visits'] < $lastVisits) {
+            $result += growth($part);
+            $part = [];
+        }
+        if ($s['visits'] > 0) {
+            $part[] = $s;
+            $lastVisits = $s['visits'];
+        }
+    }
+
+    return $result + growth($part);
+}
+
+function relative(string $path): string
+{
+    if (!str_starts_with($path, '/')) {
+        return $path;
+    }
+    $cwd = getcwd();
+    if ($cwd === false) {
+        return $path;
+    }
+    $base = $cwd === '/' ? [] : explode('/', substr($cwd, 1));
+    $parts = explode('/', substr($path, 1));
+    $i = 0;
+    while (isset($base[$i], $parts[$i]) && $base[$i] === $parts[$i]) {
+        ++$i;
+    }
+    return str_repeat('../', count($base) - $i) . implode('/', array_slice($parts, $i));
+}
+
+/**
+ * @param list<string> $fields
+ * @return list<int> non-negative integers parsed from trace fields
+ */
+function ints(array $fields): array
+{
+    foreach ($fields as $f) {
+        if ($f === '' || strlen($f) > 18 || strspn($f, '0123456789') !== strlen($f)) {
+            throw new \RuntimeException('Malformed trace number');
+        }
+    }
+
+    return array_map('intval', $fields);
+}
+
+/** @return array<string, string> Layer of each event, built once. */
+function eventLayers(): array
+{
+    static $map = null;
+    if ($map === null) {
+        $map = [];
+        foreach (LAYERS as $layer => $events) {
+            foreach ($events as $e) {
+                $map[$e] = $layer;
+            }
+        }
+    }
+
+    return $map;
+}
+
+/**
+ * @param array<string, int|string> $case
+ * @param array<string, array{calls:int, exclusive:int, inclusive:int}> $groups
+ * @param list<array{visits:int, revisited:int, ns:int}> $scans
+ * @param array<string, int|string> $context
+ * @return array<string, mixed>
+ */
+function metrics(array $case, array $groups, array $scans, array $context): array
+{
+    $layers = array_fill_keys(array_keys(LAYERS), 0);
+    $map = eventLayers();
+    foreach ($groups as $key => $g) {
+        if (isset($map[$key])) {
+            $layers[$map[$key]] += $g['exclusive'];
+        }
+    }
+    if (array_sum($layers) !== (int) $case['wall'] || ($groups['Case']['calls'] ?? 0) !== 1) {
+        throw new \RuntimeException('Unbalanced timing');
+    }
+    $visits = array_sum(array_column($scans, 'visits'));
+    $clipped = (bool) $case['clipped'];
+    if (!$clipped && ($visits !== ($groups['Managed']['calls'] ?? 0) || array_sum(array_column($scans, 'ns')) !== $layers['managed'])) {
+        throw new \RuntimeException('Unbalanced scan measurements');
+    }
+    $growth = $clipped ? 0 : growthTime($scans);
+    $events = [];
+    foreach ($groups as $key => ['calls' => $calls, 'inclusive' => $inclusive]) {
+        $events[$key] = ['calls' => $calls, 'inclusive_ns' => $inclusive];
+    }
+    if ($context['selectPeak'] > $context['factoryPeak'] || $context['factoryPeak'] > $case['peak'] || $context['factoryPdo'] > $layers['pdo']) {
+        throw new \RuntimeException('Unbalanced factory measurements');
+    }
+
+    $hasDriver = isset($groups['DBAL']) || isset($groups['Connection']) || isset($groups['CakeConnection']);
+    $noPdo = !isset($groups['Prepare']) && !isset($groups['Execute']) && !isset($groups['Direct']);
+    return [
+        'db_without_pdo_tests' => (int) ($hasDriver && $noPdo),
+        'tests' => 1, 'wall_ns' => (int) $case['wall'], 'layers_ns' => $layers, 'setup_ns' => (int) $case['setup'], 'http_ns' => (int) $case['http'],
+        'scans' => count($scans), 'flushes' => $groups['Flush']['calls'] ?? 0, 'visits' => $visits,
+        'revisited' => array_sum(array_column($scans, 'revisited')), 'growth_ns' => $growth, 'growth_cases' => (int) ($growth > 0),
+        'sql_ops' => ($groups['Execute']['calls'] ?? 0) + ($groups['Direct']['calls'] ?? 0), 'sql_template_calls' => (int) $case['sql'],
+        'sql_distinct_per_case_sum' => (int) $case['sql'] - (int) $case['duplicate'], 'sql_repeats' => (int) $case['duplicate'],
+        'peak_template_count' => (int) $case['peak'], 'sleeps' => $groups['Sleep']['calls'] ?? 0,
+        'gc_calls' => $groups['GC']['calls'] ?? 0, 'kernel_inits' => $groups['InitContainer']['calls'] ?? 0,
+        'fixtures_inclusive_ns' => [
+            'foundry' => $groups['Foundry']['inclusive'] ?? 0, 'alice' => $groups['Alice']['inclusive'] ?? 0,
+            'data_fixtures' => $groups['DataFixtures']['inclusive'] ?? 0, 'fixture_convention' => $groups['FixtureConvention']['inclusive'] ?? 0,
+        ],
+        'events' => $events, 'pest_tests' => (int) $context['pest'],
+        'factory_sql_ops' => (int) $context['factoryOps'], 'factory_peak_template_count' => (int) $context['factoryPeak'],
+        'factory_peak_select_count' => (int) $context['selectPeak'], 'factory_pdo_ns' => (int) $context['factoryPdo'],
+        'factory_hash_ns' => ($groups['FactoryBcrypt']['exclusive'] ?? 0) + ($groups['FactoryArgon']['exclusive'] ?? 0) + ($groups['FactoryHash']['exclusive'] ?? 0),
+        'clipped_tests' => (int) $clipped,
+    ];
+}
+
+/** Adds metrics $m into $target: sums, except peaks which take the maximum.
+ * @param array<string, mixed> $target
+ * @param array<string, mixed> $m
+ */
+function add(array &$target, array $m): void
+{
+    foreach ($m as $k => $v) {
+        if (is_array($v)) {
+            $target[$k] ??= [];
+            add($target[$k], $v);
+        } elseif (isset(PEAK_METRICS[$k])) {
+            $target[$k] = max($v, $target[$k] ?? 0);
+        } else {
+            $target[$k] = ($target[$k] ?? 0) + $v;
+        }
+    }
+}
+
+/** Candidate signals of a case: kind => exposed ns.
+ * @param array<string, mixed> $m
+ * @param array<string, array{calls:int, exclusive:int, inclusive:int}> $groups
+ * @return array<string, int>
+ */
+function findings(array $m, array $groups): array
+{
+    $l = $m['layers_ns'];
+    $bootMax = 0;
+    foreach (BOOT_EVENTS as $e) {
+        $bootMax = max($bootMax, $groups[$e]['inclusive'] ?? 0);
+    }
+    $reset = 0;
+    foreach (['RefreshDatabase', 'DatabaseMigrations', 'DatabaseTransactions', 'MigrateFresh', 'Migrate', 'Rollback'] as $e) {
+        $reset = max($reset, $groups[$e]['inclusive'] ?? 0);
+    }
+
+    return [
+        'growing_managed_set' => $m['growth_ns'],
+        'sleep' => $l['sleep'], 'wait_or_spawn' => $l['process'],
+        'repeated_sql' => $m['peak_template_count'] >= 10 ? $l['pdo'] : 0,
+        'gc' => $l['gc'], 'kernel' => $l['kernel'], 'hashing' => $l['hasher'],
+        'fixtures' => max($m['fixtures_inclusive_ns']),
+        // Max avoids adding nested migration/boot calls to their parents.
+        'laravel_boot' => $bootMax, 'database_reset' => $reset,
+        'factory' => $groups['Factory']['inclusive'] ?? 0, 'factory_hash' => $m['factory_hash_ns'],
+        'factory_repeated_reads' => !$m['clipped_tests'] && $m['factory_peak_select_count'] >= 5 ? $m['factory_pdo_ns'] : 0,
+        'eloquent' => $l['eloquent'], 'mockery' => $l['mockery'], 'prophecy' => $l['prophecy'], 'faker' => $l['faker'],
+        'cake_orm' => $l['cake_orm'], 'cake_fixtures' => $groups['CakeFixture']['inclusive'] ?? 0,
+    ];
+}
+
+/**
+ * Keep ties in case order.
+ * @param list<array<string, mixed>> $entries
+ * @return list<array<string, mixed>>
+ */
+function ranked(array $entries, string $by = 'exposed_ns'): array
+{
+    usort($entries, static fn(array $a, array $b): int => $b[$by] <=> $a[$by]);
+    return array_slice($entries, 0, MAX_PER_SIGNAL);
+}
+
+/**
+ * @param resource $fp The reader owns this stream and closes it on every exit.
+ * @return array<string, mixed>
+ */
+function readTrace($fp, float $minMs): array
+{
+    if (!is_finite($minMs) || $minMs < 0) {
+        fclose($fp);
+        throw new \InvalidArgumentException('min_ms must be a finite number >= 0');
+    }
+    $minNs = $minMs * 1e6;
+    $files = $total = $signals = $groups = $scans = $slowest = $excluded = [];
+    $case = $context = null;
+    $done = false;
+    $index = $invalid = 0;
+    try {
+        while (($line = fgets($fp)) !== false) {
+            if ($done) {
+                throw new \RuntimeException('Data after footer');
+            }
+            $row = explode("\t", rtrim($line, "\r\n"));
+            $type = array_shift($row);
+            $n = count($row);
+            switch ($type) {
+                case 'I':
+                    if ($case === null && $n === 3 && in_array($row[0], ['fiber', 'depth', 'stack', 'aborted', 'process_isolation'], true)) {
+                        [$reason, $path, $method] = $row;
+                        ++$index;
+                        if (++$invalid <= MAX_PER_SIGNAL) {
+                            $excluded[] = ['case_index' => $index, 'file' => relative($path), 'method' => $method, 'reason' => $reason];
+                        }
+                        continue 2;
+                    }
+                    break;
+                case 'T':
+                    if ($case === null && $n === 11 && in_array($row[1], ['0', '1'], true)) {
+                        [$wall, $clipped, $sql, $duplicate, $peak, $setup, $http] = ints(array_slice($row, 0, 7));
+                        [$file, , $method, $sleepSite] = array_slice($row, 7);
+                        $case = compact('wall', 'clipped', 'sql', 'duplicate', 'peak', 'setup', 'http', 'file', 'method', 'sleepSite');
+                        $groups = $scans = [];
+                        ++$index;
+                        continue 2;
+                    }
+                    break;
+                case 'X':
+                    if ($case !== null && $context === null && $n === 7 && in_array($row[0], ['0', '1'], true)) {
+                        [$pest, $factoryOps, $factoryPeak, $selectPeak, $factoryPdo] = ints(array_slice($row, 0, 5));
+                        [$hashSite, $factoryHashSite] = array_slice($row, 5);
+                        $context = compact('pest', 'factoryOps', 'factoryPeak', 'selectPeak', 'factoryPdo', 'hashSite', 'factoryHashSite');
+                        continue 2;
+                    }
+                    break;
+                case 'G':
+                    if ($context !== null && $n === 4 && !isset($groups[$row[0]]) && isset(eventLayers()[$row[0]])) {
+                        [$calls, $exclusive, $inclusive] = ints(array_slice($row, 1));
+                        $groups[$row[0]] = compact('calls', 'exclusive', 'inclusive');
+                        continue 2;
+                    }
+                    break;
+                case 'S':
+                    if ($context !== null && $n === 3) {
+                        [$visits, $revisited, $ns] = ints($row);
+                        $scans[] = compact('visits', 'revisited', 'ns');
+                        continue 2;
+                    }
+                    break;
+                case 'END':
+                    if ($case === null && $n === 0) {
+                        $done = true;
+                        continue 2;
+                    }
+                    break;
+            }
+            if ($type !== '.' || $n !== 0 || $case === null || $context === null) {
+                throw new \RuntimeException('Malformed or unbalanced trace');
+            }
+
+            $m = metrics($case, $groups, $scans, $context);
+            $file = relative($case['file']);
+            $identity = ['file' => $file, 'method' => $case['method'], 'case_index' => $index];
+            $slowest[] = $identity + ['wall_ns' => $case['wall']];
+            if (count($slowest) >= 2 * MAX_PER_SIGNAL) {
+                $slowest = ranked($slowest, 'wall_ns');
+            }
+            $files[$file] ??= [];
+            add($files[$file], $m);
+            add($total, $m);
+            foreach (findings($m, $groups) as $kind => $ns) {
+                if ($ns <= 0 || $ns < $minNs) {
+                    continue;
+                }
+                $entry = $identity + ['exposed_ns' => $ns];
+                switch ($kind) {
+                    case 'database_reset':
+                        $entry['events'] = array_intersect_key($m['events'], array_flip(LAYERS['database_reset']));
+                        break;
+                    case 'factory_repeated_reads':
+                        $entry += ['peak_select_count' => $m['factory_peak_select_count'], 'factory_sql_ops' => $m['factory_sql_ops']];
+                        break;
+                    case 'hashing':
+                        if (!empty($context['hashSite'])) {
+                            $entry['first_nonfactory_hash_site'] = relative($context['hashSite']);
+                        }
+                        break;
+                    case 'factory_hash':
+                        if (!empty($context['factoryHashSite'])) {
+                            $entry['first_site'] = relative($context['factoryHashSite']);
+                        }
+                        break;
+                    case 'sleep':
+                        $entry['first_site'] = relative($case['sleepSite']);
+                        break;
+                    case 'repeated_sql':
+                        $entry['peak_template_count'] = $m['peak_template_count'];
+                        break;
+                    case 'growing_managed_set':
+                        $entry += ['scans' => $m['scans'], 'visits' => $m['visits']];
+                        break;
+                }
+                $signals[$kind][] = $entry;
+                // Bound memory on long suites; ranking is repeated at the end.
+                if (count($signals[$kind]) >= 2 * MAX_PER_SIGNAL) {
+                    $signals[$kind] = ranked($signals[$kind]);
+                }
+            }
+            $case = $context = null;
+        }
+    } finally {
+        fclose($fp);
+    }
+    if (!$done) {
+        throw new \RuntimeException('Incomplete report: check runner startup, module loading and termination');
+    }
+    if (!$index) {
+        throw new \RuntimeException('No test cases observed. Check filters and use a serial, in-process PHPUnit or Pest runner.');
+    }
+    // Even an entirely excluded selection must explain what happened.
+    $total['invalid_tests'] = $invalid;
+    $total += ['tests' => 0, 'wall_ns' => 0, 'layers_ns' => [], 'clipped_tests' => 0, 'db_without_pdo_tests' => 0];
+    foreach ($signals as $kind => $entries) {
+        $signals[$kind] = ranked($entries);
+    }
+    uasort($files, static fn(array $a, array $b): int => $b['wall_ns'] <=> $a['wall_ns']);
+
+    return [
+        'schema' => SCHEMA, 'php' => PHP_VERSION, 'min_ms' => $minMs,
+        'scope' => 'TestCase::run in the serial runner process',
+        'slowest' => ranked($slowest, 'wall_ns'), 'excluded' => $excluded,
+        'totals' => $total, 'files' => $files, 'signals' => $signals,
+    ];
+}
+
+/** @param array<string, mixed> $doc */
+function human(array $doc): void
+{
+    $a = $doc['totals'];
+    $time = $a['wall_ns'];
+    $layers = array_filter($a['layers_ns']);
+    arsort($layers);
+    printf("\nDawdle | %d %s | %.3f s in cases | %.3f s runner | exit %d\n",
+        $a['tests'], $a['tests'] === 1 ? 'case' : 'cases', $time / 1e9, $doc['runner_ns'] / 1e9, $doc['runner_exit']);
+    if ($a['invalid_tests']) {
+        printf("WARNING: partial report; %d invalid case(s) excluded.\n", $a['invalid_tests']);
+        foreach ($doc['excluded'] as $x) {
+            $reason = match ($x['reason']) {
+                'process_isolation' => 'disable PHPUnit process isolation',
+                'fiber' => 'Fiber switch; only serial calls can be timed',
+                'depth' => 'more than 2048 nested observed calls',
+                'aborted' => 'runner stopped before case completion',
+                default => 'unbalanced call stack',
+            };
+            printf("  #%d %s::%s (%s)\n", $x['case_index'], $x['file'], $x['method'], $reason);
+        }
+        if ($a['invalid_tests'] > count($doc['excluded'])) {
+            printf("  +%d more excluded case(s).\n", $a['invalid_tests'] - count($doc['excluded']));
+        }
+        if (!$a['tests']) {
+            return;
+        }
+    }
+    if ($a['db_without_pdo_tests']) {
+        printf("WARNING: database activity without PDO statements in %d case(s); non-PDO queries are not counted.\n",
+            $a['db_without_pdo_tests']);
+    }
+    foreach (array_slice($layers, 0, 5, true) as $k => $v) {
+        printf("  %-18s %8.3f s %5.1f%%\n", $k, $v / 1e9, 100 * $v / max(1, $time));
+    }
+    if ($a['clipped_tests']) {
+        printf("WARNING: counters clipped for %d case(s); growth and factory read signals are excluded there.\n", $a['clipped_tests']);
+    }
+
+    echo "Slowest tests:\n";
+    foreach (array_slice($doc['slowest'], 0, 3) as $x) {
+        printf("  %8.3f s  %s::%s (#%d)\n", $x['wall_ns'] / 1e9, $x['file'], $x['method'], $x['case_index']);
+    }
+
+    $top = [];
+    foreach ($doc['signals'] as $kind => $entries) {
+        if ($entries) {
+            $top[] = [$kind, $entries[0]];
+        }
+    }
+    if (!$top) {
+        printf("No signal above %s ms.\n", rtrim(rtrim(number_format($doc['min_ms'], 3, '.', ''), '0'), '.') ?: '0');
+        return;
+    }
+    usort($top, static fn(array $x, array $y): int => $y[1]['exposed_ns'] <=> $x[1]['exposed_ns']);
+    echo "Investigate (overlapping exposure, not savings):\n";
+    foreach (array_slice($top, 0, HUMAN_SIGNALS) as [$kind, $x]) {
+        $site = $x['first_site'] ?? $x['first_nonfactory_hash_site'] ?? null;
+        printf("  %s %.3f s  %s::%s%s\n    %s\n", $kind, $x['exposed_ns'] / 1e9, $x['file'], $x['method'],
+            $site !== null ? " ($site)" : '', TIPS[$kind] ?? '');
+    }
+    if (count($top) > HUMAN_SIGNALS) {
+        printf("  +%d more signal kind(s) in the JSON report.\n", count($top) - HUMAN_SIGNALS);
+    }
+}

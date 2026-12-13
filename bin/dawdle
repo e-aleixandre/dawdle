@@ -1,0 +1,41 @@
+#!/bin/sh
+# Start the small controller without application extensions. The runner uses
+# the same PHP binary with its normal ini and extensions, including Dawdle.
+# Binary choice: --php, then the PHP_BINARY environment variable, then php.
+set -eu
+self=$0
+while [ -L "$self" ]; do
+    link=$(readlink -- "$self")
+    case $link in /*) self=$link ;; *) self=$(dirname -- "$self")/$link ;; esac
+done
+base=$(CDPATH= cd -- "$(dirname -- "$self")/.." && pwd)
+
+# Look only at Dawdle's own leading options; everything after belongs to the runner.
+php=${PHP_BINARY:-}
+want=
+for arg in "$@"; do
+    if [ -n "$want" ]; then
+        [ "$want" = php ] && php=$arg
+        want=
+        continue
+    fi
+    case $arg in
+        --) break ;;
+        --php) want=php ;;
+        --php=*) php=${arg#--php=} ;;
+        --format | --out | --min-ms) want=skip ;;
+        -*) ;;
+        *) break ;;
+    esac
+done
+[ -n "$php" ] || php=php
+case $php in
+    -*) echo 'Dawdle: --php needs a PHP binary path or name.' >&2; exit 2 ;;
+    */*) bin=$php ;;
+    *) bin=$(command -v -- "$php" 2>/dev/null || true) ;;
+esac
+if [ -z "$bin" ] || [ ! -f "$bin" ] || [ ! -x "$bin" ]; then
+    echo "Dawdle: PHP CLI '$php' not found or not executable. Use --php PATH or set PHP_BINARY." >&2
+    exit 2
+fi
+exec "$bin" -n -d display_errors=stderr "$base/src/cli.php" "$@"

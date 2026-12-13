@@ -1,0 +1,62 @@
+#!/bin/sh
+set -eu
+root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+cd "$root"
+umask 077
+tmp=$(mktemp -d "${TMPDIR:-/tmp}/dawdle-test.XXXXXXXX")
+trap 'rm -rf -- "$tmp"' EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+unset DAWDLE_SO DAWDLE_NEGATIVE
+export XDG_CACHE_HOME="$tmp/cache"
+for suite in orm modern; do
+    test -x "tests/projects/$suite/vendor/bin/dawdle" || {
+        echo "Run composer install -d tests/projects/$suite first" >&2; exit 2;
+    }
+done
+php -n tests/analyzer.php
+php -n tests/context.php
+first=$(bin/dawdle --build)
+test -f "$first"
+test "$(CC=not-a-compiler bin/dawdle --build)" = "$first"
+# Verify the conventional phpize route without generating files in the checkout.
+cp -R ext "$tmp/ext"
+(
+    cd "$tmp/ext"
+    phpize >"$tmp/phpize.log"
+    ./configure --enable-dawdle --with-php-config="${PHP_CONFIG:-php-config}" >"$tmp/configure.log"
+    make -j2 >"$tmp/make.log"
+    NO_INTERACTION=1 REPORT_EXIT_STATUS=1 make test TESTS=tests/inactive.phpt >"$tmp/phpt.log"
+    php -n -d extension="$tmp/ext/modules/dawdle.so" -r 'exit(phpversion("dawdle")==="0.1.0" ? 0 : 1);'
+) || { cat "$tmp"/*.log >&2; exit 1; }
+DAWDLE_PIPE=123456 php -n -d "extension=$first" -r 'exit(extension_loaded("dawdle") ? 0 : 1);'
+# The controller may choose a different inherited descriptor.
+DAWDLE_PIPE=7 php -n -d "extension=$first" -r 'exit(0);' 7>&1 | grep -Fxq END
+echo 'OK: compiler, reusable private cache, phpize, pipe validation'
+cd "$root/tests/projects/orm"
+sh ../../cli.sh "$tmp"
+for suite in orm modern; do
+    cd "$root/tests/projects/$suite"
+    case $suite in
+        orm) tests='RecoveryTest ObservationTest AdapterTest ToolsTest KernelTest' ;;
+        modern) tests='IsolationTest EcosystemTest LazyDatabaseTest CakeOrmTest PestFileTest' ;;
+    esac
+    for test in $tests; do
+        runner=vendor/bin/phpunit
+        if [ "$test" = PestFileTest ]; then runner=vendor/bin/pest; fi
+        vendor/bin/dawdle --min-ms 0 --out "$tmp/$test.json" "$runner" --no-configuration \
+            --bootstrap vendor/autoload.php "../../integration/$test.php" >"$tmp/$test.log" 2>&1 || {
+            cat "$tmp/$test.log" >&2; exit 1;
+        }
+        grep -q '^Dawdle |' "$tmp/$test.log"
+        grep -q '^Slowest tests:' "$tmp/$test.log"
+        if [ "$test" = RecoveryTest ]; then
+            grep -q 'partial report; 1 invalid' "$tmp/$test.log"
+            grep -q 'testFiber (Fiber switch' "$tmp/$test.log"
+        fi
+        if [ "$test" = IsolationTest ]; then
+            grep -q 'disable PHPUnit process isolation' "$tmp/$test.log"
+        fi
+        php ../../integration/check.php "$test" "$tmp/$test.json"
+    done
+done

@@ -1,0 +1,83 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Dawdle\Tests;
+
+use PHPUnit\Framework\TestCase;
+use Symfony\Component\Config\Loader\LoaderInterface;
+use Symfony\Component\DependencyInjection\ContainerBuilder;
+use Symfony\Component\Filesystem\Filesystem;
+use Symfony\Component\HttpKernel\Kernel;
+
+final class SampleKernel extends Kernel
+{
+    public function __construct(private readonly string $dir)
+    {
+        parent::__construct('test', true);
+    }
+
+    public function registerBundles(): iterable
+    {
+        return [];
+    }
+
+    public function registerContainerConfiguration(LoaderInterface $loader): void
+    {
+        $loader->load(static function (ContainerBuilder $container): void {
+            $container->setParameter('dawdle.sample', 'ok');
+        });
+    }
+
+    public function getProjectDir(): string
+    {
+        return $this->dir;
+    }
+
+    public function getCacheDir(): string
+    {
+        return $this->dir . '/cache';
+    }
+
+    public function getLogDir(): string
+    {
+        return $this->dir . '/log';
+    }
+}
+
+/** Symfony 6.4 HttpKernel: one test boots a kernel with a cold cache, the other never does. */
+final class KernelTest extends TestCase
+{
+    private string $dir;
+
+    protected function setUp(): void
+    {
+        $this->dir = sys_get_temp_dir() . '/dawdle-kernel-' . bin2hex(random_bytes(6));
+        mkdir($this->dir, 0700, true);
+    }
+
+    protected function tearDown(): void
+    {
+        (new Filesystem())->remove($this->dir);
+    }
+
+    public function testBootsContainerWithColdCache(): void
+    {
+        $kernel = new SampleKernel($this->dir);
+        $kernel->boot();
+        try {
+            self::assertSame('ok', $kernel->getContainer()->getParameter('dawdle.sample'));
+            self::assertSame([], $kernel->getBundles());
+        } finally {
+            $kernel->shutdown();
+        }
+    }
+
+    public function testWithoutBootDoesNotInitializeContainer(): void
+    {
+        $kernel = new SampleKernel($this->dir);
+
+        self::assertSame('test', $kernel->getEnvironment());
+        self::assertDirectoryDoesNotExist($this->dir . '/cache');
+    }
+}
