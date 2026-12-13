@@ -127,7 +127,14 @@ function verdict(int $bw, int $hw, int $bs, int $hs, array $args = []): array
 
 function sigstatus(array $base, array $head): array
 {
-    [$j] = jdiff(report([], [], null, $base), report([], [], null, $head));
+    $fixture = static function (array $signals): array {
+        foreach ($signals['sleep'] as $i => $entry) {
+            $signals['sleep'][$i]['case_index'] = $i + 1;
+        }
+        $signals['gc'][0]['case_index'] = 2;
+        return report(['tests' => 10], ['min_ms' => 0, 'slowest' => []], ['a.php' => fileMetrics(1_000_000_000, 100, 10)], $signals);
+    };
+    [$j] = jdiff($fixture($base), $fixture($head));
     $r = [];
     foreach ($j['signals'] as $s) {
         $r["{$s['kind']}|{$s['file']}|{$s['method']}"] = $s;
@@ -287,13 +294,13 @@ try {
     check($m['delta'] === 10 * $ms && abs($m['pct'] - 50) < 1e-9, 'increased signal metric (10 ms inclusive)');
     check($s['sleep|a.php|down']['exposed_ns']['delta'] === -10 * $ms, 'decreased signal metric');
     check(isset($s['sleep|a.php|up']['kind'], $s['sleep|a.php|up']['file'], $s['sleep|a.php|up']['method']), 'signal identity fields');
-    [$j, $c] = jdiff(report(), report([], [], null, ['sleep' => [sig('tests/A.php', 'testA', 900 * $ms)], 'gc' => [sig('x.php', 'y', 50 * $ms)]]), ['--fail-on-regression']);
+    [$j, $c] = jdiff(report(), report([], [], null, ['sleep' => [sig('tests/A.php', 'testA', 900 * $ms)], 'gc' => [sig('tests/A.php', 'testA', 50 * $ms)]]), ['--fail-on-regression']);
     check($c === 0 && $j['regressions'] === [] && count($j['signals']) === 2, 'signals are not gated and kinds stay separate');
     [$j] = jdiff(report([], [], null, []), report([], [], null, []));
     check($j['signals'] === [], 'empty signals');
 
     // Unknown additive fields are tolerated; all-excluded reports are valid.
-    $extra = with(with(report(['lazy_loading_calls' => 3]), ['new_top'], ['x' => 1]), ['signals', 'brand_new_kind'], [sig('z.php', 'zz', 20 * $ms)]);
+    $extra = with(with(report(['lazy_loading_calls' => 3]), ['new_top'], ['x' => 1]), ['signals', 'brand_new_kind'], [sig('tests/A.php', 'testA', 20 * $ms)]);
     [$j, $c] = jdiff(report(), $extra);
     check($c === 0 && $j['schema'] === 'dawdle-diff/1', 'additive fields');
     $empty = report([], ['excluded' => [['case_index' => 1, 'file' => 'tests/A.php', 'method' => 'testA', 'reason' => 'fiber']], 'slowest' => []]);
@@ -313,7 +320,10 @@ try {
     // Invalid input: exit 2, nothing on stdout, a diagnostic on stderr, never a partial result.
     $bad = ['not json' => '{nope', 'empty file' => '', 'trailing garbage' => json_encode(report()) . ' x',
         'array root' => '[]', 'scalar root' => '1', 'null root' => 'null'];
+    $bad['excluded with signals'] = with($empty, ['signals'], report()['signals']);
     foreach ([
+        'scope' => [false, null], 'excluded' => [42, [[]]], 'slowest' => ['bad', [[]]],
+        'slowest:0:wall_ns' => [-1], 'slowest:0:case_index' => [0, 5],
         'schema' => [null, 1, 'dawdle/2'], 'php' => [null, 8, ''],
         'runner_ns' => ['x', -5], 'runner_exit' => ['0', 0.5], 'min_ms' => ['10', -1],
         'totals' => [null, [1]], 'totals:wall_ns' => ['5', 1.5, -1, true, null],
@@ -324,8 +334,8 @@ try {
         'files:tests/A.php:wall_ns' => [null, '1', -1], 'files:tests/A.php:sql_ops' => [null, 1.5],
         'files:tests/A.php:tests' => ['x', -2], 'signals' => ['x', []],
         'signals:sleep' => ['x', ['a' => sig('a', 'b', 1)]], 'signals:sleep:0' => ['x'],
-        'signals:sleep:0:file' => [null, 1], 'signals:sleep:0:method' => [null, 1],
-        'signals:sleep:0:case_index' => [null, 0, '1'], 'signals:sleep:0:exposed_ns' => [null, '5', -5, 1.5],
+        'signals:sleep:0:file' => [null, 1, 'absent.php'], 'signals:sleep:0:method' => [null, 1],
+        'signals:sleep:0:case_index' => [null, 0, '1', 5], 'signals:sleep:0:exposed_ns' => [null, '5', -5, 1.5],
     ] as $field => $values) {
         $path = explode(':', $field);
         foreach ($values as $i => $value) {

@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Compare saved reports with `dawdle diff`, including JSON output and optional CI regression thresholds, without building the native module.
 - Profile serial `php artisan test` through Laravel Collision, keeping the command’s exit code and JSON output separate from runner logs.
 - Add a local Apple Silicon module build and native CI jobs for macOS and Linux ARM64. Native runner verification is pending.
 - Add a copyable workflow for coding agents and simplify installation via Packagist.

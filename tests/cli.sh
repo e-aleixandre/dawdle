@@ -44,6 +44,15 @@ php -n -r '
     exit($j->schema === "dawdle-diff/1" && $j->base->runner_exit === 0 && $j->head->runner_exit === 1
         && str_contains(implode(" ", $j->warnings), "runner_exit") && count((array) $j->files) === 1 ? 0 : 1);
 ' "$out/stdout"
+# Invalid metadata and impossible signal references must not produce findings.
+php -n -r '
+    $j = json_decode(file_get_contents($argv[1]), flags: JSON_THROW_ON_ERROR);
+    $s = $j->slowest[0];
+    $j->signals->sleep = [["file" => $s->file, "method" => $s->method, "case_index" => 2, "exposed_ns" => 1]];
+    file_put_contents($argv[2], json_encode($j));
+' "$out/reference" "$out/impossible.json"
+expect 2 "$cli" diff --format=json "$out/reference" "$out/impossible.json"
+test ! -s "$out/stdout"
 expect 2 "$cli" --out "$out/empty.json" vendor/bin/phpunit --no-configuration --filter nonExistentCase "$fixture"
 test ! -e "$out/empty.json"
 printf '%s\n' '<?php exit(23);' >"$out/error.php"

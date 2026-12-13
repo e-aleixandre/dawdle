@@ -19,7 +19,7 @@ count, and up to five signal changes. Rank is by absolute change, not percent.
 `--format=json` prints only JSON. `--out PATH` additionally saves the same JSON
 in a **new local file**, even when a regression makes the command exit 1.
 
-The reader checks the schema and the fields used for comparison, including
+The reader checks the schema, metadata and case references. It also checks
 that exclusive layers sum to case time and per-file test counts, case time
 and SQL counts agree with the totals. Extra fields are ignored.
 
