@@ -134,7 +134,12 @@ function checkReads(array $report, string $scope, string $event, array $methods,
     $lazy = found($report, 'lazy_loading');
     foreach ([$findings, $lazy] as $leads) {
         ensure(array_sum(array_column($leads, 'cases')) === count($methods), "$name: wrong number of leads");
-        ensure(array_keys(examples($leads)) == $methods, "$name: wrong methods");
+        // Close exposures can swap places on a loaded host: compare the set.
+        $got = array_keys(examples($leads));
+        sort($got);
+        $want = $methods;
+        sort($want);
+        ensure($got === $want, "$name: wrong methods");
         foreach ($leads as $f) {
             ensure($f['exposed_ns'] > 0 && siteOf($f, $name) && str_contains($f['advice'], $recipe), "$name: time, site or recipe");
         }
@@ -232,7 +237,7 @@ $checks = [
         $ddl = examples(found($r, 'destructive_db_reset'));
         $blocked = $ddl['testRepeatedReadsBesideBlockedDdl'] ?? [];
         ensure(($blocked['exposed_ns'] ?? 0) >= 250_000_000 && $blocked['ddl_ops'] === 1 && $blocked['finding']['scope'] === 'body'
-            && str_contains($blocked['finding']['advice'], 'The code under test changes the schema'), 'slow DDL is schema work, not a stall');
+            && str_contains($blocked['finding']['advice'], 'The test body changes the schema'), 'slow DDL is schema work, not a stall');
         ensure(count($ddl) === 4 && $ddl['testManualDdl']['ddl_ops'] === 5 && empty($ddl['testManualDdl']['finding']['has_subprocesses']),
             'direct and prepared DDL only');
         ensure(siteOf($ddl['testManualDdl']['finding'], $name) && $ddl['testManualDdl']['finding']['packages'] === ['doctrine/dbal'], 'DDL site');
@@ -531,6 +536,15 @@ $checks = [
         ensure(!found($r, 'growing_managed_set'), 'plateau is not growth');
         $world = found($r, 'repeated_fixture_world')[0]['examples'][0];
         ensure($world['shared_cases'] >= 3 && $world['setup_flushes'] === 1 && $world['setup_sql_ops'] === 1001, 'Doctrine fixture work');
+    },
+
+    'RepeatedReadTimeTest' => static function (string $raw, string $name): void {
+        $r = validate($name, $raw, 1);
+        $reads = found($r, 'repeated_reads');
+        $pdo = current($r['files'])['layers_ns']['pdo'];
+        // Half the PDO time is the six repeated fetches; the single read and the old whole-scope total are not.
+        ensure(count($reads) === 1 && $reads[0]['peak_select_count'] === 6 && $pdo > 0
+            && $reads[0]['exposed_ns'] > 0.3 * $pdo && $reads[0]['exposed_ns'] < 0.8 * $pdo, 'repeated reads time their own fetches');
     },
 
     'LaravelSuiteTest' => static function (string $raw, string $name): void {

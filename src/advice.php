@@ -32,6 +32,7 @@ const FINDING_LAYERS = [
     'sleep' => ['sleep'], 'outbound_http' => ['outbound_http'], 'slow_sql' => ['pdo'], 'repeated_reads' => ['pdo'],
     'destructive_db_reset' => ['pdo'], 'lazy_loading' => ['eloquent', 'orm'], 'factory_cascade' => ['factory', 'foundry'],
     'password_hashing' => ['hasher'], 'growing_managed_set' => ['managed'], 'heavy_identity_map' => ['managed'],
+    'repeated_fixture_world' => ['setup', 'factory', 'foundry', 'eloquent', 'orm', 'pdo'],
     'over_booted_test' => ['laravel_app', 'kernel', 'database_reset'], 'kernel_reboot_churn' => ['laravel_app', 'kernel'],
     'profiler_in_test' => ['profiler'], 'gc_thrashing' => ['gc'],
 ];
@@ -49,7 +50,7 @@ const LAYER_HINTS = [
     'laravel_app' => 'Laravel creates and boots the application for every test. If your Laravel version has them, the '
         . 'WithCachedConfig and WithCachedRoutes testing traits load config and routes once per process; also check what '
         . 'service providers do on boot. Tests that need no container can extend PHPUnit\Framework\TestCase.',
-    'kernel' => 'The Symfony kernel boots and shuts down for each test with an already compiled container. Avoid extra '
+    'kernel' => 'The Symfony kernel boots and shuts down for each test, with no container compiled during the cases. Avoid extra '
         . 'bootKernel() calls, and check what bundles and services do when the container initializes.',
     'autoload' => 'Classes load and compile during the cases. Optimize the autoloader (composer dump-autoload '
         . '--classmap-authoritative); OPcache only helps a CLI run with opcache.file_cache.',
@@ -172,7 +173,7 @@ function nestedSleep(array $f, string $where): string
 function resetAdvice(array $f): string
 {
     if ($f['scope'] === 'body') {
-        return 'The code under test changes the schema or truncates tables during the test, and no rolled-back '
+        return 'The test body changes the schema or truncates tables, and no rolled-back '
             . 'transaction undoes that: MySQL and MariaDB commit at each such statement. Where tests only need the '
             . 'resulting schema, create it once before them.';
     }
@@ -299,10 +300,10 @@ function hotspotAdvice(array $f, array $events): string
                 . 'before each test. RefreshDatabase migrates once per process and rolls back each test; '
                 . 'php artisan schema:dump also shortens migrations.',
             $layer === 'database_reset' && $fresh > 0 => "Laravel rebuilt the database $fresh time(s) with migrate:fresh, which "
-                . 'drops every table and migrates again. Check what makes a process rebuild more than once; '
-                . 'php artisan schema:dump shortens each rebuild.',
+                . 'drops every table and migrates again. Once per process or worker is expected: check what makes one '
+                . 'rebuild more often; php artisan schema:dump shortens each rebuild.',
             $layer === 'database_reset' => 'Laravel resets the database here. Check how often migrations run; php artisan schema:dump shortens them.',
-            $layer === 'kernel' && 2 * $compiling >= $f['exposed_ns'] => sprintf('Symfony compiled the container during the cases '
+            $layer === 'kernel' && $compiling > 0 => sprintf('Symfony compiled the container during the cases '
                 . '(%.3f s). Warm the test cache before the run (bin/console cache:warmup --env=test); if it is warm, find what '
                 . 'invalidates it between boots: in debug mode, a change to any file the container tracks.', $compiling / 1e9),
             default => LAYER_HINTS[$layer] ?? FAMILY_HINTS[LAYER_FAMILIES[$layer] ?? ''] ?? 'Start with the top file and its slowest cases.',

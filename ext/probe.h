@@ -233,17 +233,22 @@ extern struct test_case probe_case;
 extern struct outside probe_outside;
 
 /* Laravel's database resets: they own the statements and commands they run. */
+#define RESET_GROUPS(X) X(RefreshDatabase) X(DatabaseMigrations) X(DatabaseTruncation) X(MigrateFresh) X(Migrate) X(Rollback)
+#define RESET_CASE(name) case name:
+#define RESET_ACTIVE(name) || probe_case.time.active[name]
+
 static inline int is_reset(int g)
 {
-    return g == RefreshDatabase || g == DatabaseMigrations || g == DatabaseTruncation || g == MigrateFresh ||
-           g == Migrate || g == Rollback;
+    switch (g) {
+        RESET_GROUPS(RESET_CASE)
+        return 1;
+    }
+    return 0;
 }
 
 static inline int resetting(void)
 {
-    const unsigned *active = probe_case.time.active;
-    return active[RefreshDatabase] || active[DatabaseMigrations] || active[DatabaseTruncation] ||
-           active[MigrateFresh] || active[Migrate] || active[Rollback];
+    return 0 RESET_GROUPS(RESET_ACTIVE);
 }
 extern struct evidence probe_evidence;
 extern struct sql_table probe_sql;

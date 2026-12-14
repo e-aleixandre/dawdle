@@ -550,7 +550,9 @@ int evidence_enter(int g, zend_execute_data *e, struct case_frame *f)
         case Spawn:
         case Wait:
         case Poll:
-            first_site(e, &ev->process.site);
+            /* A reset's own commands are not the application's processes. */
+            if (!resetting())
+                first_site(e, &ev->process.site);
             break;
     }
     return g;

@@ -379,7 +379,7 @@ try {
 $schema = static fn(int $body, string $events = 'Kernel', string $packages = '') => findings(sample([$events => [1, 100], 'Direct' => [1, 500]],
     RUNTIME_ROW . "D\t0\t0\t0\t1\t0\t500\t$body\t\t\tsrc/Schema.php:3\t$packages\n"))['destructive_db_reset'][0];
 $product = $schema(500);
-expect($product['scope'] === 'body' && str_contains($product['advice'], 'The code under test changes the schema')
+expect($product['scope'] === 'body' && str_contains($product['advice'], 'The test body changes the schema')
     && !str_contains($product['advice'], 'dama'), 'schema changes in the test body are not a reset recipe');
 expect($schema(0)['scope'] === 'setup' && str_contains($schema(0)['advice'], 'With dama/doctrine-test-bundle'), 'setUp resets keep the recipe');
 expect(str_contains($schema(0, packages: 'dama/doctrine-test-bundle doctrine/dbal')['advice'], 'already rolls back'),
@@ -387,9 +387,9 @@ expect(str_contains($schema(0, packages: 'dama/doctrine-test-bundle doctrine/dba
 $layerAdvice = static fn(string $layer, array $events): string
     => array_column(report(sample($events + ['Execute' => [1, 1000]]))['findings'], 'advice', 'layer')[$layer];
 $compiled = $layerAdvice('kernel', ['Compile' => [3, 6_000_000], 'Kernel' => [1, 3_000_000]]);
-$booted = $layerAdvice('kernel', ['Kernel' => [1, 8_000_000], 'Compile' => [1, 1_000_000]]);
+$booted = $layerAdvice('kernel', ['Kernel' => [1, 9_000_000]]);
 expect(str_contains($compiled, 'compiled the container during the cases (0.006 s)') && str_contains($compiled, 'invalidates')
-    && !str_contains($booted, 'cache:warmup') && str_contains($booted, 'already compiled'), 'kernel hint follows compilation');
+    && !str_contains($booted, 'cache:warmup') && str_contains($booted, 'no container compiled'), 'kernel hint follows compilation');
 expect(str_contains($layerAdvice('laravel_app', ['AppRefresh' => [1, 8_000_000]]), 'WithCachedConfig and WithCachedRoutes'), 'Laravel boot recipe');
 expect(str_contains($layerAdvice('database_reset', ['MigrateFresh' => [2, 8_000_000]]), 'rebuilt the database 2 time(s) with migrate:fresh'),
     'database reset hint counts the rebuilds');
