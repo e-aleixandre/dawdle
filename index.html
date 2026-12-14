@@ -36,7 +36,7 @@
         "image": "https://dawdle.run/assets/og-dawdle.png",
         "applicationCategory": "DeveloperApplication",
         "operatingSystem": ["Linux", "macOS"],
-        "softwareVersion": "0.3.0",
+        "softwareVersion": "0.3.1",
         "softwareRequirements": "Linux x86-64 or ARM64, or macOS on Apple Silicon. 64-bit PHP CLI 8.2–8.6 (ZTS only on 8.6). Profiling requires a C compiler and matching php-config. PHPUnit 9.6, 11.5 or 12.5, Pest 3.8 or 4.7, php artisan test or ParaTest.",
         "license": "https://opensource.org/license/mit/",
         "isAccessibleForFree": true,
@@ -45,8 +45,8 @@
           "price": "0",
           "priceCurrency": "USD"
         },
-        "releaseNotes": "https://github.com/e-aleixandre/dawdle/releases/tag/v0.3.0",
-        "downloadUrl": "https://github.com/e-aleixandre/dawdle/releases/tag/v0.3.0"
+        "releaseNotes": "https://github.com/e-aleixandre/dawdle/releases/tag/v0.3.1",
+        "downloadUrl": "https://github.com/e-aleixandre/dawdle/releases/tag/v0.3.1"
       },
       {
         "@type": "SoftwareSourceCode",
@@ -116,52 +116,52 @@
           <a href="#wallabag">Wallabag</a><a href="#laravel">Laravel.io</a><a href="#kimai">Kimai</a><a href="#cake">CakePHP</a>
         </nav>
         <article class="report" id="wallabag" aria-label="Wallabag profile">
-          <div class="breakdown"><p class="scope"><span aria-hidden="true">❯</span> 15 cases | 3.264 s | runner exit 0</p>
-          <table aria-label="Wallabag layer, time and share of run"><tbody><tr><th scope="row">sleep</th><td><i style="--value:61.3%"></i></td><td>2.000 s</td><td>61.3%</td></tr>
-<tr><th scope="row">other</th><td><i style="--value:30.5%"></i></td><td>0.994 s</td><td>30.5%</td></tr>
-<tr><th scope="row">autoload</th><td><i style="--value:3.9%"></i></td><td>0.126 s</td><td>3.9%</td></tr>
-<tr><th scope="row">kernel</th><td><i style="--value:2.4%"></i></td><td>0.077 s</td><td>2.4%</td></tr>
-<tr><th scope="row">orm</th><td><i style="--value:1.1%"></i></td><td>0.036 s</td><td>1.1%</td></tr>
-<tr><th scope="row">gc</th><td><i style="--value:0.2%"></i></td><td>0.008 s</td><td>0.2%</td></tr>
+          <div class="breakdown"><p class="scope"><span aria-hidden="true">❯</span> 15 cases | 3.170 s | runner exit 0</p>
+          <table aria-label="Wallabag layer, time and share of run"><tbody><tr><th scope="row">sleep</th><td><i style="--value:63.1%"></i></td><td>2.001 s</td><td>63.1%</td></tr>
+<tr><th scope="row">request</th><td><i style="--value:23.4%"></i></td><td>0.743 s</td><td>23.4%</td></tr>
+<tr><th scope="row">autoload</th><td><i style="--value:6.8%"></i></td><td>0.217 s</td><td>6.8%</td></tr>
+<tr><th scope="row">kernel</th><td><i style="--value:3.2%"></i></td><td>0.100 s</td><td>3.2%</td></tr>
+<tr><th scope="row">orm</th><td><i style="--value:1.9%"></i></td><td>0.060 s</td><td>1.9%</td></tr>
+<tr><th scope="row">gc</th><td><i style="--value:0.3%"></i></td><td>0.010 s</td><td>0.3%</td></tr>
 </tbody></table></div>
-          <div class="finding"><p class="signal">sleep · 2.000s</p><h3>Two seconds, asleep.</h3><p><code>testTags</code> spent more than half of this file’s runtime waiting in a single <code>sleep()</code> call. The test only needed two distinct timestamps.</p><code class="file">FeedControllerTest.php:246</code></div>
+          <div class="finding"><p class="signal">sleep · 2.001s</p><h3>Two seconds, asleep.</h3><p><code>testTags</code> spent 63.1% of this file’s case time in a single <code>sleep()</code> call. The test only needed two distinct timestamps. Dawdle’s advice: sleep through an injected clock.</p><code class="file">FeedControllerTest.php:246</code></div>
         </article>
         <article class="report" id="laravel" aria-label="Laravel.io profile">
-          <div class="breakdown"><p class="scope"><span aria-hidden="true">❯</span> 43 cases | 11.677 s | runner exit 0</p>
-          <table aria-label="Laravel.io layer, time and share of run"><tbody><tr><th scope="row">laravel_app</th><td><i style="--value:35.6%"></i></td><td>4.159 s</td><td>35.6%</td></tr>
-<tr><th scope="row">database_reset</th><td><i style="--value:24.1%"></i></td><td>2.814 s</td><td>24.1%</td></tr>
-<tr><th scope="row">pdo</th><td><i style="--value:21.6%"></i></td><td>2.522 s</td><td>21.6%</td></tr>
-<tr><th scope="row">hasher</th><td><i style="--value:11.1%"></i></td><td>1.299 s</td><td>11.1%</td></tr>
-<tr><th scope="row">connection</th><td><i style="--value:2.6%"></i></td><td>0.305 s</td><td>2.6%</td></tr>
-<tr><th scope="row">autoload</th><td><i style="--value:1.3%"></i></td><td>0.156 s</td><td>1.3%</td></tr>
+          <div class="breakdown"><p class="scope"><span aria-hidden="true">❯</span> 43 cases | 10.096 s | runner exit 0</p>
+          <table aria-label="Laravel.io layer, time and share of run"><tbody><tr><th scope="row">database_reset</th><td><i style="--value:44.1%"></i></td><td>4.448 s</td><td>44.1%</td></tr>
+<tr><th scope="row">laravel_app</th><td><i style="--value:33.8%"></i></td><td>3.409 s</td><td>33.8%</td></tr>
+<tr><th scope="row">hasher</th><td><i style="--value:12.9%"></i></td><td>1.306 s</td><td>12.9%</td></tr>
+<tr><th scope="row">connection</th><td><i style="--value:2.7%"></i></td><td>0.277 s</td><td>2.7%</td></tr>
+<tr><th scope="row">autoload</th><td><i style="--value:1.7%"></i></td><td>0.170 s</td><td>1.7%</td></tr>
+<tr><th scope="row">other</th><td><i style="--value:1.2%"></i></td><td>0.117 s</td><td>1.2%</td></tr>
 </tbody></table></div>
-          <div class="finding"><p class="signal">database_reset · 0.189s in one test</p><h3>One migration per test.</h3><p>All 43 tests ran the migrator. Of the 42,238 PDO operations, just 167 happened inside factories. The schema setup was a better place to start.</p><code class="file">tests/Integration/Jobs/BanUserTest.php</code></div>
+          <div class="finding"><p class="signal">hotspot · database_reset · 4.448s</p><h3>Migrations before every test.</h3><p>The database reset holds 44.1% of case time across 29 files, and 24 cases use <code>DatabaseMigrations</code>. Dawdle names no deeper cause; its advice is <code>RefreshDatabase</code>, which migrates once per process. The heaviest file is shown.</p><code class="file">tests/Integration/Jobs/RegisterUserTest.php</code></div>
         </article>
         <article class="report" id="kimai" aria-label="Kimai profile">
-          <div class="breakdown"><p class="scope"><span aria-hidden="true">❯</span> 721 cases | 46.036 s | runner exit 0</p>
-          <table aria-label="Kimai layer, time and share of run"><tbody><tr><th scope="row">other</th><td><i style="--value:42.3%"></i></td><td>19.465 s</td><td>42.3%</td></tr>
-<tr><th scope="row">pdo</th><td><i style="--value:13.9%"></i></td><td>6.398 s</td><td>13.9%</td></tr>
-<tr><th scope="row">kernel</th><td><i style="--value:12.8%"></i></td><td>5.876 s</td><td>12.8%</td></tr>
-<tr><th scope="row">twig</th><td><i style="--value:10.7%"></i></td><td>4.904 s</td><td>10.7%</td></tr>
-<tr><th scope="row">gc</th><td><i style="--value:9.9%"></i></td><td>4.573 s</td><td>9.9%</td></tr>
-<tr><th scope="row">orm</th><td><i style="--value:6.7%"></i></td><td>3.096 s</td><td>6.7%</td></tr>
+          <div class="breakdown"><p class="scope"><span aria-hidden="true">❯</span> 721 cases | 40.208 s in cases | 43.876 s outside | runner exit 0</p>
+          <table aria-label="Kimai layer, time and share of run"><tbody><tr><th scope="row">request</th><td><i style="--value:33.8%"></i></td><td>13.594 s</td><td>33.8%</td></tr>
+<tr><th scope="row">pdo</th><td><i style="--value:14.4%"></i></td><td>5.785 s</td><td>14.4%</td></tr>
+<tr><th scope="row">kernel</th><td><i style="--value:14.4%"></i></td><td>5.776 s</td><td>14.4%</td></tr>
+<tr><th scope="row">twig</th><td><i style="--value:10.9%"></i></td><td>4.389 s</td><td>10.9%</td></tr>
+<tr><th scope="row">gc</th><td><i style="--value:8.9%"></i></td><td>3.564 s</td><td>8.9%</td></tr>
+<tr><th scope="row">orm</th><td><i style="--value:6.9%"></i></td><td>2.783 s</td><td>6.9%</td></tr>
 </tbody></table></div>
-          <div class="finding"><p class="signal">repeated SQL template · 0.095s total PDO in one test</p><h3>Repetition can be intentional.</h3><p>One SQL template appeared 504 times in <code>testMultiUpdate</code>. The fixture creates 501 tags to test a limit. Repeated writes alone don’t prove an N+1 problem.</p><code class="file">TimesheetTeamControllerTest.php</code></div>
+          <div class="finding"><p class="signal">outside · 43.876s before and between cases</p><h3>Half the run is outside the cases.</h3><p>Almost all of it is one wait at <code>tests/bootstrap.php:15</code>, a child process started before the first case. Case time, and the layers beside it, count only the 40.208 s inside tests.</p><code class="file">tests/bootstrap.php:15</code></div>
         </article>
         <article class="report" id="cake" aria-label="CakePHP profile">
-          <div class="breakdown"><p class="scope"><span aria-hidden="true">❯</span> 1419 cases | 5.034 s | runner exit 0</p>
-          <table aria-label="CakePHP layer, time and share of run"><tbody><tr><th scope="row">sleep</th><td><i style="--value:39.7%"></i></td><td>2.000 s</td><td>39.7%</td></tr>
-<tr><th scope="row">pdo</th><td><i style="--value:16.6%"></i></td><td>0.837 s</td><td>16.6%</td></tr>
-<tr><th scope="row">cake_db</th><td><i style="--value:16.4%"></i></td><td>0.826 s</td><td>16.4%</td></tr>
-<tr><th scope="row">other</th><td><i style="--value:14.0%"></i></td><td>0.703 s</td><td>14.0%</td></tr>
-<tr><th scope="row">cake_orm</th><td><i style="--value:6.1%"></i></td><td>0.309 s</td><td>6.1%</td></tr>
-<tr><th scope="row">cake_fixtures</th><td><i style="--value:5.2%"></i></td><td>0.262 s</td><td>5.2%</td></tr>
+          <div class="breakdown"><p class="scope"><span aria-hidden="true">❯</span> 1419 cases | 8.182 s | runner exit 0</p>
+          <table aria-label="CakePHP layer, time and share of run"><tbody><tr><th scope="row">other</th><td><i style="--value:37.2%"></i></td><td>3.042 s</td><td>37.2%</td></tr>
+<tr><th scope="row">sleep</th><td><i style="--value:24.4%"></i></td><td>2.000 s</td><td>24.4%</td></tr>
+<tr><th scope="row">cake_db</th><td><i style="--value:11.3%"></i></td><td>0.927 s</td><td>11.3%</td></tr>
+<tr><th scope="row">pdo</th><td><i style="--value:10.4%"></i></td><td>0.848 s</td><td>10.4%</td></tr>
+<tr><th scope="row">cake_orm</th><td><i style="--value:4.6%"></i></td><td>0.380 s</td><td>4.6%</td></tr>
+<tr><th scope="row">cake_fixtures</th><td><i style="--value:3.8%"></i></td><td>0.315 s</td><td>3.8%</td></tr>
 </tbody></table></div>
-          <div class="finding"><p class="signal">sleep · 2.000s</p><h3>A wait worth keeping?</h3><p><code>testExpiry</code> waits for a cache entry to expire. That’s 39.7% of this ORM and cache run. Removing the wait without controlling the clock would change the test.</p><code class="file">ArrayEngineTest.php:100</code></div>
+          <div class="finding"><p class="signal">sleep · 2.000s</p><h3>A wait worth keeping?</h3><p><code>testExpiry</code> waits for a cache entry to expire. That’s 24.4% of this ORM and cache run. Dawdle advises an injectable delay; removing the wait without controlling the clock would change the test.</p><code class="file">ArrayEngineTest.php:100</code></div>
         </article>
 
       </div>
-      <div class="notes"><p>Top six layers from each profile. Times include test setup and teardown. Layers sum exactly to the case time in a report.</p><details><summary>About these runs</summary><p>These are formatted excerpts from real CLI reports recorded before <code>dawdle/2</code>. Each bar shows a layer’s share of time inside the selected test cases. “Other” includes application code and work outside the tracked layers. Highlights can overlap; they aren’t estimates of time saved. In <code>dawdle/2</code>, findings are aggregated over the whole suite and some of these kinds changed.</p></details></div>
+      <div class="notes"><p>Top six layers from each profile. Times include test setup and teardown. Layers sum exactly to the case time in a report; time outside cases is reported separately.</p><details><summary>About these runs</summary><p>These are formatted excerpts from real <code>dawdle/2</code> reports, one serial run each on PHP 8.4 with pre-release builds of 0.3.1. Each bar shows a layer’s share of time inside the selected test cases. “Other” includes application code and work outside the tracked layers. Highlights can overlap; they aren’t estimates of time saved.</p></details></div>
       <div class="signals">
         <div>
           <h3>What should we fix first?</h3>
@@ -193,7 +193,7 @@
 
 Profile the suite serially, with our usual filters, and save the report: vendor/bin/dawdle --out dawdle.json vendor/bin/phpunit (or vendor/bin/pest, php artisan test). Keep all data local.
 
-Require schema dawdle/2 and runner_exit 0. Check partial, totals.invalid_tests and totals.clipped_tests. findings come right after totals, ranked by suite time: read the first ten (jq '.findings[:10]' dawdle.json, or the top of the file). Each has a kind, a site, exposed_ns summed over the suite, cases, files and advice. Start from the first one, confirm its cause in the code, and check the advice still fits our tests before you follow it. Never sum findings: exposed_ns is time at stake, not a guaranteed saving.
+Require schema dawdle/2 and runner_exit 0. Check partial, totals.invalid_tests and totals.clipped_tests. After totals come outside (when present: time outside test cases, such as bootstrap) and excluded, then findings, ranked by suite time: read the first ten (jq '.findings[:10]' dawdle.json, or the top of the file). Each has a kind, a site, exposed_ns summed over the suite, cases, files and advice. Start from the first one, confirm its cause in the code, and check the advice still fits our tests before you follow it. Never sum findings: exposed_ns is time at stake, not a guaranteed saving.
 
 Time several full runs WITHOUT Dawdle. Make one change and repeat WITHOUT profiling. Preserve cases, assertions and isolation. Report medians and counts before and after.</p>
       </details>
@@ -238,7 +238,7 @@ Time several full runs WITHOUT Dawdle. Make one change and repeat WITHOUT profil
         <h3>Tested with</h3>
         <ul><li>PHPUnit 9.6, 11.5, 12.5</li><li>Pest 3.8, 4.7</li><li>ParaTest</li><li>Laravel 12, 13 / Eloquent</li><li>Symfony 6.4, 7.4</li><li>Doctrine ORM 2.20, 3.8 / DBAL 4.6</li><li>CakePHP 5.4</li><li>Mockery</li></ul>
         <p>Verified in CI on Linux x86-64 with PHP 8.2–8.6, Linux ARM64 and macOS Apple Silicon with PHP 8.4. Dawdle supports ParaTest, <code>--parallel</code> (Pest 3.8 / 4.7, Laravel 12 / 13) and explicit PHPUnit <code>--process-isolation</code>. Every test process, serial runs included, writes its cases to a private local spool as they end. Summed case times can exceed elapsed time.</p>
-        <p>Measured overhead with the report enabled: <strong>+6.43%</strong> on Laravel.io (77 cases), <strong>+15.18%</strong> on Spatie Activitylog (149 cases) and <strong>+114.83%</strong> on 1,500 very short synthetic cases. <a href="https://github.com/e-aleixandre/dawdle/blob/main/bench/README.md">Method and raw data</a>. Measurements of specific workloads, not a guarantee.</p>
+        <p>Measured overhead with the report enabled: <strong>+6.95%</strong> on Laravel.io (77 cases), <strong>+14.77%</strong> on Spatie Activitylog (149 cases) and <strong>+96.38%</strong> on 1,500 very short synthetic cases. <a href="https://github.com/e-aleixandre/dawdle/blob/main/bench/README.md">Method and raw data</a>. Measurements of specific workloads, not a guarantee.</p>
       </div>
     </section>
     <section class="wrap pipeline" aria-labelledby="pipeline-heading">
@@ -262,12 +262,12 @@ Time several full runs WITHOUT Dawdle. Make one change and repeat WITHOUT profil
     <section id="release" class="release"><div class="wrap">
       <img alt="" src="assets/dawdle-siesta-mark-dark.svg" width="320" height="320" loading="lazy">
       <div>
-        <p class="eyebrow">v0.3.0 · MIT license</p>
+        <p class="eyebrow">v0.3.1 · MIT license</p>
         <h2>Install with Composer</h2>
         <code class="install">composer require --dev dawdle/dawdle</code>
         <p class="requirements">Linux (x86-64 or ARM64) or macOS (Apple Silicon). Use 64-bit PHP CLI 8.2–8.6 (ZTS only on 8.6). Profiling builds a local extension with <code>cc</code> and matching <code>php-config</code>.</p>
         <p><a href="https://github.com/e-aleixandre/dawdle#first-run">Follow the setup guide</a> or <a href="#agents">get the agent prompt</a>.</p>
-        <p><a href="https://github.com/e-aleixandre/dawdle">GitHub</a> · <a href="https://packagist.org/packages/dawdle/dawdle">Packagist</a> · <a href="https://github.com/e-aleixandre/dawdle/releases/tag/v0.3.0">Release notes</a></p>
+        <p><a href="https://github.com/e-aleixandre/dawdle">GitHub</a> · <a href="https://packagist.org/packages/dawdle/dawdle">Packagist</a> · <a href="https://github.com/e-aleixandre/dawdle/releases/tag/v0.3.1">Release notes</a></p>
       </div>
     </div></section>
   </main>
