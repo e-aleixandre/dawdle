@@ -1,6 +1,6 @@
 # Merge CI shards
 
-Give `dawdle merge` two or more local [`dawdle/1` reports](report.md) for
+Give `dawdle merge` two or more local [`dawdle/2` reports](report.md#two-levels) for
 **different parts of one run**. Use `diff`, not `merge`, for two revisions.
 No test runner, compiler, extension or network access is needed in the final
 job. Choose the PHP CLI with `PHP_BINARY` if necessary.
@@ -12,7 +12,7 @@ vendor/bin/dawdle merge --format=json --rebalance=4 shard-*.json
 vendor/bin/dawdle diff previous-suite.json suite.json
 ```
 
-The default `--format human` shows the slowest shard and a proposed split.
+The default `--format human` shows the slowest shard, a proposed split and the suite's top findings.
 `--format json` writes just the aggregate to stdout. Either form accepts
 `--out PATH` for a **new** local JSON file. Use `--` before names starting
 with `-`. A successful merge exits 0, even for reports of failed tests.
@@ -26,10 +26,9 @@ the median 7 and the imbalance **2.00×** (max / mean). Speeding up the
 three-second shard alone won't shorten that wait. Start with the slowest
 shard's own report.
 
-The aggregate is still `dawdle/1`. `runner_ns` is the maximum input
+The aggregate is a `dawdle/2` report; shards from `dawdle/1` are rejected. `runner_ns` is the maximum input
 `runner_ns`, **not** a measurement of pipeline elapsed time. It does not
 include queueing, staggered starts or steps outside the runner commands.
-Each shard's `outside` block stays in its own report; the aggregate has none.
 `pipeline` adds:
 
 - `units`, `sum_runner_ns`, `critical_path_ns` (the maximum), `mean_unit_ns`,
@@ -59,10 +58,9 @@ before moving a file. Then measure again without the profiler.
 
 Use the same working directory layout and disjoint selections. Identical
 relative paths are combined into one file; repeated inputs count repeatedly.
-The aggregate sums case metrics and takes maxima for peaks. As with workers,
-case indices include exclusions and are offset in input order. The global top
-ten per signal and ten slowest cases come from each input's bounded lists.
-The first ten exclusions are retained. No new cross-process signal is inferred.
+The aggregate sums case metrics and takes maxima for peaks. The `outside` blocks of the shards are summed too, as for workers (it can exceed `runner_ns`), keeping the site and packages of the slowest wait. `frameworks` is recomputed from the merged events. As with workers,
+case indices include exclusions and are offset in input order. The ten slowest cases come from each input's bounded lists.
+The first ten exclusions are retained.
 
 Check `warnings` before comparing. Different PHP versions produce `php: "mixed"`.
 Different thresholds use the largest `min_ms` and discard weaker findings;
@@ -73,3 +71,24 @@ The merged report carries `partial` and the summed `incomplete_processes`. `merg
 references and balances as `diff` and also requires balanced `layers_ns`
 for each file. Use trusted reports and non-sensitive
 filenames: a merged artifact still contains project paths and test names.
+
+## Findings in a merged report
+
+Findings are re-aggregated, not concatenated. Findings with the same kind and
+location in several shards become one: `exposed_ns` and `cases` are summed, the
+three heaviest examples are kept with their case indices offset like the other
+indices, and the counters that sum (`calls`, `retry_sleep_ns` and similar) are
+added, with peaks taken as maxima. `advice` is written again for the merged
+report.
+
+- **`files` is summed across shards.** A shard report does not list the files of a
+  finding, so a file split across shards counts once per shard. Read it as an upper bound
+  when files are shared between inputs.
+- **Layer hotspots are recomputed** from the merged totals and files, not
+  added: a layer can become (or stop being) a hotspot once all shards are combined.
+- **The highest `min_ms` applies** to the merged totals. Each shard already dropped the findings
+  below its own `min_ms`, so a cause that was just below the threshold in every
+  shard is missing even if its sum would pass. Use the same `--min-ms` (or zero) on every shard
+  when you merge.
+- The terminal summary ends with the same `Investigate` list as a single run. A
+  `repeated_reads` with ten or more identical SELECTs keeps its always-reported rule.

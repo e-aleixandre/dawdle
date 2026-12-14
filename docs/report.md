@@ -1,31 +1,47 @@
 # Dawdle report
 
-When profiling, `--format json` writes a single `dawdle/1` document to stdout. `--out` saves the same document. Treat fields as additive within this schema. Check the runner exit status and whether any cases were excluded before drawing conclusions. The CLI and JSON are the public interface; the native trace formats are internal.
+When profiling, `--format json` writes a single `dawdle/2` document to stdout. `--out` saves the same document. Treat fields as additive within this schema. Check the runner exit status and whether any cases were excluded before drawing conclusions. The CLI and JSON are the public interface; the native trace formats are internal.
 
-To aggregate CI shards into another `dawdle/1` report, use [`dawdle merge`](merge.md). To compare two saved reports without the native module, use [`dawdle diff`](diff.md). Its output has a separate schema, `dawdle-diff/1`.
+`dawdle/2` replaces `dawdle/1`: the `signals` object is gone and `findings` takes its place (see [what changed](#from-dawdle1)). Reports of one schema are never read as the other: `merge` and `diff` accept `dawdle/2` only.
 
-## JSON contract
+To aggregate CI shards into another `dawdle/2` report, use [`dawdle merge`](merge.md). To compare two saved reports without the native module, use [`dawdle diff`](diff.md). Its output has a separate schema, `dawdle-diff/2`.
+
+## Two levels
+
+1. **Where the time went** (measurement): `totals`, `files`, `slowest`, `excluded`, `outside`, `workers`, `partial` and `frameworks`. Exclusive layers sum exactly to `wall_ns`. Start here to see what the suite spends time on.
+2. **What to investigate** (`findings`): one entry per cause, aggregated over the whole suite. Each says where to look and what to try. Start here to decide what to change.
 
 ```json
 {
-  "schema": "dawdle/1",
+  "schema": "dawdle/2",
   "php": "8.3.6",
   "runner_exit": 0,
-  "runner_ns": 38000000,
+  "runner_ns": 38000000000,
   "min_ms": 10.0,
   "scope": "TestCase::run in the serial runner process",
   "partial": false,
   "incomplete_processes": 0,
-  "totals": { "tests": 1, "invalid_tests": 0, "wall_ns": 20000000, "...": "other metrics" },
-  "excluded": [],
-  "slowest": [{ "file": "tests/FooTest.php", "method": "testFoo", "case_index": 1, "wall_ns": 20000000 }],
+  "frameworks": ["laravel"],
+  "totals": { "tests": 120, "invalid_tests": 0, "wall_ns": 30000000000, "...": "other metrics" },
   "files": { "tests/FooTest.php": { "...": "metrics of that file" } },
-  "signals": { "sleep": [ { "file": "...", "method": "...", "case_index": 1, "exposed_ns": 12000000 } ] }
+  "slowest": [{ "file": "tests/FooTest.php", "method": "testFoo", "case_index": 1, "wall_ns": 900000000 }],
+  "excluded": [],
+  "findings": [
+    {
+      "kind": "password_hashing", "scope": "factory", "site": "database/factories/UserFactory.php:31",
+      "packages": ["laravel/framework"],
+      "exposed_ns": 2300000000, "cases": 118, "files": 14,
+      "framework": "laravel",
+      "advice": "Use the lowest hashing cost in tests: ...",
+      "examples": [{ "file": "tests/FooTest.php", "method": "testFoo", "case_index": 1, "exposed_ns": 21000000 }]
+    }
+  ]
 }
 ```
 
 - `runner_exit` is the test command's status. `runner_ns` measures the entire command, including bootstrap and teardown, not the module build.
-- `min_ms`: inclusive minimum for **all** signals (default 10). Zero includes any positive exposure. `signals` and `files` are objects even when empty.
+- `min_ms`: inclusive minimum **suite-wide exposure per finding** (default 10). Zero includes any positive exposure. `findings` and `files` are lists/objects even when empty. See [Findings](#findings).
+- `frameworks`: frameworks and libraries whose hooks fired anywhere in the run, from `laravel`, `symfony`, `doctrine`, `foundry` and `cakephp`. It describes the run; it is not a version check.
 - `totals.tests` counts valid observed invocations of `TestCase::run`, not
   declared tests or passing tests. Add `totals.invalid_tests` (excluded
   invocations) for the full observed count. A case marked skipped or incomplete
@@ -35,8 +51,8 @@ To aggregate CI shards into another `dawdle/1` report, use [`dawdle merge`](merg
   summary. Zero invalid cases does not establish full coverage. To investigate
   a mismatch, check the runner's skip reasons (`--display-skipped` on PHPUnit
   10+) and individual JUnit `<testcase>` nodes rather than summing nested suites.
-- `excluded` contains the first ten as `case_index`, `file`, `method` and `reason` (`fiber`, `stack`, `depth`, `aborted` or `process_isolation`). Excluded cases contribute no timing or signal data. With no valid cases, totals contain only the basic counts, wall time and empty layers; Dawdle still writes the report but exits with the runner's failure status, or 2 if the runner succeeded. A case that calls `exit()` or ends in a fatal error is excluded as `aborted`.
-- `partial` is `true` when `incomplete_processes` test processes stopped before finishing, for example after a CI timeout (`SIGTERM`), the OOM killer (`SIGKILL`) or Ctrl-C. The report keeps every case those processes completed; the case running at the stop is missing. Dawdle writes the report and exits with the runner's status, or 2 if the runner still succeeded (a coordinator can hide a dead worker). With `pcntl` in the PHP running Dawdle (Dawdle loads a shared `pcntl` module itself), a `SIGTERM` or `SIGINT` sent only to the controller is forwarded to the runner, and a signal sent to the whole process group (CI cancellation, Ctrl-C) no longer stops Dawdle before it writes the report. Without any completed case there is no report. A malformed trace is an error, not a partial report.
+- `excluded` contains the first ten as `case_index`, `file`, `method` and `reason` (`fiber`, `stack`, `depth`, `aborted` or `process_isolation`). Excluded cases contribute no timing or findings. With no valid cases, totals contain only the basic counts, wall time and empty layers; Dawdle still writes the report but exits with the runner's failure status, or 2 if the runner succeeded. A case that calls `exit()` or ends in a fatal error is excluded as `aborted`, and the process stopped early, so the report is also `partial`.
+- `partial` is `true` when `incomplete_processes` test processes stopped before finishing, for example after a CI timeout (`SIGTERM`), the OOM killer (`SIGKILL`), Ctrl-C, or an `exit()` or fatal error inside a test. The report keeps every case those processes completed; the case running at the stop is missing or excluded as `aborted`. Dawdle writes the report and exits with the runner's status, or 2 if the runner still succeeded (a coordinator can hide a dead worker). With `pcntl` in the PHP running Dawdle (Dawdle loads a shared `pcntl` module itself), a `SIGTERM` or `SIGINT` sent only to the controller is forwarded to the runner, and a signal sent to the whole process group (CI cancellation, Ctrl-C) no longer stops Dawdle before it writes the report. Without any completed case there is no report. A malformed trace is an error, not a partial report.
 - `slowest` lists up to ten valid cases by `wall_ns` descending. Indices are 1-based in trace order **including exclusions**, so repeated invocations remain distinguishable without exporting dataset values.
 - `scope`: by default, `TestCase::run` in one serial runner. For `php artisan test`, this is the PHPUnit or Pest child, not Artisan. `runner_ns` and `runner_exit` still describe the entire Artisan command.
 - `files`: keyed by path relative to the working directory (using `../` for external paths), sorted by `wall_ns` descending.
@@ -45,7 +61,7 @@ To aggregate CI shards into another `dawdle/1` report, use [`dawdle merge`](merg
   - `tests`, `wall_ns`, `setup_ns`, `http_ns`, `clipped_tests`, `pest_tests`, `db_without_pdo_tests` (database-layer activity without observed PDO statements)
   - `layers_ns`: exclusive ns per layer (`managed`, `orm`, `pdo`, `kernel`,
     `hasher`, `sleep`, `process`, `gc`, `profiler`, `factory`, `mockery`, `setup`, `body`, `teardown`, `request`, `other`, ...).
-    Layers sum exactly to `wall_ns`.
+    Layers sum exactly to `wall_ns`. Layer time is not repeated as a finding unless something specific explains it or no finding does (see `hotspot`).
   - `events`: per event `calls` and `inclusive_ns`. Inclusive times overlap and
     must not be added together.
   - SQL: `sql_ops`, `sql_template_calls`, `sql_distinct_per_case_sum`,
@@ -86,12 +102,12 @@ are needed.
   processes; it can exceed `runner_ns`. The exclusive layers still sum exactly
   to `wall_ns`. Peak memory is the largest observed peak, not combined RSS.
 - `case_index` follows trace order within a worker, offset by all preceding
-  traces (filename order), not a global timeline. File totals and fixture
-  patterns are combined; warm-up exclusions and memory series stay process-local.
+  traces (filename order), not a global timeline. File totals and findings
+  are combined across processes; warm-up exclusions and memory series stay process-local.
 - Every test process, serial or not, opens a private file (`0600`) on its
   first case under `DAWDLE_SPOOL_DIR` (`0700`) and appends each case when it
-  ends. A process that stops early leaves a trace without footer: its completed
-  cases count and the report is `partial`. Missing headers, malformed records
+  ends. A process that stops early, or ends a case with `exit()`, leaves a trace
+  that never completes: its completed cases count and the report is `partial`. Missing headers, malformed records
   or no observed workers mean **no report**. The CLI removes the spool and
   temporary ini on exit, including runner failures; killing the controller
   forcibly can leave files in `TMPDIR`.
@@ -127,7 +143,8 @@ and drops the waiting parent.
 "outside": { "wall_ns": 44310000000, "before_first_ns": 44250000000, "between_ns": 40000000,
   "after_last_ns": 20000000, "layers_ns": { "process": 44100000000, "...": 0 },
   "events": { "Wait": { "calls": 1, "inclusive_ns": 44100000000 } }, "sql_ops": 0, "spawns": 1,
-  "max_wait_ns": 44100000000, "max_wait_site": "tests/bootstrap.php:12" }
+  "max_wait_ns": 44100000000, "max_wait_site": "tests/bootstrap.php:12",
+  "max_wait_packages": ["symfony/process"] }
 ```
 
 - `wall_ns` runs from module startup to request shutdown, minus valid and
@@ -141,76 +158,154 @@ and drops the waiting parent.
 - `sql_ops` counts PDO executions and direct statements. `spawns` counts
   `proc_open` and synchronous commands. `max_wait_ns` is the longest outermost
   process wait (`proc_close`, `pcntl_waitpid`, Symfony `Process::wait` or a
-  synchronous command); `max_wait_site`, when known, its first non-vendor
-  caller. No command, argument or SQL is recorded.
+  synchronous command). `max_wait_site`, when known, is the first
+  application caller of that wait, and `max_wait_packages` the Composer
+  packages between the wait and that caller, innermost first (as `site` and
+  `packages` in [findings](#location)). No command, argument or SQL is recorded.
 - With workers, `outside` **sums** the processes that ran cases, valid or
   excluded, including each isolated child's bootstrap, and keeps the site of
   the slowest wait. It can exceed `runner_ns`. A coordinator, or an isolation
   parent that hands every case off, contributes nothing; its waiting time
-  during a handoff is never counted. `dawdle merge` does not combine it.
+  during a handoff is never counted. [`dawdle merge`](merge.md) sums it
+  across shards in the same way.
 - The terminal shows the phases and the three largest layers when `outside`
   is at least 1 s and 10% of observed time (outside plus cases).
 
-### Signals
+## Findings
 
-Signal kinds and layers are additive within `dawdle/1`. Older reports may
-lack them. A missing signal does not imply that the operation never occurred.
-If using a manually built module via `DAWDLE_SO`, rebuild it with the matching
-sources after upgrading.
+`findings` answers "what should I look at first?". Dawdle groups what it saw in every case into causes, adds them up over the **whole suite** and ranks them.
 
-Each kind maps to a list of at most 10 entries, ordered by `exposed_ns`
-descending (ties keep trace order). Entries have `file`, `method`, `case_index`
-(1-based, in trace order) and `exposed_ns`, plus kind-specific fields:
+A finding has one `kind` and a location. Cases that share both are one finding, however many cases or files they come from: 118 cases that hash a password at the same factory line are one `password_hashing` finding, not 118 entries.
 
-| Kind | Exposed time | Extra fields |
-| --- | --- | --- |
-| `growing_managed_set` | scan time of a steadily growing set | `scans`, `visits` |
-| `sleep` | sleep layer | `pattern` (`fixed`, `polling` or `http_retry`; more values may be added), `calls`, `max_sleep_ns`, `spawns_in_case`, `first_site`, `recommendation` |
-| `wait_or_spawn` | process layer | `spawns`, `first_site` |
-| `gc`, `gc_thrashing` | GC layer | `gc_calls`, `gc_collected`, `collected_per_call`, `thrashing`, `peak_mem_bytes` |
-| `memory_retention` | affected case wall time or sum of eligible case times in a file | `scope`, `retained_bytes`, `peak_mem_bytes`, `cases` (file only) |
-| `over_booted_test` | kernel, Laravel app and database reset layers | `boots`, `database_reset_ns`, `requests`, `sql_ops` |
-| `kernel_reboot_churn` | kernel and Laravel app layers | `kernel_inits`, `app_refreshes`, `requests` |
-| `heavy_identity_map` | managed time in the costliest run of heavy revisits | `scans`, `peak_visits`, `revisit_pct` |
-| `repeated_fixture_world` | combined scenario setup time | `phase`, `shared_cases`, `processes`, `setup_sql_ops`, `setup_flushes`, `has_subprocesses` |
-| `destructive_db_reset` | PDO time of manual DDL and truncation attempts | `ddl_ops`, `truncate_ops`, `has_subprocesses`, `first_site`, `recommendation` |
-| `sql_lock_or_stall` | time in stalled PDO operations | `max_sql_op_ns`, `stalled_ops`, `total_sql_ops`, `first_site` |
-| `profiler_in_test` | profiler layer | `collectors`, `calls`, `recommendation` |
-| `repeated_sql` | all PDO time, when one exact template occurs 10+ times | `peak_template_count` |
-| `request_repeated_reads`, `body_repeated_reads` | all PDO time in the matching scope, when one SELECT template occurs 5+ times | `scope` (`request` or `body`), `peak_select_count`, `sql_ops`, `first_site` (if known) |
-| `lazy_loading` | inclusive time resolving Eloquent relations and initializing Doctrine collections or proxies | `calls`, `first_site` (if known) |
-| `kernel`, `eloquent`, `mockery`, `prophecy`, `faker`, `cake_orm` | the layer | |
-| `hashing` | hasher layer | `first_nonfactory_hash_site` (if known) |
-| `outbound_http` | observed transport, including multi-cURL waits and retry back-off | `calls`, `nested_sleep_ns`, `multi_wait_ns`, `retry_sleeps`, `retry_sleep_ns`, `first_site` (if known) |
-| `redis` | inclusive client operations | `calls`, `nested_sleep_ns`, `flush_or_keys_ops`, `first_site` (if known) |
-| `crypto_kdf`, `mailer`, `blade`, `bus`, `filesystem_scan` | inclusive boundary time | `calls`, `nested_sleep_ns`, `first_site` (if known) |
-| `fixtures` | largest inclusive fixture event | |
-| `laravel_boot`, `database_reset` | largest inclusive event | `database_reset`: `events` |
-| `factory`, `cake_fixtures` | inclusive event time | |
-| `factory_hash` | factory hashing | `first_site` (if known) |
-| `factory_repeated_reads` | all factory PDO time, when 5+ selects of a template | `peak_select_count`, `factory_sql_ops` |
-| `factory_cascade` | inclusive time of roots with children, when the case has 2+ nested calls | `top_level`, `nested`, `calls`, `max_depth`, `by_class` |
+```json
+{ "kind": "sleep", "pattern": "http_retry", "site": "app/Services/Mailer.php:42",
+  "packages": ["aws/aws-sdk-php"], "exposed_ns": 1840000000, "cases": 6, "files": 2,
+  "calls": 21, "max_sleep_ns": 400000000, "framework": "laravel", "advice": "...",
+  "examples": [{ "file": "tests/MailTest.php", "method": "testSend", "case_index": 14,
+    "exposed_ns": 410000000, "calls": 4, "max_sleep_ns": 400000000, "spawns_in_case": 0 }] }
+```
+
+- **Identity:** `kind` plus the location fields present: `layer`, `pattern`, `scope`, `site`, `packages`, `file`, `factory` and `collectors`. [`diff`](diff.md) and [`merge`](merge.md) match findings by exactly these.
+- **`exposed_ns`:** the time at stake, **summed over every case that contributed**, with no per-case threshold. Fifty cases that each lose 5 ms are a 250 ms finding. Each kind defines what it counts (see [the table](#kinds)).
+- **`cases`, `files`:** how many cases and distinct files contributed. Use them to tell one slow test from a cause spread across the suite. Hotspots on a whole layer have `files` but no `cases`.
+- **`examples`:** up to three contributing cases, by exposure, descending. Each has `file`, `method`, `case_index` (1-based, in trace order including exclusions), its own `exposed_ns` and the kind's extra evidence for that case. Dataset values are never recorded.
+- **`framework`:** `laravel`, `symfony`, `doctrine`, `foundry` or `generic`: the one the finding's own cases use, not just the one the suite has. It picks the wording of `advice`.
+- **`advice`:** a next step, concrete for that framework. See [Advice](#advice).
+- Findings are ordered by `exposed_ns` descending, then `cases` descending. Findings overlap: **never add them up as savings**.
+- Counters that add up across cases are also on the finding itself: `calls`, `retry_sleep_ns`, `nested_sleep_ns` and `stalled_ops` are sums; `peak_select_count`, `max_sql_op_ns` and `max_sleep_ns` are maxima; `has_subprocesses` is true if any case had one. All other per-case evidence (such as `scans` or `ddl_ops`) is in `examples`.
+
+### `--min-ms`
+
+`--min-ms` is the minimum **suite-wide** exposure of a finding, not of a case. Default 10 ms; zero keeps any positive exposure. It changes which findings are listed, never what is collected, `totals` or `files`.
+
+One exception: **`repeated_reads` is always reported when one identical SELECT ran at least 10 times in one scope** (`peak_select_count >= 10`), whatever its time. N+1 queries are cheap on a local database and costly on a real one. Between 5 and 9 repeats it is reported only if its exposure reaches `--min-ms`; below 5 it is not tracked.
+
+### Location
+
+`site` and `packages` say where a call came from, without vendor paths:
+
+- `site`: `file:line` of the first **application** frame that led to the call, within 64 frames, skipping eval and generated Doctrine proxy paths. It is relative to the working directory. Absent when no application frame is found.
+- `packages`: the Composer packages (`vendor/name`) the call went through between the call and that application frame, innermost first, without repeats. For `Http::get()` in your code, `packages` could be `["guzzlehttp/guzzle", "laravel/framework"]`: the request goes through Guzzle, inside Laravel's client, called from `site`. Only package names are recorded: never vendor paths, files or lines. Absent when the call came straight from application code.
+
+The first call of the case supplies `site` and `packages`; it is not necessarily the slowest call.
+
+### Kinds
+
+Layer time is already in [Level 1](#two-levels). A finding exists only for a diagnosis, or for a place that Level 1 cannot show. Exposure is in ns, summed over cases. Kinds and extra fields are additive within `dawdle/2`; ignore kinds you do not know.
+
+| Kind | Location | Exposed time | Evidence |
+| --- | --- | --- | --- |
+| `sleep` | `pattern` (`fixed`, `polling` or `http_retry`; more may be added), `site`, `packages` | sleep layer | `calls`, `max_sleep_ns`; example: `spawns_in_case` |
+| `outbound_http` | `site`, `packages` | observed transport, including multi-cURL waits and retry back-off | `calls`, `nested_sleep_ns`, `retry_sleep_ns`; example: `multi_wait_ns`, `retry_sleeps` |
+| `slow_sql` | `site`, `packages` | PDO operations of at least 250 ms | `max_sql_op_ns`, `stalled_ops`; example: `total_sql_ops` |
+| `repeated_reads` | `scope` (`request`, `body` or `factory`), `site`, `packages` | all PDO time in that scope, when one SELECT repeats 5+ times | `peak_select_count`; example: `sql_ops` |
+| `lazy_loading` | `site`, `packages` | inclusive time resolving Eloquent relations and initializing Doctrine collections or proxies | `calls` |
+| `factory_cascade` | `factory` (root class) | inclusive time of roots with children, when a case has 2+ nested calls | example: `top_level`, `nested`, `calls`, `max_depth`, `by_class` |
+| `password_hashing` | `scope` (`app` or `factory`), `site`, `packages` | hasher layer; `factory` is native `password_hash` inside factory frames | |
+| `destructive_db_reset` | `site`, `packages` | PDO time of manual DDL and truncation attempts | `has_subprocesses`; example: `ddl_ops`, `truncate_ops` |
+| `growing_managed_set` | `file` | scan time of a steadily growing set | example: `scans`, `visits` |
+| `heavy_identity_map` | `file` | managed time in the costliest run of heavy revisits | example: `scans`, `peak_visits`, `revisit_pct` |
+| `repeated_fixture_world` | `file` | combined scenario setup time; `cases` counts the sharing cases | `has_subprocesses`; example: `phase`, `shared_cases`, `processes`, `setup_sql_ops`, `setup_flushes` |
+| `over_booted_test` | none: one per suite | kernel, Laravel app and database reset layers | example: `boots`, `database_reset_ns`, `requests`, `sql_ops` |
+| `kernel_reboot_churn` | none: one per suite | kernel and Laravel app layers | example: `kernel_inits`, `app_refreshes`, `requests` |
+| `profiler_in_test` | `collectors` | profiler layer | example: `calls` |
+| `gc_thrashing` | none: one per suite | GC layer | example: `gc_calls`, `gc_collected`, `collected_per_call`, `peak_mem_bytes` |
+| `memory_retention` | `file` | wall time of the affected case, or sum of eligible case times when the file as a whole qualifies | example: `retained_over` (`case` or `file`), `retained_bytes`, `peak_mem_bytes` |
+| `hotspot` | `layer`, and `site`, `packages` for a located call | see below | `calls`, `nested_sleep_ns` (located calls); `top_files` (layers) |
+
+Notes by kind:
+
+- `sleep`: see [Runtime and waits](#runtime-and-waits) for `pattern`. A pattern is part of the identity: fixed and polling sleeps at the same site are separate findings.
+- `repeated_reads` with `scope` `request` or `body` is a possible application N+1 (see [ORM and factories](#orm-and-factories)); `factory` is a repeated read inside factories and does not prove N+1.
+- `memory_retention` ranks and filters by **time**, not bytes, like every finding.
+
+### `hotspot`
+
+A `hotspot` names where time went when no diagnosis explains it. Two forms:
+
+- **A located call.** Boundary calls (`redis`, `crypto_kdf`, `mailer`, `blade`, `bus`, `filesystem_scan`) and child process waits and spawns (`process`) are grouped by `layer`, `site` and `packages`. Exposure is the inclusive time of the calls, so it can include time that also appears under `sleep` or `outbound_http` (`nested_sleep_ns`; see [Infrastructure boundaries](#infrastructure-boundaries)). Evidence: `calls` and `nested_sleep_ns` on the finding; `flush_or_keys_ops` (`redis`) or `spawns` (`process`) in the examples. Like any finding, they appear only when their suite-wide total passes `--min-ms`; the `site` is absent when no application frame was found.
+- **A layer.** A layer (`layer`, no `site`) becomes a hotspot when all hold: it takes at least **10% of case time**; it reaches `--min-ms`; and the findings that belong to that layer explain **less than half** of it. `exposed_ns` is the layer's total, `files` the files with time in it, and `top_files` the three with most (`file`, `layer_ns`, `tests`). `advice` starts with **"No specific cause found."** followed by where to start for that layer. The layer hotspot is recomputed when [reports are merged](merge.md).
+
+A located hotspot counts as an explanation for its layer, so a heavy `redis` site does not also produce a layer hotspot of the same size.
+
+### Advice
+
+`advice` is chosen by the framework **the finding's cases actually use**, from the hooks that fired in those cases, not from the project's `composer.json`. A suite with Laravel and Symfony code gets Laravel advice for the finding whose cases ran Laravel. If no framework is recognized, the advice is generic.
+
+| Finding | Laravel | Symfony / Doctrine / Foundry | Generic |
+| --- | --- | --- | --- |
+| `password_hashing` | `BCRYPT_ROUNDS=4` in `phpunit.xml` (factory scope: hash once with `static::$password ??=`) | `when@test` in `security.yaml`, `algorithm: auto`, `cost: 4`, `time_cost: 3`, `memory_cost: 10` | lowest cost in the test environment |
+| `repeated_reads`, `lazy_loading` | eager loading with `with()` / `load()`; `Model::preventLazyLoading()` | `JOIN FETCH` or `addSelect` | load items in one query |
+| `factory_cascade` | `for()` or `recycle()` | pass created objects, or build once in a Foundry Story | create shared rows once |
+| `destructive_db_reset` | `RefreshDatabase` | `dama/doctrine-test-bundle`; Foundry `ResetDatabase` | roll back a transaction per test |
+| `sleep` (fixed, no library) | `Sleep::fake()` | `MockClock` through `ClockInterface` | inject a clock or sleeper |
+| `outbound_http` | `Http::fake()` | `MockHttpClient` | Guzzle `MockHandler`, or stub the transport |
+| `profiler_in_test` | do not enable the query log | `framework.profiler.collect: false`; DBAL logging off | |
+
+Advice is guidance, not a prescription. A `sleep` inside a library, or `outbound_http` through a package, names the package that owns the call, because the fix is usually to configure or replace that client. The client for `outbound_http` comes from `packages`, not from the framework. Child processes, polling and retry back-off have their own advice: check the failing request or the condition being waited for first.
+
+### From `dawdle/1`
+
+`dawdle/1` listed up to ten entries per case-level signal kind, several of them for time that Level 1 already shows. In `dawdle/2`:
+
+| `dawdle/1` | `dawdle/2` |
+| --- | --- |
+| `signals.<kind>` lists, top 10 per kind | `findings`, aggregated by kind and location; no truncation |
+| `first_site`, `first_nonfactory_hash_site` | `site`, plus `packages` |
+| `recommendation` | `advice` |
+| `sql_lock_or_stall` | `slow_sql` |
+| `request_repeated_reads`, `body_repeated_reads`, `factory_repeated_reads` | `repeated_reads` with `scope` |
+| `repeated_sql` | removed: identical statements are `repeated_reads`; other repeats were noise |
+| `hashing`, `factory_hash` | `password_hashing` with `scope` `app` or `factory` |
+| `gc`, `gc_thrashing` | `gc_thrashing`; plain GC time is only the layer |
+| `wait_or_spawn`, `redis`, `crypto_kdf`, `mailer`, `blade`, `bus`, `filesystem_scan` | `hotspot` with that `layer` and the call's `site` |
+| `kernel`, `eloquent`, `faker`, `mockery`, `prophecy`, `cake_orm`, `cake_fixtures`, `fixtures`, `factory`, `laravel_boot`, `database_reset` | removed: they only repeated a layer; a layer holding 10% of case time and unexplained is a layer `hotspot` |
+| `memory_retention.scope` | `retained_over` in the examples |
+| `sleep.first_site` | `site`, `packages` |
+
+Per-case thresholds are gone with the lists: a case no longer needs `min_ms` on its own to count. Update consumers: read `findings` instead of `signals`, and `exposed_ns`, `cases` and `files` on the finding itself.
 
 ## Semantics and limits
 
-- Exposed time is the time at stake, not a saving. Signals overlap; do not sum
+- Exposed time is the time at stake, not a saving. Findings overlap; do not sum
   them.
+- A finding is the sum of every contributing case. A finding's `examples` are
+  the three heaviest of them, not a sample of the rest.
 - `growing_managed_set` is a witness (16+ scans, at least doubling, mostly
-  revisits, linear fit), not proof of complexity. `factory_repeated_reads`
+  revisits, linear fit), not proof of complexity. A factory `repeated_reads`
   covers all factory PDO time and does not prove N+1.
 - A clipped case (`clipped_tests > 0`) hit a counter limit: its growth, scoped
-  reads, lazy-loading, cascade and suite-pattern signals are excluded and the
+  reads, lazy-loading, cascade and suite-pattern findings are excluded and the
   terminal prints a warning.
 - `process` measures selected waits and spawn calls in the current case, not child execution time. In worker mode a child running cases can contribute its own trace.
-- Signal storage is bounded: only the best 10 entries per kind are kept; metrics are
-  aggregated per file while reading, in a single pass.
+- Each finding keeps only its three heaviest examples; metrics are aggregated per file while reading, in a single pass.
 - Paths are reported relative to the working directory. Reports contain no SQL
-  text, SQL hashes, parameters, credentials or dataset values.
+  text, SQL hashes, parameters, URLs, credentials or dataset values. Findings
+  name Composer packages, never vendor paths.
 
 ### Runtime and waits
 
-`first_site` is optional: the first available non-vendor caller (`file:line`)
-within 64 frames, skipping eval and generated Doctrine proxy paths. `spawns`
+`site` is optional (see [Location](#location)). `spawns`
 counts `proc_open` and synchronous command calls (`exec`, `shell_exec`,
 `system`, `passthru`), not successful children. No command arguments leave
 the observer. Synchronous commands retain their `Wait` event.
@@ -230,9 +325,9 @@ A sleep called from the test or application between two requests stays
 `fixed` or `polling`.
 
 `gc_collected` sums positive returns from Zend's cycle collector, including
-implicit runs. `gc_thrashing` requires at least ten collections, or at least
-three with fewer than 100 collected per call on average. Both `gc` and
-`gc_thrashing` respect the same GC-time minimum. High frequency or low yield
+implicit runs. A case counts for `gc_thrashing` with at least ten collections,
+or at least three with fewer than 100 collected per call on average. Collection
+time that does not qualify is only in the `gc` layer. High frequency or low yield
 is a reason to check live references, not to disable GC.
 
 `mem_retained_bytes` sums **end minus start** Zend memory usage across valid
@@ -246,8 +341,9 @@ peak below a previous high is not observable from these samples.
 `memory_retention` skips the first invocation, container compilation and
 cases with 50+ autoload calls to reduce cold-start noise. It flags at least
 4 MiB of net growth in a case, or 16 MiB across eligible cases of one file
-when no individual case qualifies. The file entry names the largest contributor.
-Like other signals, ranking and `--min-ms` apply to exposed **time**, not bytes.
+when no individual case qualifies; `retained_over` says which. The file finding
+names its largest contributor as the example.
+Like other findings, ranking and `--min-ms` apply to exposed **time**, not bytes.
 Check caches, pending GC and references surviving teardown before inferring a leak.
 
 ### Suite patterns
@@ -269,8 +365,8 @@ Check caches, pending GC and references surviving teardown before inferring a le
   and Laravel database resets must reach 70% of wall time in **each** case.
   Schema rebuilds in other hooks (such as Foundry's `ResetDatabase`) can
   qualify too. Check `destructive_db_reset` before sharing fixtures. `phase`
-  is `setup`; counts describe one occurrence and the first case identifies
-  the group. `processes` counts the traces that contributed: with one process
+  is `setup`; `cases` is the number of sharing cases and each example describes
+  one setup shape, whose first case identifies it. `processes` counts the traces that contributed: with one process
   per case it equals `shared_cases`. At most eight patterns are tracked per file. Matching counts do
   not prove identical data. Share only immutable fixtures and verify isolation,
   especially when subprocesses may need committed state.
@@ -289,14 +385,14 @@ would be visible to children. Absence of a spawn is not proof of isolation.
 
 `max_sql_op_ns` covers `PDO::prepare`, direct calls (`query` and `exec`),
 statement executions and transactions (including recognized direct savepoints).
-`sql_lock_or_stall.total_sql_ops` counts these calls, even if they fail. A
+`total_sql_ops` in a `slow_sql` example counts these calls, even if they fail. A
 prepare followed by one execution counts as two timed calls but only one
-`sql_ops` operation. A blocked prepare alone can trigger the signal with zero
+`sql_ops` operation. A blocked prepare alone can trigger the finding with zero
 executions. Times exclude nested observed calls. A stall takes
-at least 250 ms; the signal requires the longest operation to also reach
-`--min-ms` and the stalls together to account for at least half the PDO layer.
-A slow schema operation may qualify for both signals. Check contention, timeouts
-and query plans; no lock is inferred from volume alone.
+at least 250 ms, and in a case the stalls together must account for at least
+half the PDO layer; `--min-ms` then applies to the finding's suite total.
+A slow schema operation may qualify for both `slow_sql` and `destructive_db_reset`.
+Check contention, timeouts and query plans; no lock is inferred from volume alone.
 
 `profiler_in_test` identifies actual collection during tests, not the value of
 an environment variable. `collectors` lists the observed events:
@@ -310,14 +406,16 @@ Disable collection in test configuration unless the test relies on it.
 
 ### Infrastructure boundaries
 
-Each signal below has a corresponding **exclusive** layer of the same name.
-The signal uses **inclusive** time across one case, including setup and
+Each boundary below has a corresponding **exclusive** layer of the same name.
+Its calls are measured with **inclusive** time across one case, including setup and
 teardown. Within a boundary, nested calls count once for both time and
 `calls`: for example, Laravel delegating a command to Predis is one operation.
-`first_site` is the first call's non-vendor PHP caller, not necessarily the
-slowest site. `nested_sleep_ns` is observed sleep inside those calls, for
+`outbound_http` becomes a finding of its own; `redis`, `crypto_kdf`, `mailer`,
+`blade`, `bus` and `filesystem_scan` become a located [`hotspot`](#hotspot)
+(`layer` plus `site` and `packages`). `site` is the first call's application
+caller, not necessarily the slowest call. `nested_sleep_ns` is observed sleep inside those calls, for
 example retry back-off inside a synchronous job: when it dominates, look at the
-`sleep` and `outbound_http` signals before faking the boundary. The same `--min-ms` cutoff applies even to a single call.
+`sleep` and `outbound_http` findings before faking the boundary. The suite-wide `--min-ms` cutoff applies, so a single slow call can pass it.
 No URLs, hosts, headers, Redis keys, payloads, addresses, cryptographic
 inputs, scanned paths or search patterns are recorded.
 
@@ -372,26 +470,26 @@ inputs, scanned paths or search patterns are recorded.
 **Possible application N+1.** Each outermost Laravel HTTP or Symfony BrowserKit
 request in the test action stands alone (including redirects followed inside
 that call). If several qualify, the one with the
-most PDO time supplies all fields. `body` covers the rest of PHPUnit's `runTest`,
+most PDO time supplies all fields; each case contributes one read per scope to the `repeated_reads` finding for its `scope` (`request` or `body`) and `site`. `body` covers the rest of PHPUnit's `runTest`,
 never the request itself. Neither includes observed setup, teardown, factories,
 fixtures or database resets. Repetitions across separate requests do not count
-together. `first_site` is the first non-vendor caller found when the leading
-template crosses the threshold or takes the lead. Check loops on that endpoint or
+together. `site` is the first application caller found when the leading
+template crosses the threshold or takes the lead; `peak_select_count` is the highest repeat count over the contributing cases. Check loops on that endpoint or
 in the test action and compare eager loading (`with()` or `JOIN FETCH`). Repeated
 reads are evidence, not proof: intentional polling can look the same.
 
-**Lazy loading.** This is a separate, case-wide signal, even for one sufficiently
+**Lazy loading.** This is a separate, case-wide finding (`lazy_loading`), even for one sufficiently
 slow load. `events.LazyLoad` measures Eloquent `getRelationshipFromMethod`;
 `events.DoctrineLazyLoad` (layer `orm`) measures `PersistentCollection::doInitialize`
 and `BasicEntityPersister::loadById` called directly from `ProxyFactory` (ORM
 2.20). A second-level cache or a custom persister can bypass the proxy hook.
 Already hydrated collections and ordinary `find()` calls are not proxy loads.
 `calls` counts observed resolutions, not SQL statements; `exposed_ns` counts
-nested intervals only once. The site is the first available non-vendor caller.
+nested intervals only once. `site` is the first available application caller.
 
 **Factory cascades.** A root is depth 1. A factory building another factory
 inside it adds one level. A chain of three (`top_level: 1`, `nested: 2`,
-`max_depth: 3`) or repeated children can flag a case. Counts cover the whole
+`max_depth: 3`) or repeated children can flag a case. The finding's `factory` is the root class with the most inclusive time in each case, so cascades from different roots are separate findings. Counts cover the whole
 case; unrelated flat builds don't contribute to `exposed_ns`. `by_class` maps
 factory classes to `calls`, `top_level`, `nested` and `inclusive_ns`; nested
 times overlap across classes, but recursion within one class counts time once.
@@ -403,18 +501,22 @@ These are **logical calls, not inserted rows**. Laravel `create`, `make` and
 not add depth. A Laravel `count(3)->create()` is one root. Foundry object
 factories count each individual `create` (`many(3)` has three roots), not
 collection wrappers, persistence helpers or `save`. Existing raw `Factory`,
-`FactoryItem` and `Foundry` events retain their own semantics. The profile is
+`FactoryItem` and `Foundry` events retain their own semantics. Factory reads that repeat a SELECT 5+ times are `repeated_reads` with `scope` `factory` and no `site`. The profile is
 limited to 64 classes per case and 255 bytes per class name; exceeding either
 limit clips the case but keeps the aggregate counts and depth. Anonymous and
 eval-defined classes share `<anonymous>`.
 
-`sql_ops` counts PDO execute, query and exec (excluding recognized direct savepoint commands). Template calls count prepare, query and exec. Multiple executions of an already prepared statement do not increase its template count. In-memory hashes can collide. SELECT detection ignores leading whitespace but not comments; exact template matching does not normalize whitespace or variable SQL literals. Only native `password_hash` inside actual factory frames counts as factory hashing. PHP evaluates arguments before entering a method.
+`sql_ops` counts PDO execute, query and exec (excluding recognized direct savepoint commands). Template calls count prepare, query and exec. Multiple executions of an already prepared statement do not increase its template count. In-memory hashes can collide. SELECT detection ignores leading whitespace but not comments; exact template matching does not normalize whitespace or variable SQL literals. Only native `password_hash` inside actual factory frames counts as `password_hashing` with `scope` `factory`. PHP evaluates arguments before entering a method.
 
 The observer retains up to 32,768 scans and 4,096 distinct SQL identities per case and tracks handles below 262,144. A growing managed set requires at least 16 positive scans, a last-quarter median at least twice and at least 16 above the first-quarter median, positive slope, R² ≥ 0.80 and at least 70% estimated revisits. A sharp drop or a zero splits the run. Handles can be reused.
 
 ## Terminal summary
 
-The CLI prints the valid case count, time inside cases, total runner time and exit; warnings about exclusions, clipping or missing PDO coverage; up to five layers by time; material work outside cases; the three slowest tests; and up to three signals (the top entry of
-the most exposed kinds) with `file::method`, the first site when known
-(`file:line`), and a next check. Extra kinds are counted, not listed. With no
-signal it prints `No signal above N ms.`
+The CLI prints, in this order:
+
+1. The valid case count, time inside cases, total runner time and exit status; warnings about exclusions, clipping, partial runs or missing PDO coverage.
+2. Up to five layers by time, then material work outside cases (see [Outside cases](#outside-cases)) and the three slowest tests. This is Level 1.
+3. `Investigate`: up to five findings by exposure. Each line has the kind, its weight in seconds and as a share of case time, and its spread (`N cases in M files`). Below it: the place (`at site in package`, the factory, the file, or the top file of a layer hotspot, always with an example `file::method (#case)`), then the advice.
+4. The heaviest `repeated_reads` with ten or more identical SELECTs, if it is not already among the five, because those matter even when they are fast. Further findings are counted (`+N more finding(s) in the JSON report`), not listed.
+
+With no finding it prints `No finding above N ms across the suite.` The share is of case time; findings overlap, so shares can add up to more than 100%.

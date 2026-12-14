@@ -24,7 +24,7 @@ vendor/bin/dawdle vendor/bin/phpunit --filter Checkout
 vendor/bin/dawdle vendor/bin/pest tests/Feature
 ```
 
-**New in v0.2.0:** parallel runners, `php artisan test`, [`dawdle merge`](docs/merge.md), native ARM64 CI coverage, [application read and factory diagnostics](docs/report.md#signals) and [`dawdle diff`](docs/diff.md).
+**New in v0.2.0:** parallel runners, `php artisan test`, [`dawdle merge`](docs/merge.md), native ARM64 CI coverage, [application read and factory diagnostics](docs/report.md#kinds) and [`dawdle diff`](docs/diff.md).
 
 ```sh
 vendor/bin/dawdle php artisan test --filter Checkout
@@ -53,24 +53,23 @@ composer require --dev dawdle/dawdle
 
 Run serially with our usual filters:
 vendor/bin/dawdle --format=json vendor/bin/phpunit
-Or replace vendor/bin/phpunit with
-vendor/bin/pest or php artisan test
-if supported. Keep all data local.
+(or vendor/bin/pest, php artisan test).
+Keep all data local.
 
-Require dawdle/1 JSON on stdout and
-runner_exit 0. Check case count,
-totals.invalid_tests and
-totals.clipped_tests. Flag failures
-or partial data. Inspect slowest,
-totals.layers_ns and signals. Never
-sum inclusive events or signals.
-exposed_ns is not guaranteed savings.
+Require schema dawdle/2 and runner_exit 0.
+Check partial, totals.invalid_tests and
+totals.clipped_tests. Read findings first:
+each has a kind, a site, exposed_ns summed
+over the suite, cases, files and advice.
+Then use totals.layers_ns to see where the
+rest of the time went. Never sum findings
+or inclusive events: exposed_ns is not a
+guaranteed saving.
 
-Time several runs WITHOUT Dawdle.
-Make one change and repeat WITHOUT
-profiling. Preserve cases, assertions
-and isolation. Report medians and
-counts before and after.
+Time several runs WITHOUT Dawdle. Make one
+change and repeat WITHOUT profiling.
+Preserve cases, assertions and isolation.
+Report medians and counts before and after.
 ```
 
 ## Why Dawdle instead of Xdebug / Blackfire?
@@ -85,27 +84,39 @@ Use the tools together: narrow a suite to a few cases with Dawdle, then profile 
 
 ## A real run
 
-[Laravel.io](https://github.com/laravelio/laravel.io/tree/d523b64e153fb3cb08760c6b4cd16ff006f45e0b), PHP 8.2, Pest, SQLite. The [integration + HTTP selection](https://github.com/e-aleixandre/dawdle/blob/main/bench/README.md#method) passed 77 tests and 154 assertions. Terminal excerpt:
+The repository's Laravel integration test (`tests/integration/LaravelSuiteTest.php`, 7 cases, PHP 8.2.26) run with `--min-ms 0` from `tests/projects/modern`, which is why paths start with `../../`. Terminal output after the PHPUnit lines, unedited:
 
 ```text
-Dawdle | 77 cases | 17.783 s in cases | 17.964 s runner | exit 0
-  laravel_app           6.050 s  34.0%
-  database_reset        4.770 s  26.8%
-  pdo                   3.206 s  18.0%
-  hasher                2.339 s  13.2%
-  connection            0.476 s   2.7%
+Dawdle | 7 cases | 0.341 s in cases | 0.466 s runner | exit 0
+  autoload              0.132 s  38.8%
+  eloquent              0.063 s  18.5%
+  factory               0.045 s  13.3%
+  laravel_app           0.040 s  11.7%
+  pdo                   0.035 s  10.4%
 Slowest tests:
-     0.426 s  tests/Feature/BlockUsersTest.php::__pest_evaluable_cannot_block_user_when_not_logged_in (#1)
-     0.320 s  tests/Integration/Jobs/UnblockUserTest.php::__pest_evaluable_it_can_unblock_a_user (#38)
-     0.317 s  tests/Integration/Rules/PasscheckRuleTest.php::__pest_evaluable_it_passes_when_the_password_is_correct (#75)
-Investigate (overlapping exposure, not savings):
-  laravel_boot 0.179 s  tests/Feature/BlockUsersTest.php::__pest_evaluable_cannot_block_user_when_not_logged_in
-    Compare application refresh and provider boot, not only the test body.
-  database_reset 0.137 s  tests/Feature/BlockUsersTest.php::__pest_evaluable_cannot_block_user_when_not_logged_in
-    Check migration frequency. Verify rollback and isolation before reusing a schema.
+     0.102 s  ../../integration/LaravelSuiteTest.php::testBootOnly (#1)
+     0.082 s  ../../integration/LaravelSuiteTest.php::testFixtureCount (#4)
+     0.049 s  ../../integration/LaravelSuiteTest.php::testFixtureFirstCase (#5)
+Investigate (time at stake across the suite; findings overlap, not savings):
+  repeated_fixture_world         0.182 s  53.4%  4 cases in 1 file
+    in ../../integration/LaravelSuiteTest.php; e.g. ../../integration/LaravelSuiteTest.php::testFixtureCount (#4)
+    Several cases build the same setup. If they only read it, seed it once: with RefreshDatabase, protected bool $seed = true seeds during the one-time migration.
+  hotspot autoload               0.132 s  38.8%  1 file
+    top file ../../integration/LaravelSuiteTest.php (0.132 s across its 7 case(s))
+    No specific cause found. Classes load during the cases. Optimize the autoloader (composer dump-autoload --classmap-authoritative) and enable OPcache for the CLI.
+  hotspot eloquent               0.063 s  18.5%  1 file
+    top file ../../integration/LaravelSuiteTest.php (0.063 s across its 7 case(s))
+    No specific cause found. SQL and ORM work spread over many statements, without a slow or repeated pattern. Compare sql_ops by file, starting with the top file.
+  hotspot factory                0.045 s  13.3%  1 file
+    top file ../../integration/LaravelSuiteTest.php (0.045 s across its 7 case(s))
+    No specific cause found. Building fixtures takes this time. Check how many rows each test creates, starting with the top file.
+  hotspot laravel_app            0.040 s  11.7%  1 file
+    top file ../../integration/LaravelSuiteTest.php (0.040 s across its 7 case(s))
+    No specific cause found. Laravel creates and boots the application for every test. Check what service providers do on boot; tests that need no container can extend PHPUnit\Framework\TestCase.
+  +4 more finding(s) in the JSON report.
 ```
 
-Database resets alone accounted for **4.770 s**. Before looking for slow application queries, check how often the test harness migrates the schema. Layers count time once; signals can overlap and are **not promised savings**. Try one change, then compare unprofiled runs with the same cases, assertions and isolation guarantees.
+The first block is **where the time went**: layers count time once and sum to the case time. The second is **what to investigate**, aggregated over the suite: here, four cases rebuild the same setup, and the layers nobody explains are named with the file to start from. Findings overlap and are **not promised savings**. Try one change, then compare unprofiled runs with the same cases, assertions and isolation guarantees.
 
 [Measured overhead](https://github.com/e-aleixandre/dawdle/blob/main/bench/README.md) with a warm cache averaged +5.92% on Laravel.io and +7.75% on Spatie Activitylog. It reached +35.14% on 1,500 very short synthetic cases. These are measurements of specific builds and workloads, not a timing guarantee.
 
@@ -124,14 +135,14 @@ Put Dawdle options before the PHP runner. `--help`, `-h` and `--version` are res
 | --- | --- |
 | `--php PATH` | Select the same PHP executable for controller and runner. Overrides the `PHP_BINARY` environment variable, then `php` on `PATH`. Use a binary, not a shell command. |
 | `--format human` | Preserve runner output and print a summary (default). |
-| `--format json` | One `dawdle/1` document on stdout; runner output goes to stderr. |
+| `--format json` | One `dawdle/2` document on stdout; runner output goes to stderr. |
 | `--out PATH` | Save JSON in a **new** local file. Existing files are never overwritten. |
-| `--min-ms N` | Inclusive signal threshold, default 10 ms. Zero includes any positive exposure. Does not change collection or totals. |
+| `--min-ms N` | Minimum suite-wide exposure per finding, default 10 ms. Zero includes any positive exposure. Does not change collection or totals. A `repeated_reads` finding with 10+ identical SELECTs is always reported. |
 | `--build` | Compile or check the cached module without starting the suite. |
 
 The runner keeps its exit status. Invalid options, setup errors, empty selections and broken reports after a successful runner exit with **2**. A failed test can still produce JSON. If the runner is killed (CI timeout, OOM killer, Ctrl-C), Dawdle still reports the cases completed before the stop and marks the report `partial`. Check `runner_exit`, `partial`, `totals.invalid_tests` and `totals.clipped_tests` before comparing reports.
 
-### Parallel runners and CI shards (new in this checkout)
+### Parallel runners and CI shards
 
 ```sh
 vendor/bin/dawdle vendor/bin/paratest --processes=4
@@ -145,9 +156,9 @@ vendor/bin/dawdle merge --out suite.json shard-1.json shard-2.json
 
 Dawdle counts processes that actually run cases. **Case time is summed across workers** and can exceed `runner_ns`, the elapsed time of the outer command. A broken worker trace fails the report. Check the observed case count against the runner, especially with custom launchers. See [worker coverage and isolation](docs/report.md#parallel-runners).
 
-[`merge`](docs/merge.md) runs in PHP alone. It finds the slowest shard by runner time and proposes a file split based on observed case times. The estimate assumes comparable shards and does not predict speedup from parallel workers. The saved `dawdle/1` aggregate works with `diff`.
+[`merge`](docs/merge.md) runs in PHP alone. It finds the slowest shard by runner time and proposes a file split based on observed case times. The estimate assumes comparable shards and does not predict speedup from parallel workers. The saved `dawdle/2` aggregate works with `diff`.
 
-### Compare two runs (new in this checkout)
+### Compare two runs
 
 Save a report on each revision with the same PHP version, working directory, test selection and `--min-ms` threshold. Use a fresh path for each run:
 
@@ -159,11 +170,11 @@ vendor/bin/dawdle diff base.json head.json
 vendor/bin/dawdle diff --format=json --fail-on-regression base.json head.json
 ```
 
-`diff` reads two local `dawdle/1` files in PHP. It needs **no compiler, `php-config` or `dawdle.so`**. Check warnings first: different selections or partial reports can look like speedups. Verify timing changes with repeated runs without the profiler.
+`diff` reads two local `dawdle/2` files in PHP. It needs **no compiler, `php-config` or `dawdle.so`**. Check warnings first: different selections or partial reports can look like speedups. Verify timing changes with repeated runs without the profiler.
 
-Check `request_repeated_reads` for possible N+1 queries in a single HTTP request and `body_repeated_reads` for repetitions in the rest of the test action. Look for `lazy_loading` sites and `factory_cascade` breakdowns in the [original reports](docs/report.md#signals). The diff compares exposure, not call counts or factory classes. Signals alone never fail CI.
+The diff lists finding changes by kind and location, with their suite-wide exposure and case counts. A finding missing on one side was below that report's `--min-ms` or not observed, so use the same threshold. It does not compare call counts or factory classes; open the [original reports](docs/report.md#findings) for those. Findings alone never fail CI.
 
-With `--fail-on-regression` and the default thresholds, exit **1** means total case time grew by **more than 15% and at least 100 ms**, or SQL operations grew by **more than 10% and at least 20**. From zero, only the minimum applies. Invalid inputs or options exit **2**. See [thresholds, signal matching and `dawdle-diff/1`](docs/diff.md).
+With `--fail-on-regression` and the default thresholds, exit **1** means total case time grew by **more than 15% and at least 100 ms**, or SQL operations grew by **more than 10% and at least 20**. From zero, only the minimum applies. Invalid inputs or options exit **2**. See [thresholds, finding matching and `dawdle-diff/2`](docs/diff.md).
 
 ## Compatibility and scope
 
@@ -173,8 +184,8 @@ With `--fail-on-regression` and the default thresholds, exit **1** means total c
 | Linux ARM64 (`aarch64`) | Verified in native CI with PHP 8.4. |
 | macOS Apple Silicon (`arm64`) | Verified in native CI on macOS 15 with Homebrew PHP 8.4. No Intel or Rosetta support. |
 | `php artisan test` | Tested in serial and parallel modes with Laravel 12, Collision 8.9, Symfony Process 7.4 and both PHPUnit 11.5 and Pest 3.8. |
-| Test runners | PHPUnit 9.6 and 11.5, Pest 3.8 in CI; PHPUnit 10.5 and Pest 2.30 in the Laravel.io example |
-| Frameworks | Laravel 12 / Eloquent, Symfony 6.4 / Doctrine ORM 2.20, CakePHP 5.4. The example uses Laravel 10. |
+| Test runners | PHPUnit 9.6 and 11.5, Pest 3.8 in CI |
+| Frameworks | Laravel 12 / Eloquent, Symfony 6.4 / Doctrine ORM 2.20, CakePHP 5.4 |
 | Other integrations | PDO, Mockery, Prophecy, Faker, Foundry, Alice, Data Fixtures, password hashing, explicit waits, garbage collection and autoloading |
 
 - `runner_ns` includes startup, bootstrap and suite work. Case time covers `TestCase::run` including setup and teardown. Providers, class setup and `beforeAll` can run outside cases; the report's `outside` block shows what was observed there. Unobserved code belongs to its nearest observed parent.

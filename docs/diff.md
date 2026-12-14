@@ -1,8 +1,8 @@
 # Compare two reports
 
 Run `vendor/bin/dawdle diff [options] base.json head.json` with two local
-[`dawdle/1` reports](report.md). Base is the reference; head is the new run.
-The comparison runs in PHP, without a test runner, compiler, native module or
+[`dawdle/2` reports](report.md#two-levels). Base is the reference; head is the new run.
+The comparison reads `dawdle/2` only; save new reports with the current Dawdle. It runs in PHP, without a test runner, compiler, native module or
 network access. Use `PHP_BINARY` to select the CLI. Use `--` before file names
 that start with `-`.
 
@@ -15,7 +15,7 @@ vendor/bin/dawdle diff --format=json --fail-on-regression \
 
 The default summary shows totals, the five largest exclusive layer changes,
 up to three increases and three decreases by file for each of case time and SQL
-count, and up to five signal changes. Rank is by absolute change, not percent.
+count, and up to five finding changes. Rank is by absolute change, not percent.
 `--format=json` prints only JSON. `--out PATH` additionally saves the same JSON
 in a **new local file**, even when a regression makes the command exit 1.
 
@@ -26,7 +26,7 @@ and SQL counts agree with the totals. Extra fields are ignored.
 ## Check comparability first
 
 Use the same filter, working directory, PHP version, database state, coverage
-settings and signal threshold. Check `warnings` before attributing a change to
+settings and `--min-ms` threshold. Check `warnings` before attributing a change to
 an optimization. Dawdle warns about nonzero runner exits (even if equal),
 different valid case counts overall or by file, partial reports (a side with `incomplete_processes`), exclusions, clipped counters,
 and differences in PHP version, `min_ms`, report scope or observed process count. Matching counts do **not** prove
@@ -51,14 +51,14 @@ A regression is a **positive increase** in either total below that is both
 Options accept finite non-negative numbers. When the base is zero, only the
 absolute minimum applies. For example, 100 → 160 ms is below the default
 minimum despite a 60% increase. 500 → 600 ms meets both conditions.
-Runner startup, individual files, layers and signals are diagnostic only.
+Runner startup, individual files, layers and findings are diagnostic only.
 These thresholds filter small changes; they are not a statistical test.
 
 - **0:** valid comparison, unless the opt-in gate below fired.
 - **1:** `--fail-on-regression` and at least one threshold pair triggered.
 - **2:** usage, input, JSON, incompatible report or output error.
 
-## JSON contract: `dawdle-diff/1`
+## JSON contract: `dawdle-diff/2`
 
 Every metric has the same shape. For example, `totals.wall_ns` for the
 500 → 600 ms comparison is:
@@ -69,10 +69,10 @@ Every metric has the same shape. For example, `totals.wall_ns` for the
 
 `delta` is head minus base in the original units. `pct` is `100 * delta / base`,
 `null` for a zero base (including zero to zero). The terminal rounds for display;
-thresholds use unrounded values. Missing sides of layers, files and signals use
+thresholds use unrounded values. Missing sides of layers, files and findings use
 zero for the calculation.
 
-- `schema`: `dawdle-diff/1`. Treat fields as additive.
+- `schema`: `dawdle-diff/2`. Treat fields as additive.
 - `base`, `head`: objects with `php`, `runner_exit`, `min_ms`, `tests`,
   `incomplete_processes`, `invalid_tests` and `clipped_tests` from each run.
 - `warnings`: list of strings. `thresholds`: effective `max_wall_pct`,
@@ -84,20 +84,28 @@ zero for the calculation.
 - `layers_ns`: object keyed by exclusive layer name, including unchanged layers.
 - `files`: object keyed by exact report path. Each value has `status` (`added`,
   `removed` or `matched`), plus `wall_ns` and `sql_ops` metrics. Neither paths
-  nor signal sites are opened by the comparison.
-- `signals`: list of changes by descending absolute exposure delta. Each has
-  `kind`, `file`, `method`, `status` and an `exposed_ns` metric.
+  nor finding sites are opened by the comparison.
+- `findings`: list of changes by descending absolute exposure delta. Each has
+  the finding's `kind` and location fields (`layer`, `pattern`, `scope`, `site`,
+  `packages`, `file`, `factory`, `collectors`, when present), `status`, an
+  `exposed_ns` metric and, unless it is a layer hotspot, a `cases` metric.
 
-Signals match by kind, file and method, using the **largest reported exposure**
-for repeated invocations. Execution indices can shift; dataset values aren't
-available to pair invocations. `new` and `resolved` mean present only in head or
-base respectively, **not** proof that a problem appeared or disappeared. Each
-report retains at most ten entries per kind meeting its signal threshold. For a
-match, `increased` or `decreased` requires a change of at least **10 ms and
-20%** of the base exposure. Signals can overlap; never add them up as savings.
+Findings are suite totals, so they match by **kind and location**, not by test:
+the same `password_hashing` at the same `site` in both reports is one change,
+whichever cases contributed. A different location is a different finding, so
+moving the same cost to another line shows as `resolved` plus `new`.
+`new` and `resolved` mean present only in head or base respectively. Because
+reports keep **every** finding at or above their own `min_ms`, with no top-10
+cut, a finding missing on one side was either below that report's `min_ms` or not
+observed. It is **not** proof that a problem appeared or disappeared; compare with the same
+`--min-ms`, as the warning says. (`repeated_reads` with ten or more identical SELECTs is
+reported at any exposure.) For a match, `increased` or `decreased` requires a
+change of at least **10 ms and 20%** of the base exposure; smaller changes are
+left out. `cases` shows how many cases contributed on each side: a finding can
+grow because more cases hit it, not because each got slower. Findings can overlap;
+never add them up as savings.
 
-The same rules apply to `request_repeated_reads`, `body_repeated_reads`,
-`lazy_loading` and `factory_cascade`. A `new` signal may reflect a newer
-profiler rather than a code change. Check the [original reports](report.md#signals)
-for call sites, query counts, nesting depth and per-class factory timings;
-these fields are not compared. Use the same profiler revision on both sides.
+Produce both reports with the same Dawdle version: a newer version can add kinds that
+appear as `new`. Check the [original reports](report.md#findings) for
+examples, advice, query counts, nesting depth and per-class factory timings; these
+fields are not compared.
