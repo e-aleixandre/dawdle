@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased]
+## [0.3.1] - 2026-12-14
 
 - Analyze traces about 30% faster after the runner exits (about 15 µs less per case): suite totals are folded from the per-file metrics once instead of adding every case twice, and trace numbers are validated one record at a time.
 - `growing_managed_set` and `heavy_identity_map` time the whole flush scan, including the scan's own loop and the inserts it computes (`scan_other`), not only the visited entities, so a growing unit of work no longer leaves a "No specific cause found" `scan_other` hotspot beside it. Rebuild any manually supplied `DAWDLE_SO`.
@@ -71,5 +71,6 @@
 - Export the `dawdle/1` JSON report, including runner time, per-file totals, bounded findings and explicitly excluded cases.
 - Choose the PHP binary and build a checked module in a private cache, without global PHP configuration.
 
+[0.3.1]: https://github.com/e-aleixandre/dawdle/compare/v0.3.0...v0.3.1
 [0.3.0]: https://github.com/e-aleixandre/dawdle/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/e-aleixandre/dawdle/compare/v0.1.0...v0.2.0
