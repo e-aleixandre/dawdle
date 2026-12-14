@@ -19,7 +19,8 @@ final class LaravelDiagnosticsTest extends TestCase
     {
         $this->lock = new SqliteLock();
         $app['config']->set('database.default', 'sqlite');
-        $app['config']->set('database.connections.sqlite', ['driver' => 'sqlite', 'database' => $this->lock->path]);
+        // Only the lock matters here. Without fsync, a busy shared disk cannot turn DDL into a slow statement.
+        $app['config']->set('database.connections.sqlite', ['driver' => 'sqlite', 'database' => $this->lock->path, 'synchronous' => 'off']);
     }
 
     protected function tearDown(): void

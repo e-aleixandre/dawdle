@@ -19,7 +19,7 @@ require_once __DIR__ . '/Support/Sample.php';
 /**
  * Suite semantics on real Doctrine:
  * - repeated_fixture_world: all five cases run the same fixture in setUp; the first three bodies are trivial.
- * - heavy_identity_map: testFlushesKeepManagedEntities flushes seven times over 250 managed entities (no clear),
+ * - heavy_identity_map: testFlushesKeepManagedEntities flushes seven times over 1000 managed entities (no clear),
  *   testFlushesAfterClear is the control (nothing managed to scan).
  */
 final class DoctrineSuiteTest extends TestCase
@@ -37,7 +37,8 @@ final class DoctrineSuiteTest extends TestCase
         (new class implements FixtureInterface {
             public function load(ObjectManager $manager): void
             {
-                for ($i = 0; $i < 250; ++$i) {
+                // Large enough to stay most of each case when a body loads classes on a busy host.
+                for ($i = 0; $i < 1000; ++$i) {
                     $manager->persist(new Sample());
                 }
                 $manager->flush();
@@ -47,7 +48,7 @@ final class DoctrineSuiteTest extends TestCase
 
     public function testFirstFixtureCase(): void
     {
-        self::assertSame(250, $this->em->getRepository(Sample::class)->count([]));
+        self::assertSame(1000, $this->em->getRepository(Sample::class)->count([]));
     }
 
     public function testSecondFixtureCase(): void

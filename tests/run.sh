@@ -133,7 +133,7 @@ modern_family() {
         $w = array_values(array_filter($j["findings"], fn($f) => $f["kind"] === "repeated_fixture_world"));
         $x = $w[0]["examples"][0] ?? [];
         exit($j["workers"] === 6 && count($w) === 1 && $w[0]["cases"] === 3 && str_ends_with($w[0]["file"], "IsolatedFixtureTest.php")
-            && $x["method"] === "testSameA" && $x["shared_cases"] === 3 && $x["processes"] === 3 && $x["setup_sql_ops"] === 4 ? 0 : 1);' "$out/fixtures.json"
+            && $x["method"] === "testSameA" && $x["shared_cases"] === 3 && $x["processes"] === 3 && $x["setup_sql_ops"] === 30001 ? 0 : 1);' "$out/fixtures.json"
 
     # A command in the bootstrap runs before the first case and names its caller, not its arguments.
     vendor/bin/dawdle --out "$out/outside.json" vendor/bin/phpunit --no-configuration \

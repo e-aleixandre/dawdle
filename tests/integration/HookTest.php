@@ -19,7 +19,8 @@ trait DatabaseHooks
     {
         $this->db = new PDO('sqlite::memory:');
         $this->db->exec('CREATE TABLE notes (id INTEGER)');
-        usleep(20_000);
+        // Most of each case, even when a busy host slows the rest of it several times over.
+        usleep(60_000);
     }
 
     #[After]

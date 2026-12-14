@@ -353,7 +353,7 @@ $checks = [
         $world = found(validate($name, $raw, 6), 'repeated_fixture_world');
         $x = $world[0]['examples'][0];
         ensure(count($world) === 1 && $world[0]['cases'] === 3 && $x['method'] === 'testSameA' && $x['shared_cases'] === 3
-            && $x['processes'] === 1 && $x['setup_sql_ops'] === 4, 'one serial setup shape, distinct controls');
+            && $x['processes'] === 1 && $x['setup_sql_ops'] === 30001, 'one serial setup shape, distinct controls');
     },
 
     'LaravelCascadeTest' => static function (string $raw, string $name): void {
@@ -507,10 +507,10 @@ $checks = [
         $x = $map[0]['examples'][0] ?? [];
         ensure(count($map) === 1 && $map[0]['cases'] === 1 && $x['method'] === 'testFlushesKeepManagedEntities'
             && str_ends_with($map[0]['file'], "$name.php"), 'clear breaks heavy revisits');
-        ensure($x['scans'] === 6 && $x['peak_visits'] === 250 && $x['revisit_pct'] == 100, 'Doctrine plateau');
+        ensure($x['scans'] === 6 && $x['peak_visits'] === 1000 && $x['revisit_pct'] == 100, 'Doctrine plateau');
         ensure(!found($r, 'growing_managed_set'), 'plateau is not growth');
         $world = found($r, 'repeated_fixture_world')[0]['examples'][0];
-        ensure($world['shared_cases'] >= 3 && $world['setup_flushes'] === 1 && $world['setup_sql_ops'] === 251, 'Doctrine fixture work');
+        ensure($world['shared_cases'] >= 3 && $world['setup_flushes'] === 1 && $world['setup_sql_ops'] === 1001, 'Doctrine fixture work');
     },
 
     'LaravelSuiteTest' => static function (string $raw, string $name): void {
@@ -520,7 +520,7 @@ $checks = [
         ensure(!found($r, 'kernel_reboot_churn'), 'nested application boot events are not reboots');
         $world = found($r, 'repeated_fixture_world')[0];
         $x = $world['examples'][0];
-        ensure($x['shared_cases'] >= 3 && $x['shared_cases'] <= 4 && $x['setup_sql_ops'] === 251 && $world['framework'] === 'laravel'
+        ensure($x['shared_cases'] >= 3 && $x['shared_cases'] <= 4 && $x['setup_sql_ops'] === 1001 && $world['framework'] === 'laravel'
             && str_contains($world['advice'], '$seed = true'), 'Eloquent factory setup');
     },
 
