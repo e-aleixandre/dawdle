@@ -124,7 +124,7 @@ Investigate (time at stake across the suite; findings overlap, not savings):
 
 The first block is **where the time went**: layers count time once and sum to the case time. The second is **what to investigate**, aggregated over the suite: here, four cases rebuild the same setup. Layers that no finding explains rank by that unexplained time, named with the file to start from. Findings overlap and are **not promised savings**. Try one change, then compare unprofiled runs with the same cases, assertions and isolation guarantees.
 
-[Measured overhead](https://github.com/e-aleixandre/dawdle/blob/main/bench/README.md) with a warm cache averaged +6.43% on Laravel.io and +15.18% on Spatie Activitylog. It reached +114.83% on 1,500 very short synthetic cases, where the analysis after the run dominates. These are measurements of specific builds and workloads, not a timing guarantee.
+[Measured overhead](https://github.com/e-aleixandre/dawdle/blob/main/bench/README.md) with a warm cache averaged +6.95% on Laravel.io and +14.77% on Spatie Activitylog. It reached +96.38% on 1,500 very short synthetic cases, where the analysis after the run dominates. These are measurements of specific builds and workloads, not a timing guarantee.
 
 ## CLI and CI
 

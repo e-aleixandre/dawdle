@@ -1,6 +1,6 @@
 # What does Dawdle cost?
 
-A profiler changes timing. This is a local comparison of the same suites run with plain PHP and under Dawdle 0.3.0 and its `dawdle/2` report, not a performance guarantee.
+A profiler changes timing. This is a local comparison of the same suites run with plain PHP and under Dawdle 0.3.1 (unreleased) and its `dawdle/2` report, not a performance guarantee.
 
 - [results.csv](results.csv): all 108 timed invocations (54 plain, 54 Dawdle) of the measured build.
 - [parity.json](parity.json): the invariant counters expected for each workload (case counts, SQL operations, clipped cases, event call counts, JUnit manifest and per-file digests).
@@ -13,13 +13,13 @@ Wall-clock means, seconds. A = plain PHP, C = Dawdle (`dawdle/2`). Overhead = `1
 
 | Workload | Cases / assertions | Runs per condition | A | C | C overhead |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| Laravel.io integration + HTTP | 77 / 154 | 6 | 20.4903 | 21.8083 | **+6.43%** |
-| Spatie Activitylog | 149 / 390 | 12 | 1.7198 | 1.9809 | **+15.18%** |
-| Activitylog, filter | 9 / 15 | 18 | 0.2995 | 0.3522 | **+17.61%** |
-| Laravel.io, BlockUsers only | 6 / 10 | 6 | 2.1079 | 2.2776 | **+8.05%** |
-| Short SQLite cases (synthetic) | 1,500 / 4,500 | 12 | 0.1188 | 0.2552 | **+114.83%** |
+| Laravel.io integration + HTTP | 77 / 154 | 6 | 20.0854 | 21.4807 | **+6.95%** |
+| Spatie Activitylog | 149 / 390 | 12 | 1.6024 | 1.8392 | **+14.77%** |
+| Activitylog, filter | 9 / 15 | 18 | 0.2785 | 0.3318 | **+19.14%** |
+| Laravel.io, BlockUsers only | 6 / 10 | 6 | 2.0404 | 2.1956 | **+7.60%** |
+| Short SQLite cases (synthetic) | 1,500 / 4,500 | 12 | 0.1142 | 0.2243 | **+96.38%** |
 
-This was a shared host with few repetitions: small differences can be noise (three profiled runs of the full Activitylog suite under Dawdle 0.2.0 ranged from 1.99 to 2.33 s). The synthetic workload is deliberately hostile to per-case overhead: the fixed cost per case dominates when each case takes under a millisecond. There, most of the difference is the analysis after the runner exits, about 0.12 s for 1,500 cases (about 0.05 s with 0.2.0's simpler report, in separate runs outside the CSV): it grows with the number of cases, not with their duration. The CSV also holds CPU time (`cpu_s`: child user + system) and summed JUnit case time (`junit_s`) for every run.
+This was a shared host with few repetitions: small differences can be noise (three profiled runs of the full Activitylog suite under Dawdle 0.2.0 ranged from 1.99 to 2.33 s). The synthetic workload is deliberately hostile to per-case overhead: the fixed cost per case dominates when each case takes under a millisecond. There, about half of the 0.11 s difference is the analysis after the runner exits: about 0.05 s for 1,500 cases, down from 0.07 s in 0.3.0 (reading the same trace, in separate runs outside the CSV). It grows with the number of cases, not with their duration; the rest is the observer during the run and Dawdle's own startup. The CSV also holds CPU time (`cpu_s`: child user + system) and summed JUnit case time (`junit_s`) for every run.
 
 ## Method
 
