@@ -47,6 +47,7 @@ function caseFindings(Findings $findings, array $identity, array $m, array $grou
 {
     $events = $m['events'];
     $layers = $m['layers_ns'];
+    $app = stack('app', $events);
     $emit = static function (string $kind, array $where, string $framework, array $evidence) use ($findings, $identity): void {
         if ($evidence['exposed_ns'] > 0) {
             $findings->observe($kind, $where, $framework, $identity, $evidence);
@@ -54,7 +55,7 @@ function caseFindings(Findings $findings, array $identity, array $m, array $grou
     };
     if ($layers['sleep']) {
         $pattern = sleepPattern($m, $groups, $context, $leads['outbound_http'] ?? null);
-        $emit('sleep', ['pattern' => $pattern] + $context['sleepSite'], stack('app', $events), ['exposed_ns' => $layers['sleep'],
+        $emit('sleep', ['pattern' => $pattern] + $context['sleepSite'], $app, ['exposed_ns' => $layers['sleep'],
             'calls' => $m['sleeps'], 'max_sleep_ns' => $m['max_sleep_ns'], 'spawns_in_case' => $m['spawns']]);
     }
     if ($layers['process']) {
@@ -66,7 +67,7 @@ function caseFindings(Findings $findings, array $identity, array $m, array $grou
         if ($layer === 'outbound_http') {
             $emit('outbound_http', $where, 'generic', $evidence);
         } else {
-            $emit('hotspot', ['layer' => $layer] + $where, stack('app', $events), $evidence);
+            $emit('hotspot', ['layer' => $layer] + $where, $app, $evidence);
         }
     }
     $hasher = stack('hasher', $events);
@@ -96,7 +97,7 @@ function caseFindings(Findings $findings, array $identity, array $m, array $grou
         ['exposed_ns' => $m['growth_ns'], 'scans' => $m['scans'], 'visits' => $m['visits']]);
     $frameworks = ['lazy_loading' => isset($events['LazyLoad']) ? 'laravel' : 'doctrine', 'factory_cascade' => stack('factories', $events),
         'slow_sql' => 'generic', 'destructive_db_reset' => stack('reset', $events), 'profiler_in_test' => 'generic',
-        'heavy_identity_map' => 'doctrine', 'kernel_reboot_churn' => stack('app', $events), 'over_booted_test' => stack('app', $events),
+        'heavy_identity_map' => 'doctrine', 'kernel_reboot_churn' => $app, 'over_booted_test' => $app,
         'memory_retention' => 'generic'];
     foreach (array_intersect_key($leads, $frameworks) as $kind => $lead) {
         [$where, $evidence] = located($lead);

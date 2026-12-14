@@ -177,10 +177,9 @@ function location(string $where, string $packages): array
  */
 function ints(array $fields): array
 {
-    foreach ($fields as $f) {
-        if ($f === '' || strlen($f) > 18 || strspn($f, '0123456789') !== strlen($f)) {
-            throw new \RuntimeException('Malformed trace number');
-        }
+    // One match per record, not one check per field: this runs for every trace row.
+    if ($fields && !preg_match('/^\d{1,18}(?:\t\d{1,18})*+$/D', implode("\t", $fields))) {
+        throw new \RuntimeException('Malformed trace number');
     }
 
     return array_map('intval', $fields);
@@ -468,6 +467,9 @@ function readTrace($fp, ?bool &$complete = null, bool $allowEmpty = false, ?Fixt
     $fixtures ??= new FixtureSeries();
     $done = false;
     $index = $invalid = 0;
+    $layerOf = eventLayers();
+    // Every case of a file names it again: resolve each path once.
+    $paths = [];
     try {
         while (($line = fgets($fp)) !== false && str_ends_with($line, "\n")) {
             if ($done) {
@@ -577,13 +579,13 @@ function readTrace($fp, ?bool &$complete = null, bool $allowEmpty = false, ?Fixt
                     }
                     break;
                 case 'G':
-                    if ($outsideHeader !== null && $n === 4 && isset(eventLayers()[$row[0]]) && !isset($groups[$row[0]])) {
+                    if ($outsideHeader !== null && $n === 4 && isset($layerOf[$row[0]]) && !isset($groups[$row[0]])) {
                         [$calls, $exclusive, $inclusive] = ints(array_slice($row, 1));
                         $groups[$row[0]] = compact('calls', 'exclusive', 'inclusive');
                         continue 2;
                     }
                     if ($case !== null && $context !== null && $n >= 4 && !isset($groups[$row[0]])) {
-                        $layer = eventLayers()[$row[0]] ?? null;
+                        $layer = $layerOf[$row[0]] ?? null;
                         if ($layer === null) {
                             break;
                         }
@@ -637,7 +639,7 @@ function readTrace($fp, ?bool &$complete = null, bool $allowEmpty = false, ?Fixt
             if ($leads || $factory !== null) {
                 diagnostics($m, $leads, $factory, $classes);
             }
-            $file = relative($case['file']);
+            $file = $paths[$case['file']] ??= relative($case['file']);
             $identity = ['file' => $file, 'method' => $case['method'], 'case_index' => $index];
             $slowest[] = $identity + ['wall_ns' => $case['wall']];
             if (count($slowest) >= 2 * MAX_LISTED) {
@@ -645,7 +647,6 @@ function readTrace($fp, ?bool &$complete = null, bool $allowEmpty = false, ?Fixt
             }
             $files[$file] ??= [];
             add($files[$file], $m);
-            add($total, $m);
             $context['sleepSite'] = $case['sleepSite'];
             if (isset($context['maxOp']) || $m['layers_ns']['profiler']) {
                 databaseLeads($m, $context, $leads);
@@ -667,6 +668,10 @@ function readTrace($fp, ?bool &$complete = null, bool $allowEmpty = false, ?Fixt
             return [];
         }
         throw new \RuntimeException('No test cases observed. Check filters and runner startup.');
+    }
+    // Sums and peaks regroup freely: fold the files once instead of every case twice.
+    foreach ($files as $metrics) {
+        add($total, $metrics);
     }
     // Even an entirely excluded selection must explain what happened.
     $total['invalid_tests'] = $invalid;
