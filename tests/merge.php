@@ -100,6 +100,11 @@ try {
     check($rc === 0 && str_contains($out, 'straggler #1 slow job.json') && str_contains($out, 'max / mean) 2.00x')
         && str_contains($out, 'LPT estimate by file: 11.000 s') && file_get_contents("$dir/human.json") === $json, 'human and saved JSON');
 
+    // Text from a shard is data: control codes never reach the terminal.
+    $hostile = with(with($c, ['findings', 0, 'site'], "src/\e[31mWait.php:3"), ['findings', 0, 'packages'], ['acme/\e[31mretry']);
+    $hostile['findings'][0]['examples'][0]['method'] = "test\e[31m";
+    [$rc, $out] = offline('merge', [write('hostile.json', $hostile), $paths[1]]);
+    check($rc === 0 && !str_contains($out, "\e") && str_contains($out, 'Investigate'), 'terminal output has no control codes');
     $b['php'] = '8.4.0';
     $b['runner_exit'] = 17;
     $b['totals']['invalid_tests'] = $b['totals']['clipped_tests'] = 1;

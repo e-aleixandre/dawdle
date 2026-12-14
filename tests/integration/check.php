@@ -554,6 +554,13 @@ $checks = [
         ensure($t['sql_template_calls'] === 24097 && $t['sql_ops'] === 24097 && $t['sql_repeats'] === 1, "$name: statement counts");
         ensure(!found($r, 'repeated_reads'), "$name: clipped counters make no scoped reads");
     },
+    // Only Composer names are packages: vendor/bin/.tool is not one, and vendor/acme/sleeper is.
+    'VendorPathTest' => static function (string $raw, string $name): void {
+        $sleeps = examples(found(validate($name, $raw, 2), 'sleep'));
+        ensure(($sleeps['testPackageBetweenTestAndTool']['finding']['packages'] ?? null) === ['acme/sleeper'], "$name: package missing");
+        ensure(!isset($sleeps['testToolWithoutPackage']['finding']['packages']) && siteOf($sleeps['testToolWithoutPackage']['finding'], $name),
+            "$name: hidden vendor directory named a package");
+    },
     // Real Pest file: every case is a generated Pest case.
     'PestFileTest' => static function (string $raw, string $name): void {
         $t = validate($name, $raw, 4)['totals'];

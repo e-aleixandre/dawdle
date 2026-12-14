@@ -279,6 +279,20 @@ try {
         && str_contains($o, 'resolved sleep (fixed)  -20.000 ms'), 'human finding changes');
     [$j] = jdiff(report([], [], null, []), report([], [], null, []));
     check($j['findings'] === [], 'empty findings');
+    // A layer hotspot is no location: layers_ns already compares the layer.
+    $hotspot = ['kind' => 'hotspot', 'layer' => 'setup', 'exposed_ns' => 300 * $ms, 'files' => 1, 'framework' => 'generic',
+        'advice' => 'No specific cause found.', 'top_files' => [['file' => 'a.php', 'layer_ns' => 300 * $ms, 'tests' => 1]]];
+    check(changes([], [$hotspot]) === [] && changes([$hotspot], []) === [], 'layer hotspots are not finding changes');
+    check(array_keys(changes([$hotspot], [$hotspot, at(1, 20 * $ms)])) === ['sleep||a.php:1'], 'located findings still compare beside a hotspot');
+    // Fields that advice and summaries read must be there.
+    $noPattern = finding('sleep', 20 * $ms, ['site' => 'a.php:1']);
+    $noExamples = finding('sleep', 20 * $ms, ['pattern' => 'fixed', 'site' => 'a.php:1'], []);
+    foreach (['without pattern' => $noPattern, 'without examples' => $noExamples] as $name => $bad) {
+        foreach ([[report(), report([], [], null, [$bad])], [report([], [], null, [$bad]), report()]] as [$base, $head]) {
+            [$c, $o, $e] = dawdle([write('b.json', $base), write('h.json', $head)]);
+            check($c === 2 && $o === '' && $e !== '', "sleep finding $name is invalid");
+        }
+    }
 
     // Unknown additive fields are tolerated; all-excluded reports are valid.
     $extra = with(with(report(['lazy_loading_calls' => 3]), ['new_top'], ['x' => 1]), ['findings', 1], finding('brand_new_kind', 20 * $ms,

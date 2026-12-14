@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 require __DIR__ . '/reader.php';
+require dirname(__DIR__) . '/src/spool.php';
 
 function expect(bool $ok, string $test): void
 {
@@ -274,3 +275,73 @@ rewind($fp);
 Dawdle\readTrace($fp, $complete);
 expect($complete === true, 'other exclusions keep the process complete');
 echo "OK: aborted process\n";
+
+// Kinds count against every layer they can explain, so no "no cause found" hotspot sits beside them.
+$layerOf = static fn(array $doc): array => array_column(array_filter($doc['findings'], static fn($f) => isset($f['top_files'])), 'layer');
+$bigFactories = "F\t2\t2\t3\t5000000\t5000000\nC\tRootFactory\t2\t0\t5000000\nC\tChildFactory\t0\t2\t4000000\n";
+$foundry = sample(['Foundry' => [4, 5_000_000]], RUNTIME_ROW . $bigFactories);
+$doc = report($foundry);
+expect(in_array('factory_cascade', array_column($doc['findings'], 'kind'), true) && !in_array('foundry', $layerOf($doc), true),
+    'Foundry cascade explains the foundry layer');
+$doc = report(sample(['Foundry' => [4, 5_000_000]]));
+expect(in_array('foundry', $layerOf($doc), true), 'control: Foundry time without a cascade is a hotspot');
+$churn = report(sample(['AppRefresh' => [5, 5_000_000]]));
+expect(isset(findings(sample(['AppRefresh' => [5, 5_000_000]]))['kernel_reboot_churn']) && !in_array('laravel_app', $layerOf($churn), true),
+    'Laravel reboot churn explains laravel_app');
+echo "OK: kinds explain several layers\n";
+
+// Sleep and HTTP advice names the package to configure, and fakes the framework clock.
+$sleepAdvice = fn(string $packages, string $events = 'Sleep') => findings(sample([$events => [1, 1000]], site: 'app/Job.php:3',
+    packages: $packages))['sleep'][0]['advice'];
+$both = $sleepAdvice('guzzlehttp/guzzle aws/aws-sdk-php');
+expect(str_contains($both, 'inside aws/aws-sdk-php') && !str_contains($both, 'guzzle'), 'fixed sleep names the client, not the transport');
+expect(str_contains($sleepAdvice('laravel/framework'), 'Sleep::fake()'), 'Laravel Sleep recipe');
+expect(str_contains($sleepAdvice('symfony/clock'), 'MockClock'), 'Symfony clock recipe');
+expect(!str_contains($sleepAdvice('acme/poller'), 'fake'), 'other packages get no clock recipe');
+$http = fn(string $packages) => findings(retryCase(packages: $packages))['outbound_http'][0]['advice'];
+expect(str_contains($http('guzzlehttp/guzzle aws/aws-sdk-php'), 'aws/aws-sdk-php'), 'HTTP advice names the client');
+expect(str_contains($http('guzzlehttp/psr7'), 'MockHandler'), 'transport only: Guzzle mock handler');
+$retry = findings(str_replace("testRun\t\t\n", "testRun\tTest.php:4\tguzzlehttp/guzzle aws/aws-sdk-php\n",
+    retryCase(packages: 'guzzlehttp/guzzle aws/aws-sdk-php')))['sleep'][0]['advice'];
+expect(str_contains($retry, 'inside aws/aws-sdk-php'), 'retry advice names the client');
+echo "OK: package advice\n";
+
+// Doctrine alone has no DAMA bundle to recommend.
+$resetAdvice = fn(string $event) => findings(sample([$event => [1, 100], 'Direct' => [1, 500]], RUNTIME_ROW . "D\t500\t0\t0\t0\t1\t500\t\t\t\t\n"))['destructive_db_reset'][0]['advice'];
+$doctrineOnly = $resetAdvice('Flush');
+expect(str_contains($doctrineOnly, 'beginTransaction()') && str_contains($doctrineOnly, 'rollBack()')
+    && !str_contains($doctrineOnly, 'dama'), 'Doctrine-only reset recipe');
+expect(str_contains($resetAdvice('Kernel'), 'dama/doctrine-test-bundle'), 'Symfony reset recipe');
+echo "OK: reset recipes\n";
+
+// Located findings rank by exposure; unexplained layers follow however large; the terminal shows two.
+$located = str_repeat(sample(['Sleep' => [1, 1_000_000]], wall: 100_000_000, site: 'tests/A.php:1'), 1);
+$ordered = report($located . sample(['Sleep' => [1, 2_000_000]], wall: 100_000_000, site: 'tests/B.php:1', file: 'B.php'))['findings'];
+$kinds = array_map(static fn(array $f): string => isset($f['top_files']) ? 'layer' : 'located', $ordered);
+expect($kinds === ['located', 'located', 'layer'] && $ordered[0]['site'] === 'tests/B.php:1'
+    && $ordered[2]['exposed_ns'] > $ordered[0]['exposed_ns'], 'located findings first, layer hotspot last despite its size');
+$many = report(sample(['Setup' => [1, 30_000_000], 'Teardown' => [1, 20_000_000]], wall: 100_000_000), 0);
+$manyLayers = array_filter($many['findings'], static fn($f) => isset($f['top_files']));
+expect(count($manyLayers) >= 3, 'control: three layer hotspots exist');
+ob_start();
+Dawdle\humanFindings($many['findings'], 100_000_000, 0.0);
+$shown = ob_get_clean();
+expect(substr_count($shown, 'hotspot ') === 2 && str_contains($shown, '+1 more finding(s)'), 'terminal shows two layer hotspots');
+echo "OK: finding order\n";
+
+// Worker traces: one file seen by two processes is one file, its cases add up.
+$workerSpool = sys_get_temp_dir() . '/dawdle-workers-' . getmypid();
+mkdir($workerSpool, 0700);
+try {
+    $one = sample(['Sleep' => [1, 5_000_000]], site: 'tests/Wait.php:3');
+    file_put_contents("$workerSpool/1-0.trace", "W\t1\n" . $one . "END\n");
+    file_put_contents("$workerSpool/2-0.trace", "W\t1\n" . $one . "END\n");
+    $merged = Dawdle\readSpool($workerSpool, 0.0, serial: false);
+    $s = found($merged, 'sleep')[0];
+    expect($merged['totals']['tests'] === 2 && $s['cases'] === 2 && $s['files'] === 1 && $s['exposed_ns'] === 10_000_000,
+        'worker traces sum cases, share files');
+} finally {
+    array_map('unlink', glob("$workerSpool/*") ?: []);
+    rmdir($workerSpool);
+}
+echo "OK: worker findings\n";
