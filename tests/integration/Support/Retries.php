@@ -23,13 +23,13 @@ final class Retries
         return "http://$address/canary?token=canary";
     }
 
-    /** Three attempts with 20 ms of library back-off between them. */
-    public static function exhaust(): void
+    /** Three attempts with library back-off between them. */
+    public static function exhaust(int $backoffMs = 20): void
     {
         $stack = HandlerStack::create(new CurlHandler());
         $stack->push(Middleware::retry(
             static fn (int $retries, $request, $response, $error): bool => $retries < 2 && $error instanceof ConnectException,
-            static fn (): int => 20,
+            static fn (): int => $backoffMs,
         ));
         try {
             (new Client(['handler' => $stack, 'proxy' => '']))->get(self::refused());

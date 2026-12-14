@@ -80,9 +80,11 @@ final class TransportTest extends TestCase
         self::assertSame('ok', $client->request('GET', $this->loopback())->getContent());
     }
 
+    /** Back-off stays the larger share of the sleep even if a loaded scheduler
+     * stretches the test's own pause: 100 ms of retries against 20 ms. */
     public function testLibraryRetries(): void
     {
-        Retries::exhaust();
+        Retries::exhaust(backoffMs: 50);
         usleep(20_000);
         self::assertTrue(true);
     }
