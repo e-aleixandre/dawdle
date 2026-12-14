@@ -343,6 +343,8 @@ $waiting = report(str_repeat($sleepySetup, 3));
 $world = found($waiting, 'repeated_fixture_world')[0];
 expect($ranks($waiting)[0] === 'sleep' && $world['exposed_ns'] === 24_000_000 && $world['nested_sleep_ns'] === 18_000_000
     && str_starts_with($world['advice'], 'Mostly sleep inside this setup: see the sleep finding.'), 'a sleeping setup ranks after its sleep');
+expect($waiting['totals']['layers_ns']['setup'] === 6_000_000 && !in_array('setup', array_column($waiting['findings'], 'layer'), true),
+    'a fixture world explains its setup layers');
 $sites = '';
 for ($i = 1; $i <= 8; ++$i) {
     $sites .= sample(['Sleep' => [1, $i * 1_000_000]], wall: 100_000_000, site: "tests/S$i.php:1");

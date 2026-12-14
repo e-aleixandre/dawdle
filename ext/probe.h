@@ -250,6 +250,8 @@ static inline int resetting(void)
 {
     return 0 RESET_GROUPS(RESET_ACTIVE);
 }
+#undef RESET_CASE
+#undef RESET_ACTIVE
 extern struct evidence probe_evidence;
 extern struct sql_table probe_sql;
 extern struct scans probe_scans;

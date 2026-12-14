@@ -19,7 +19,7 @@ Wall-clock means, seconds. A = plain PHP, C = Dawdle (`dawdle/2`). Overhead = `1
 | Laravel.io, BlockUsers only | 6 / 10 | 6 | 2.1079 | 2.2776 | **+8.05%** |
 | Short SQLite cases (synthetic) | 1,500 / 4,500 | 12 | 0.1188 | 0.2552 | **+114.83%** |
 
-This was a shared host with few repetitions: small differences can be noise (three profiled runs of the full Activitylog suite under Dawdle 0.2.0 ranged from 1.99 to 2.33 s). The synthetic workload is deliberately hostile to per-case overhead: the fixed cost per case dominates when each case takes under a millisecond. There, most of the difference is the analysis after the runner exits, about 0.12 s for 1,500 cases (about 0.05 s with 0.2.0's simpler report): it grows with the number of cases, not with their duration. The CSV also holds CPU time (`cpu_s`: child user + system) and summed JUnit case time (`junit_s`) for every run.
+This was a shared host with few repetitions: small differences can be noise (three profiled runs of the full Activitylog suite under Dawdle 0.2.0 ranged from 1.99 to 2.33 s). The synthetic workload is deliberately hostile to per-case overhead: the fixed cost per case dominates when each case takes under a millisecond. There, most of the difference is the analysis after the runner exits, about 0.12 s for 1,500 cases (about 0.05 s with 0.2.0's simpler report, in separate runs outside the CSV): it grows with the number of cases, not with their duration. The CSV also holds CPU time (`cpu_s`: child user + system) and summed JUnit case time (`junit_s`) for every run.
 
 ## Method
 
