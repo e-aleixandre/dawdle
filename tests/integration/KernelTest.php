@@ -26,6 +26,8 @@ final class SampleKernel extends Kernel
     {
         $loader->load(static function (ContainerBuilder $container): void {
             $container->setParameter('dawdle.sample', 'ok');
+            // A public service is dumped to its own factory file, which the container loads on first use.
+            $container->register('dawdle.list', \ArrayObject::class)->setPublic(true);
         });
     }
 
@@ -70,6 +72,7 @@ final class KernelTest extends TestCase
         try {
             self::assertSame('ok', $kernel->getContainer()->getParameter('dawdle.sample'));
             self::assertSame([], $kernel->getBundles());
+            self::assertInstanceOf(\ArrayObject::class, $kernel->getContainer()->get('dawdle.list'));
         } finally {
             $kernel->shutdown();
         }

@@ -3,13 +3,20 @@ on:
   push:
     branches: [main, 'feat/**']
   pull_request:
+  # Weekly, and on demand, the -latest fixtures ignore their locks and take the
+  # newest stable framework releases, so a renamed hook fails here first.
+  schedule:
+    - cron: '23 5 * * 1'
+  workflow_dispatch:
 permissions:
   contents: read
+env:
+  UNLOCKED_FIXTURES: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && '1' || '' }}
 jobs:
   test:
     name: linux ${{ matrix.runner == 'ubuntu-24.04-arm' && 'aarch64' || 'x86_64' }} / PHP ${{ matrix.php }}
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 18
+    timeout-minutes: 25
     strategy:
       fail-fast: false
       matrix:
@@ -74,7 +81,7 @@ jobs:
   macos:
     name: macOS arm64 / Homebrew PHP
     runs-on: macos-15
-    timeout-minutes: 25
+    timeout-minutes: 35
     env:
       HOMEBREW_NO_AUTO_UPDATE: '1'
       HOMEBREW_NO_INSTALL_CLEANUP: '1'

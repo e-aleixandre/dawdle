@@ -4,15 +4,16 @@ declare(strict_types=1);
 
 namespace Dawdle\Tests;
 
+use Dawdle\Tests\Support\OrmConfig;
 use Dawdle\Tests\Support\Sample;
 use Doctrine\Common\DataFixtures\FixtureInterface;
 use Doctrine\DBAL\DriverManager;
 use Doctrine\ORM\EntityManager;
-use Doctrine\ORM\ORMSetup;
 use Doctrine\ORM\Tools\SchemaTool;
 use Doctrine\Persistence\ObjectManager;
 use PHPUnit\Framework\TestCase;
 
+require_once __DIR__ . '/Support/OrmConfig.php';
 require_once __DIR__ . '/Support/Sample.php';
 
 /**
@@ -29,7 +30,7 @@ final class DoctrineSuiteTest extends TestCase
     {
         $this->em = new EntityManager(
             DriverManager::getConnection(['driver' => 'pdo_sqlite', 'memory' => true]),
-            ORMSetup::createAttributeMetadataConfiguration([__DIR__ . '/Support'], true),
+            OrmConfig::attributes(__DIR__ . '/Support'),
         );
         (new SchemaTool($this->em))->createSchema([$this->em->getClassMetadata(Sample::class)]);
 

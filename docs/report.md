@@ -120,7 +120,7 @@ are needed.
 
 **Process isolation.** With `--process-isolation`, Dawdle counts
 `TestCase::run` in the executing PHPUnit child, not the waiting parent. This
-was exercised with PHPUnit 9.6 and 11.5. Cases skipped before a child starts
+was exercised with PHPUnit 9.6, 11.5, 12.5 and 13. Cases skipped before a child starts
 may be absent. Without the flag, Dawdle reads only the `processIsolation`
 attribute of the configuration PHPUnit would load (`-c` / `--configuration`,
 a file or a directory, otherwise `phpunit.xml`, `phpunit.dist.xml` or

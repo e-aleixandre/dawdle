@@ -10,6 +10,7 @@ use Doctrine\DBAL\Connection;
 use Doctrine\DBAL\DriverManager;
 use Doctrine\DBAL\Exception\LockWaitTimeoutException;
 use Doctrine\DBAL\Logging\Middleware;
+use Doctrine\DBAL\ParameterType;
 use PHPUnit\Framework\TestCase;
 use Psr\Log\NullLogger;
 use Symfony\Bridge\Doctrine\Middleware\Debug\DebugDataHolder;
@@ -53,7 +54,7 @@ final class DoctrineDiagnosticsTest extends TestCase
         $config = (new Configuration())->setMiddlewares([new Middleware(new NullLogger())]);
         $db = DriverManager::getConnection(['driver' => 'pdo_sqlite', 'memory' => true], $config);
         self::assertSame(1, $db->fetchOne('SELECT 1'));
-        self::assertSame(2, $db->fetchOne('SELECT ?', [2], [\PDO::PARAM_INT]));
+        self::assertSame(2, $db->fetchOne('SELECT ?', [2], [ParameterType::INTEGER]));
     }
 
     public function testDebugMiddlewareCollectsQueries(): void

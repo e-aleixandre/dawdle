@@ -16,7 +16,11 @@
         "zenstruck/foundry": "2.17.1",
         "nelmio/alice": "3.15.0",
         "doctrine/data-fixtures": "2.2.2",
-        "phpspec/prophecy": "^1.20"
+        "phpspec/prophecy": "^1.20",
+        "twig/twig": "^3.0",
+        "symfony/validator": "^7.4",
+        "symfony/serializer": "^6.4",
+        "symfony/messenger": "^6.4"
     },
     "config": {"platform": {"php": "8.2.26"}}
 }

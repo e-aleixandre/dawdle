@@ -4,12 +4,14 @@ declare(strict_types=1);
 
 namespace Dawdle\Tests;
 
+use Dawdle\Tests\Support\OrmConfig;
 use Dawdle\Tests\Support\Sample;
 use Doctrine\DBAL\DriverManager;
 use Doctrine\ORM\EntityManager;
-use Doctrine\ORM\ORMSetup;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
+require_once __DIR__ . '/Support/OrmConfig.php';
 require_once __DIR__ . '/Support/Sample.php';
 
 /**
@@ -20,10 +22,13 @@ require_once __DIR__ . '/Support/Sample.php';
  */
 final class ObservationTest extends TestCase
 {
-    /** @dataProvider modes */
+    /** PHPUnit 9 reads the annotation; 10 and later read the attribute.
+     * @dataProvider modes
+     */
+    #[DataProvider('modes')]
     public function testVisits(bool $release): void
     {
-        $config = ORMSetup::createAttributeMetadataConfiguration([__DIR__ . '/Support'], true);
+        $config = OrmConfig::attributes(__DIR__ . '/Support');
         $em = new EntityManager(
             DriverManager::getConnection(['driver' => 'pdo_sqlite', 'memory' => true]),
             $config,

@@ -4,12 +4,14 @@ declare(strict_types=1);
 
 namespace Dawdle\Tests;
 
+use Dawdle\Tests\Support\OrmConfig;
 use Doctrine\Common\Collections\Collection;
 use Doctrine\DBAL\DriverManager;
 use Doctrine\ORM\EntityManager;
 use Doctrine\ORM\Mapping as ORM;
-use Doctrine\ORM\ORMSetup;
 use PHPUnit\Framework\TestCase;
+
+require_once __DIR__ . '/Support/OrmConfig.php';
 
 #[ORM\Entity, ORM\Table(name: 'shelves')]
 class Shelf
@@ -41,7 +43,7 @@ final class DoctrineReadsTest extends TestCase
     protected function setUp(): void
     {
         $db = DriverManager::getConnection(['driver' => 'pdo_sqlite', 'memory' => true]);
-        $this->em = new EntityManager($db, ORMSetup::createAttributeMetadataConfiguration([__DIR__], true));
+        $this->em = new EntityManager($db, OrmConfig::attributes(__DIR__));
         $db->executeStatement('CREATE TABLE shelves (id INTEGER PRIMARY KEY, name TEXT)');
         $db->executeStatement('CREATE TABLE books (id INTEGER PRIMARY KEY, shelf_id INTEGER)');
         for ($i = 1; $i <= 6; ++$i) {

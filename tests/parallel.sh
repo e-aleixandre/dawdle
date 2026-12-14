@@ -3,7 +3,7 @@
 # its own vendor tree, so ParaTest gets a PHPUnit-only project built offline.
 set -eu
 out=$1
-vendor=$PWD/tests/projects/modern/vendor
+vendor=$PWD/tests/projects/$2/vendor
 
 # Assert the exit status, then the one JSON document: 2 workers, the exact
 # cases, layers adding up to case time, and the sleeps of the passing cases.

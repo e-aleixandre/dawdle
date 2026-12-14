@@ -2,7 +2,7 @@
 # Collision discovers Pest through Composer; test both branches of its real command.
 set -eu
 out=$1
-vendor=$PWD/tests/projects/modern/vendor
+vendor=$PWD/tests/projects/$2/vendor
 app=$out/artisan-app
 cp -R tests/fixtures/artisan "$app"
 sh tests/pest-vendor.sh "$vendor" "$app/vendor"

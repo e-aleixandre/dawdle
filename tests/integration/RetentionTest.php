@@ -4,13 +4,17 @@ declare(strict_types=1);
 
 namespace Dawdle\Tests;
 
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
 final class RetentionTest extends TestCase
 {
     private static array $cache = [];
 
-    /** @dataProvider cases */
+    /** PHPUnit 9 reads the annotation; 10 and later read the attribute.
+     * @dataProvider cases
+     */
+    #[DataProvider('cases')]
     public function testSmallAllocation(int $key): void
     {
         self::$cache[$key] = str_repeat('a', 2 << 20);

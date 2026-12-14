@@ -22,6 +22,15 @@ final class Helper
 
 final class RecoveryTest extends TestCase
 {
+    /** Declared here: PHPUnit 10 and later skip the empty hooks of TestCase itself. */
+    protected function setUp(): void
+    {
+    }
+
+    protected function tearDown(): void
+    {
+    }
+
     public function testBefore(): void
     {
         $helper = new Helper();

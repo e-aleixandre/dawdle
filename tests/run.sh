@@ -10,9 +10,10 @@ trap 'exit 143' TERM
 tmp=$(CDPATH= cd -- "$tmp" && pwd -P)
 unset DAWDLE_SO DAWDLE_NEGATIVE
 export XDG_CACHE_HOME="$tmp/cache"
-for suite in orm modern; do
+. tests/projects.sh
+for suite in $projects; do
     test -x "tests/projects/$suite/vendor/bin/dawdle" || {
-        echo "Run composer install -d tests/projects/$suite first" >&2; exit 2;
+        echo "Run sh tests/install.sh first: tests/projects/$suite is not installed" >&2; exit 2;
     }
 done
 php -n tests/analyzer.php
@@ -52,93 +53,120 @@ set -- "$spool"/*
 test $# = 1
 tail -n 1 "$1" | grep -Fxq END
 echo 'OK: compiler, reusable private cache, phpize, spool validation'
-sh tests/artisan.sh "$tmp"
-sh tests/parallel.sh "$tmp"
-cd "$root/tests/projects/orm"
-sh ../../cli.sh "$tmp"
-sh ../../partial.sh "$tmp"
-for suite in orm modern; do
-    cd "$root/tests/projects/$suite"
-    case $suite in
-        orm) tests='PrepareTest RuntimeTest RetentionTest RecoveryTest DepthTest ObservationTest AdapterTest ToolsTest KernelTest DoctrineSuiteTest DoctrineDiagnosticsTest DoctrineReadsTest FoundryCascadeTest SqlFloodTest' ;;
+
+# Run one family's integration cases in its project and check every report.
+integration() {
+    case $1 in
+        orm) tests='PrepareTest RuntimeTest RetentionTest RecoveryTest DepthTest ObservationTest AdapterTest ToolsTest KernelTest ComponentsTest DoctrineSuiteTest DoctrineDiagnosticsTest DoctrineReadsTest FoundryCascadeTest SqlFloodTest' ;;
         modern) tests='HookTest IsolationTest EcosystemTest LazyDatabaseTest MigrationsTest TruncationTest LaravelSuiteTest LaravelDiagnosticsTest CakeOrmTest PestFileTest LaravelReadsTest LaravelCascadeTest InfrastructureTest TransportTest VendorPathTest SideEffectsTest IsolatedFixtureTest' ;;
     esac
     for test in $tests; do
         runner=vendor/bin/phpunit
-        if [ "$test" = PestFileTest ]; then runner=vendor/bin/pest; fi
-        vendor/bin/dawdle --min-ms 0 --out "$tmp/$test.json" "$runner" --no-configuration \
-            --bootstrap vendor/autoload.php "../../integration/$test.php" >"$tmp/$test.log" 2>&1 || {
-            cat "$tmp/$test.log" >&2; exit 1;
+        # Pest 4 requires its test directory to exist.
+        if [ "$test" = PestFileTest ]; then runner='vendor/bin/pest --test-directory=../../integration'; fi
+        vendor/bin/dawdle --min-ms 0 --out "$out/$test.json" $runner --no-configuration \
+            --bootstrap vendor/autoload.php "../../integration/$test.php" >"$out/$test.log" 2>&1 || {
+            cat "$out/$test.log" >&2; exit 1;
         }
-        grep -q '^Dawdle |' "$tmp/$test.log"
-        grep -q '^Slowest tests:' "$tmp/$test.log"
+        grep -q '^Dawdle |' "$out/$test.log"
+        grep -q '^Slowest tests:' "$out/$test.log"
         if [ "$test" = RecoveryTest ]; then
-            grep -q 'partial report; 1 invalid' "$tmp/$test.log"
-            grep -q 'testFiber (Fiber switch' "$tmp/$test.log"
+            grep -q 'partial report; 1 invalid' "$out/$test.log"
+            grep -q 'testFiber (Fiber switch' "$out/$test.log"
         fi
         if [ "$test" = IsolationTest ]; then
-            grep -q 'add --process-isolation after the runner' "$tmp/$test.log"
+            grep -q 'add --process-isolation after the runner' "$out/$test.log"
         fi
-        php ../../integration/check.php "$test" "$tmp/$test.json"
+        php ../../integration/check.php "$test" "$out/$test.json"
     done
+}
+
+orm_family() {
+    cd "$root/tests/projects/$1"
+    if [ "$1" = orm ]; then sh ../../cli.sh "$out"; fi
+    sh ../../partial.sh "$out"
+    integration orm
+}
+
+modern_family() {
+    cd "$root"
+    sh tests/artisan.sh "$out" "$1"
+    sh tests/parallel.sh "$out" "$1"
+    cd "$root/tests/projects/$1"
+    integration modern
+
+    # Global isolation must count the executing children, not the waiting parents.
+    vendor/bin/dawdle --format=json vendor/bin/phpunit --process-isolation --no-configuration \
+        --bootstrap vendor/autoload.php ../../integration/IsolationTest.php >"$out/isolated.json"
+    php -n -r '
+        $j = json_decode(file_get_contents($argv[1]), flags: JSON_THROW_ON_ERROR);
+        exit($j->workers === 2 && $j->totals->tests === 2 && !$j->totals->invalid_tests
+            && array_sum((array) $j->totals->layers_ns) === $j->totals->wall_ns ? 0 : 1);' "$out/isolated.json"
+
+    # Isolation from XML alone selects worker collection, so the children are profiled.
+    printf '%s\n' '<phpunit processIsolation="true"/>' >"$out/isolated.xml"
+    vendor/bin/dawdle --format=json vendor/bin/phpunit -c "$out/isolated.xml" \
+        --bootstrap vendor/autoload.php ../../integration/IsolationTest.php >"$out/configured.json"
+    php -n -r '
+        $j = json_decode(file_get_contents($argv[1]), flags: JSON_THROW_ON_ERROR);
+        $o = $j->outside;
+        // Children report their own bootstrap; the parent waiting on them reports nothing.
+        exit($j->workers === 2 && $j->totals->tests === 2 && !$j->totals->invalid_tests
+            && array_sum((array) $o->layers_ns) === $o->wall_ns && !$o->spawns && !isset($o->events->Wait) ? 0 : 1);' "$out/configured.json"
+
+    # Only excluded cases: the report is still written, but Dawdle fails despite a green runner.
+    rc=0
+    vendor/bin/dawdle --out "$out/excluded.json" vendor/bin/phpunit --no-configuration --bootstrap vendor/autoload.php \
+        --filter testIsolated ../../integration/IsolationTest.php >"$out/excluded.log" 2>&1 || rc=$?
+    test "$rc" = 2
+    grep -q "no valid test cases" "$out/excluded.log"
+    php -n -r '
+        $j = json_decode(file_get_contents($argv[1]), flags: JSON_THROW_ON_ERROR);
+        exit($j->runner_exit === 0 && $j->totals->tests === 0 && $j->totals->invalid_tests === 1
+            && array_column($j->excluded, "reason") === ["process_isolation"] ? 0 : 1);' "$out/excluded.json"
+
+    # One isolated process per case: the same setup shape repeats only across traces.
+    vendor/bin/dawdle --format=json --min-ms 0 vendor/bin/phpunit --process-isolation --no-configuration \
+        --bootstrap vendor/autoload.php ../../integration/IsolatedFixtureTest.php >"$out/fixtures.json"
+    php -n -r '
+        $j = json_decode(file_get_contents($argv[1]), true, flags: JSON_THROW_ON_ERROR);
+        $w = array_values(array_filter($j["findings"], fn($f) => $f["kind"] === "repeated_fixture_world"));
+        $x = $w[0]["examples"][0] ?? [];
+        exit($j["workers"] === 6 && count($w) === 1 && $w[0]["cases"] === 3 && str_ends_with($w[0]["file"], "IsolatedFixtureTest.php")
+            && $x["method"] === "testSameA" && $x["shared_cases"] === 3 && $x["processes"] === 3 && $x["setup_sql_ops"] === 4 ? 0 : 1);' "$out/fixtures.json"
+
+    # A command in the bootstrap runs before the first case and names its caller, not its arguments.
+    vendor/bin/dawdle --out "$out/outside.json" vendor/bin/phpunit --no-configuration \
+        --bootstrap ../../fixtures/command-bootstrap.php ../../integration/IsolationTest.php --filter testInProcess >"$out/outside.log"
+    grep -q '^Outside cases: ' "$out/outside.log"
+    grep -q 'process .*(1 spawn(s); slowest wait .*command-bootstrap.php:[0-9]' "$out/outside.log"
+    php -n -r '
+        $raw = file_get_contents($argv[1]);
+        $o = json_decode($raw, true, flags: JSON_THROW_ON_ERROR)["outside"];
+        exit(!str_contains($raw, "canary") && $o["before_first_ns"] >= 1.1e9 && $o["spawns"] === 1
+            && $o["layers_ns"]["process"] >= 1.1e9 && array_sum($o["layers_ns"]) === $o["wall_ns"]
+            && $o["before_first_ns"] + $o["between_ns"] + $o["after_last_ns"] === $o["wall_ns"]
+            && preg_match("~command-bootstrap\\.php:[1-9]\\d*$~", $o["max_wait_site"]) ? 0 : 1);' "$out/outside.json"
+}
+
+# Each generation of fixtures must fire every hook family on its own: a
+# framework release that renames a hooked method fails here, not in silence.
+for generation in '' -latest; do
+    out=$tmp/reports$generation
+    mkdir "$out"
+    families=
+    for family in orm modern; do
+        case " $projects " in *" $family$generation "*) "${family}_family" "$family$generation"; families="$families $family" ;; esac
+    done
+    if [ "$families" = ' orm modern' ]; then
+        php -n "$root/tests/hooks.php" "$root/ext/probe.h" "$out"
+    fi
 done
-
-# Global isolation must count the executing children, not the waiting parents.
-vendor/bin/dawdle --format=json vendor/bin/phpunit --process-isolation --no-configuration \
-    --bootstrap vendor/autoload.php ../../integration/IsolationTest.php >"$tmp/isolated.json"
-php -n -r '
-    $j = json_decode(file_get_contents($argv[1]), flags: JSON_THROW_ON_ERROR);
-    exit($j->workers === 2 && $j->totals->tests === 2 && !$j->totals->invalid_tests
-        && array_sum((array) $j->totals->layers_ns) === $j->totals->wall_ns ? 0 : 1);' "$tmp/isolated.json"
-
-# Isolation from XML alone selects worker collection, so the children are profiled.
-printf '%s\n' '<phpunit processIsolation="true"/>' >"$tmp/isolated.xml"
-vendor/bin/dawdle --format=json vendor/bin/phpunit -c "$tmp/isolated.xml" \
-    --bootstrap vendor/autoload.php ../../integration/IsolationTest.php >"$tmp/configured.json"
-php -n -r '
-    $j = json_decode(file_get_contents($argv[1]), flags: JSON_THROW_ON_ERROR);
-    $o = $j->outside;
-    // Children report their own bootstrap; the parent waiting on them reports nothing.
-    exit($j->workers === 2 && $j->totals->tests === 2 && !$j->totals->invalid_tests
-        && array_sum((array) $o->layers_ns) === $o->wall_ns && !$o->spawns && !isset($o->events->Wait) ? 0 : 1);' "$tmp/configured.json"
-
-# Only excluded cases: the report is still written, but Dawdle fails despite a green runner.
-rc=0
-vendor/bin/dawdle --out "$tmp/excluded.json" vendor/bin/phpunit --no-configuration --bootstrap vendor/autoload.php \
-    --filter testIsolated ../../integration/IsolationTest.php >"$tmp/excluded.log" 2>&1 || rc=$?
-test "$rc" = 2
-grep -q "no valid test cases" "$tmp/excluded.log"
-php -n -r '
-    $j = json_decode(file_get_contents($argv[1]), flags: JSON_THROW_ON_ERROR);
-    exit($j->runner_exit === 0 && $j->totals->tests === 0 && $j->totals->invalid_tests === 1
-        && array_column($j->excluded, "reason") === ["process_isolation"] ? 0 : 1);' "$tmp/excluded.json"
-
-# One isolated process per case: the same setup shape repeats only across traces.
-vendor/bin/dawdle --format=json --min-ms 0 vendor/bin/phpunit --process-isolation --no-configuration \
-    --bootstrap vendor/autoload.php ../../integration/IsolatedFixtureTest.php >"$tmp/fixtures.json"
-php -n -r '
-    $j = json_decode(file_get_contents($argv[1]), true, flags: JSON_THROW_ON_ERROR);
-    $w = array_values(array_filter($j["findings"], fn($f) => $f["kind"] === "repeated_fixture_world"));
-    $x = $w[0]["examples"][0] ?? [];
-    exit($j["workers"] === 6 && count($w) === 1 && $w[0]["cases"] === 3 && str_ends_with($w[0]["file"], "IsolatedFixtureTest.php")
-        && $x["method"] === "testSameA" && $x["shared_cases"] === 3 && $x["processes"] === 3 && $x["setup_sql_ops"] === 4 ? 0 : 1);' "$tmp/fixtures.json"
-
-# A command in the bootstrap runs before the first case and names its caller, not its arguments.
-vendor/bin/dawdle --out "$tmp/outside.json" vendor/bin/phpunit --no-configuration \
-    --bootstrap ../../fixtures/command-bootstrap.php ../../integration/IsolationTest.php --filter testInProcess >"$tmp/outside.log"
-grep -q '^Outside cases: ' "$tmp/outside.log"
-grep -q 'process .*(1 spawn(s); slowest wait .*command-bootstrap.php:[0-9]' "$tmp/outside.log"
-php -n -r '
-    $raw = file_get_contents($argv[1]);
-    $o = json_decode($raw, true, flags: JSON_THROW_ON_ERROR)["outside"];
-    exit(!str_contains($raw, "canary") && $o["before_first_ns"] >= 1.1e9 && $o["spawns"] === 1
-        && $o["layers_ns"]["process"] >= 1.1e9 && array_sum($o["layers_ns"]) === $o["wall_ns"]
-        && $o["before_first_ns"] + $o["between_ns"] + $o["after_last_ns"] === $o["wall_ns"]
-        && preg_match("~command-bootstrap\\.php:[1-9]\\d*$~", $o["max_wait_site"]) ? 0 : 1);' "$tmp/outside.json"
+reports=$tmp/reports
 
 cd "$root"
-bin/dawdle diff --format json "$tmp/DoctrineDiagnosticsTest.json" "$tmp/LaravelDiagnosticsTest.json" >/dev/null
-TMPDIR="$tmp" php -n tests/diff.php "$tmp"
+bin/dawdle diff --format json "$reports/DoctrineDiagnosticsTest.json" "$reports/LaravelDiagnosticsTest.json" >/dev/null
+TMPDIR="$tmp" php -n tests/diff.php "$reports"
 TMPDIR="$tmp" php -n tests/merge.php
-bin/dawdle merge --out "$tmp/merged.json" "$tmp/workers.json" "$tmp/isolated.json" "$tmp/LaravelCascadeTest.json"
+bin/dawdle merge --out "$tmp/merged.json" "$reports/workers.json" "$reports/isolated.json" "$reports/LaravelCascadeTest.json"
 bin/dawdle diff --format json "$tmp/merged.json" "$tmp/merged.json" >/dev/null

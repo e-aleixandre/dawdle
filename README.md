@@ -186,14 +186,14 @@ With `--fail-on-regression` and the default thresholds, exit **1** means total c
 | Linux x86-64 | PHP CLI 8.2, 8.3, 8.4, 8.5 (NTS) and 8.6 (official ZTS CLI, main thread only) |
 | Linux ARM64 (`aarch64`) | Verified in native CI with PHP 8.4. |
 | macOS Apple Silicon (`arm64`) | Verified in native CI on macOS 15 with Homebrew PHP 8.4. No Intel or Rosetta support. |
-| `php artisan test` | Tested in serial and parallel modes with Laravel 12, Collision 8.9, Symfony Process 7.4 and both PHPUnit 11.5 and Pest 3.8. |
-| Test runners | PHPUnit 9.6 and 11.5, Pest 3.8 in CI |
-| Frameworks | Laravel 12 / Eloquent, Symfony 6.4 / Doctrine ORM 2.20, CakePHP 5.4 |
+| `php artisan test` | Tested in serial and parallel modes with Laravel 12 and 13, Collision 8.9, ParaTest 7, Symfony Process 7.4 and PHPUnit 11.5 / 12.5 or Pest 3.8 / 4.7. |
+| Test runners | PHPUnit 9.6, 11.5 and 12.5, Pest 3.8 and 4.7 in CI. A weekly CI run also takes the newest stable releases (PHPUnit 13 and Pest 5 at the time of writing). |
+| Frameworks | Laravel 12 and 13 / Eloquent; Symfony 6.4 and 7.4 with Doctrine ORM 2.20, or ORM 3.8 / DBAL 4.6 with native lazy objects on PHP 8.4+; CakePHP 5.4. CI fails if any observed hook stops firing on these fixtures. |
 | Other integrations | PDO, Mockery, Prophecy, Faker, Foundry, Alice, Data Fixtures, password hashing, explicit waits, garbage collection and autoloading |
 
 - `runner_ns` includes startup, bootstrap and suite work. Case time covers `TestCase::run` including setup and teardown. Providers, class setup and `beforeAll` can run outside cases; the report's `outside` block shows what was observed there. Unobserved code belongs to its nearest observed parent.
 - `totals.tests` counts valid observed `TestCase::run` invocations, not declared tests. A suite skipped before `run` (for example in `setUpBeforeClass`) contributes neither tests nor invalid cases. See [report counts](docs/report.md).
-- Parallel coverage: ParaTest, Pest 3.8 and Laravel 12 `--parallel`, and PHPUnit 9.6 / 11.5 `--process-isolation` or `processIsolation="true"` in its XML configuration. CLI processes only, not web SAPIs or worker threads.
+- Parallel coverage: ParaTest, Pest 3.8 / 4.7 and Laravel 12 / 13 `--parallel`, and PHPUnit 9.6 / 11.5 / 12.5 `--process-isolation` or `processIsolation="true"` in its XML configuration. CLI processes only, not web SAPIs or worker threads.
 - For Artisan, `runner_ns` includes Artisan startup, but only test processes contribute cases. JSON mode adds `--without-tty` so runner output goes to stderr. Without `--parallel`, only the PHP process Artisan starts directly runs cases; if a custom command starts the runner differently, run `vendor/bin/phpunit` or `vendor/bin/pest` directly.
 - A Fiber switch, stack mismatch, excessive observed nesting, `exit()` inside a test or detected isolated test in serial mode excludes **that case**. The report lists the count and up to ten examples; valid neighbors stay in the totals. Each invocation has an index, not a dataset value.
 - SQL counts are **PDO only**. Native `mysqli`, `pgsql`, `sqlite3` and other drivers are not counted. Template matching uses in-memory hashes, so collisions are possible. A repeated SELECT is a lead, not proof of N+1.

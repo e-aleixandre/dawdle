@@ -4,16 +4,18 @@ declare(strict_types=1);
 
 namespace Dawdle\Tests;
 
+use Dawdle\Tests\Support\OrmConfig;
 use Doctrine\Common\DataFixtures\FixtureInterface;
 use Doctrine\DBAL\DriverManager;
 use Doctrine\ORM\EntityManager;
-use Doctrine\ORM\ORMSetup;
 use Doctrine\Persistence\ObjectManager;
 use Nelmio\Alice\Loader\NativeLoader;
 use PHPUnit\Framework\TestCase;
 use Zenstruck\Foundry\Configuration;
 use Zenstruck\Foundry\ObjectFactory;
 use Zenstruck\Foundry\Test\UnitTestConfig;
+
+require_once __DIR__ . '/Support/OrmConfig.php';
 
 final class Item
 {
@@ -66,7 +68,7 @@ final class AdapterTest extends TestCase
     {
         $em = new EntityManager(
             DriverManager::getConnection(['driver' => 'pdo_sqlite', 'memory' => true]),
-            ORMSetup::createAttributeMetadataConfiguration([__DIR__ . '/Support'], true),
+            OrmConfig::attributes(__DIR__ . '/Support'),
         );
         $db = $em->getConnection();
         $db->executeStatement('CREATE TABLE sample (id INTEGER PRIMARY KEY)');

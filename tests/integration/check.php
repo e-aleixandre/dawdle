@@ -536,14 +536,27 @@ $checks = [
         ensure(!found($r, 'repeated_fixture_world'), 'no fixtures in setup');
         ensure($t['layers_ns']['kernel'] > 0, "$name: kernel layer has no time");
         positive($t, ['Kernel', 'InitContainer'], $name);
+        exact($t, ['Container' => 1], $name);
         ensure(calls($t, 'Kernel') >= 2, "$name: boot and shutdown must both be observed");
     },
 
+    // Library internals vary by version: only calls through their own hook are exact.
+    'ComponentsTest' => static function (string $raw, string $name): void {
+        $t = validate($name, $raw, 6)['totals'];
+        positive($t, ['Twig', 'Validator', 'Serializer'], $name);
+        exact($t, ['Messenger' => 1, 'Recompute' => 1, 'FixtureConvention' => 1, 'DataFixtures' => 0], $name);
+        foreach (['twig', 'framework', 'recompute', 'fixture_convention'] as $layer) {
+            ensure($t['layers_ns'][$layer] > 0, "$name: $layer layer has no time");
+        }
+    },
+
     'CakeOrmTest' => static function (string $raw, string $name): void {
-        $r = validate($name, $raw, 2);
+        $r = validate($name, $raw, 3);
         $t = $r['totals'];
         positive($t, ['CakeTable', 'CakeQuery', 'CakeConnection', 'Execute', 'Prepare', 'Fetch'], $name);
-        ensure($t['layers_ns']['cake_orm'] > 0 && $t['layers_ns']['cake_db'] > 0 && $r['frameworks'] === ['cakephp'], "$name: Cake layers have no time");
+        exact($t, ['CakeFixture' => 2], $name);
+        ensure($t['layers_ns']['cake_orm'] > 0 && $t['layers_ns']['cake_db'] > 0 && $t['layers_ns']['cake_fixtures'] > 0
+            && $r['frameworks'] === ['cakephp'], "$name: Cake layers have no time");
         ensure($t['pest_tests'] === 0 && $t['kernel_inits'] === 0, "$name: unexpected Pest or kernel activity");
     },
 
