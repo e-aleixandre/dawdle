@@ -185,9 +185,8 @@ function outliveInterrupts(): void
 
 /**
  * Wait for the runner and return its exit status (the signal number if it was
- * killed). With pcntl, a signal sent only to the controller is forwarded, so
- * it cannot be ignored while the runner keeps going. PHP retries a blocking
- * waitpid after EINTR without running the handler, so poll instead.
+ * killed), like proc_close. With pcntl, a signal sent only to the controller
+ * is forwarded, so it cannot be ignored while the runner keeps going.
  * @param resource $child
  */
 function waitRunner($child): int
@@ -195,22 +194,23 @@ function waitRunner($child): int
     if (!function_exists('pcntl_waitpid')) {
         return proc_close($child);
     }
+    $pid = (int) proc_get_status($child)['pid'];
     pcntl_async_signals(true);
     foreach ([SIGINT, SIGTERM] as $signal) {
-        pcntl_signal($signal, static function (int $signo) use ($child): void {
-            proc_terminate($child, $signo);
-        });
+        // Without SA_RESTART a signal interrupts the wait, so the handler runs.
+        pcntl_signal($signal, static fn(int $signo): bool => proc_terminate($child, $signo), false);
     }
-    $pid = (int) proc_get_status($child)['pid'];
-    // The handler runs when a signal interrupts the sleep.
-    while (pcntl_waitpid($pid, $status, WNOHANG) === 0) {
-        usleep(20000);
-    }
+    do {
+        $waited = pcntl_waitpid($pid, $status);
+    } while ($waited === -1 && pcntl_get_last_error() === PCNTL_EINTR);
     // Restore the defaults so Ctrl-C still works during the analysis.
     foreach ([SIGINT, SIGTERM] as $signal) {
         pcntl_signal($signal, SIG_DFL);
     }
     proc_close($child);
+    if ($waited !== $pid) {
+        throw new RuntimeException('Lost track of the runner process.');
+    }
     return (int) (pcntl_wifexited($status) ? pcntl_wexitstatus($status) : pcntl_wtermsig($status));
 }
 
