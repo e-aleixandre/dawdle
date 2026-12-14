@@ -683,7 +683,7 @@ static void switch_fiber(zend_fiber_context *from, zend_fiber_context *to)
     if (trace_fd >= 0 && in_test && !invalid)
         invalid = "fiber";
     /* Frames of a suspended fiber would otherwise absorb the following time. */
-    if (!in_test && !parked && outside.depth)
+    if ((trace_fd >= 0 || spool_fd >= 0) && !in_test && !parked && outside.depth)
         outside_close(now());
 }
 

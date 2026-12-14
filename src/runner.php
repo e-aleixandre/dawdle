@@ -99,8 +99,17 @@ function configuredIsolation(array $runner): bool
         return false;
     }
     $xml = (string) preg_replace('/<!--.*?-->/s', '', $xml);
-    return preg_match('/<(?![?!])[\w.:-]+((?:[^>"\']|"[^"]*"|\'[^\']*\')*)>/', $xml, $root) === 1
-        && preg_match('/(?<![\w.:-])processIsolation\s*=\s*(["\'])(?i:true)\1/', $root[1]) === 1;
+    if (!preg_match('/<(?![?!])[\w.:-]+((?:[^>"\']|"[^"]*"|\'[^\']*\')*)>/', $xml, $root)) {
+        return false;
+    }
+    // Consume whole attributes, so a name inside another value never matches.
+    preg_match_all('/([\w.:-]+)\s*=\s*(?:"([^"]*)"|\'([^\']*)\')/', $root[1], $attributes, PREG_SET_ORDER);
+    foreach ($attributes as $attribute) {
+        if ($attribute[1] === 'processIsolation') {
+            return strtolower($attribute[3] ?? $attribute[2] ?? '') === 'true';
+        }
+    }
+    return false;
 }
 
 /** Children start their own PHP without the parent's -d options. An empty scan

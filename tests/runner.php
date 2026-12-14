@@ -43,7 +43,7 @@ try {
     file_put_contents('conf/phpunit.xml', $root);
     expect(usesWorkers(['phpunit', '-c', 'conf']), 'declarations, comments, quotes and spacing');
     foreach (['<phpunit processIsolation="false"/>', '<phpunit><php processIsolation="true"/></phpunit>',
-        '<phpunit noProcessIsolation="true"/>', '<!-- <phpunit processIsolation="true"/> --><phpunit/>',
+        '<phpunit noProcessIsolation="true"/>', "<phpunit bootstrap=\"x processIsolation='true'\"/>", '<!-- <phpunit processIsolation="true"/> --><phpunit/>',
         '<phpunit processIsolation=" true"/>', '<phpunit'] as $xml) {
         file_put_contents('conf/phpunit.xml', $xml);
         expect(!usesWorkers(['phpunit', '-c', 'conf']), "not isolated: $xml");
