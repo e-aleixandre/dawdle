@@ -10,7 +10,8 @@ require_once __DIR__ . '/advice.php';
 const LOCATION = ['layer', 'pattern', 'scope', 'site', 'packages', 'file', 'factory', 'collectors'];
 
 /** Example evidence summed or maximized into the finding itself. */
-const FINDING_SUMS = ['calls', 'retry_sleep_ns', 'nested_sleep_ns', 'nested_scan_ns', 'stalled_ops', 'processes'];
+const FINDING_SUMS = ['calls', 'retry_sleep_ns', 'nested_sleep_ns', 'nested_scan_ns', 'stalled_ops', 'processes', 'ddl_ops',
+    'truncate_ops'];
 const FINDING_PEAKS = ['peak_select_count', 'max_sql_op_ns', 'max_sleep_ns', 'spawns_in_case'];
 
 /** Example cases kept per finding. */

@@ -192,7 +192,10 @@ function worldAdvice(string $framework): string
     ], $framework);
 }
 
-/** Schema work in setUp() or tearDown() is a reset the test chooses; in the body, the code under test does it.
+/**
+ * Schema work in setUp() or tearDown() is a reset the test chooses; in the body, the code under test does it.
+ * A rolled-back transaction can stand in for truncation, never for CREATE, ALTER or DROP: on MySQL and MariaDB
+ * each of them commits, which also ends a transaction already open, such as DAMA's.
  * @param array<string, mixed> $f
  */
 function resetAdvice(array $f): string
@@ -207,18 +210,27 @@ function resetAdvice(array $f): string
             . 'would hide it from them. Narrow the cleanup to the tables the test writes.';
     }
     // The statements ran through DAMA's connection, so it is installed and they bypass its transaction.
-    $dama = in_array('dama/doctrine-test-bundle', $f['packages'] ?? [], true)
-        ? 'Tests rebuild or truncate tables although dama/doctrine-test-bundle already rolls back each test. Check '
-            . 'whether each test needs the statements at this site.'
-        : 'Tests rebuild or truncate tables. With dama/doctrine-test-bundle, each test rolls back a transaction '
-            . "and Foundry's ResetDatabase resets the schema only once.";
+    $dama = in_array('dama/doctrine-test-bundle', $f['packages'] ?? [], true);
+    // Without the counts, as in a shard from an older report, do not assume only data is reset.
+    if (!isset($f['truncate_ops']) || ($f['ddl_ops'] ?? 0) > 0) {
+        return 'Tests change the schema in setUp() or tearDown() (CREATE, ALTER or DROP). Create the schema once before the '
+            . 'tests, then roll back each test\'s data changes'
+            . ($f['framework'] === 'laravel' ? ' (RefreshDatabase does both: it migrates once per process)' : '')
+            . '. On MySQL and MariaDB a transaction cannot stand in for the schema changes themselves: each one commits'
+            . ($dama ? ', ending the transaction dama/doctrine-test-bundle opened for the test.' : '.');
+    }
     return pick([
-        'laravel' => 'Tests rebuild or truncate tables. RefreshDatabase migrates once per process and rolls back a transaction '
-            . 'after each test; DatabaseMigrations, DatabaseTruncation and schema changes in setUp() redo the work every test.',
-        'symfony' => $dama,
-        'doctrine' => 'Tests rebuild or truncate tables. Create the schema once, then wrap each test in a transaction '
+        'laravel' => 'Tests truncate tables. RefreshDatabase migrates once per process and rolls back a transaction after each '
+            . 'test; DatabaseTruncation and TRUNCATE in setUp() redo the work every test.',
+        'symfony' => $dama
+            ? 'Tests truncate tables although dama/doctrine-test-bundle already rolls back each test. Check whether each test '
+                . 'needs the statements at this site; on MySQL and MariaDB, TRUNCATE also commits its transaction.'
+            : 'Tests truncate tables. Rolling back a transaction per test instead (dama/doctrine-test-bundle does it for '
+                . "Doctrine) makes the truncation unnecessary; keep TRUNCATE out of that transaction, since MySQL and MariaDB "
+                . "commit at it. Foundry's ResetDatabase resets the schema only once.",
+        'doctrine' => 'Tests truncate tables. Create the schema once, then wrap each test in a transaction instead '
             . '(beginTransaction() in setUp(), rollBack() in tearDown()) where the code under test allows it.',
-        'generic' => 'Tests rebuild or truncate tables. Roll back a transaction per test instead, where the code under test allows it.',
+        'generic' => 'Tests truncate tables. Roll back a transaction per test instead, where the code under test allows it.',
     ], $f['framework']);
 }
 

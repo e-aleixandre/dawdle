@@ -399,14 +399,27 @@ try {
     array_map('unlink', glob("$isolatedSpool/*") ?: []);
     rmdir($isolatedSpool);
 }
-$schema = static fn(int $body, string $events = 'Kernel', string $packages = '') => findings(sample([$events => [1, 100], 'Direct' => [1, 500]],
-    RUNTIME_ROW . "D\t0\t0\t0\t1\t0\t500\t$body\t\t\tsrc/Schema.php:3\t$packages\n"))['destructive_db_reset'][0];
+$schema = static fn(int $body, string $events = 'Kernel', string $packages = '', int $ddl = 1, int $truncates = 0)
+    => findings(sample([$events => [1, 100], 'Direct' => [max(1, $ddl + $truncates), 500]],
+    RUNTIME_ROW . "D\t0\t0\t0\t$ddl\t$truncates\t500\t$body\t\t\tsrc/Schema.php:3\t$packages\n"))['destructive_db_reset'][0];
 $product = $schema(500);
 expect($product['scope'] === 'body' && str_contains($product['advice'], 'The test body changes the schema')
     && !str_contains($product['advice'], 'dama'), 'schema changes in the test body are not a reset recipe');
-expect($schema(0)['scope'] === 'setup' && str_contains($schema(0)['advice'], 'With dama/doctrine-test-bundle'), 'setUp resets keep the recipe');
-expect(str_contains($schema(0, packages: 'dama/doctrine-test-bundle doctrine/dbal')['advice'], 'already rolls back'),
-    'no DAMA recipe for statements that went through it');
+// A transaction can stand in for TRUNCATE, never for CREATE, ALTER or DROP, which MySQL and MariaDB commit at.
+$ddl = $schema(0);
+expect($ddl['scope'] === 'setup' && $ddl['ddl_ops'] === 1 && $ddl['truncate_ops'] === 0 && str_contains($ddl['advice'], 'cannot stand in')
+    && str_contains($ddl['advice'], 'Create the schema once') && !str_contains($ddl['advice'], 'dama'), 'no DAMA recipe over schema changes');
+expect(str_contains($schema(0, packages: 'dama/doctrine-test-bundle doctrine/dbal')['advice'], 'ending the transaction dama'),
+    'schema changes under DAMA commit its transaction');
+expect(str_contains($schema(0, 'AppRefresh')['advice'], 'RefreshDatabase does both')
+    && str_contains($schema(0, 'AppRefresh')['advice'], 'cannot stand in'), 'Laravel schema changes in setUp');
+$truncated = $schema(0, ddl: 0, truncates: 1);
+expect($truncated['truncate_ops'] === 1 && str_contains($truncated['advice'], 'dama/doctrine-test-bundle does it')
+    && str_contains($truncated['advice'], 'keep TRUNCATE out') && !str_contains($truncated['advice'], 'cannot stand in'),
+    'truncation alone can become a rollback');
+expect(str_contains($schema(0, packages: 'dama/doctrine-test-bundle doctrine/dbal', ddl: 0, truncates: 1)['advice'], 'already rolls back'),
+    'no DAMA recipe for truncation that went through it');
+expect(str_contains($schema(0, ddl: 1, truncates: 1)['advice'], 'cannot stand in'), 'schema changes decide a mixed reset');
 $layerAdvice = static fn(string $layer, array $events): string
     => array_column(report(sample($events + ['Execute' => [1, 1000]]))['findings'], 'advice', 'layer')[$layer];
 $compiled = $layerAdvice('kernel', ['Compile' => [3, 6_000_000], 'Kernel' => [1, 3_000_000]]);

@@ -228,7 +228,7 @@ Layer time is already in [Level 1](#two-levels). A finding exists only for a dia
 | `lazy_loading` | `site`, `packages` | inclusive time resolving Eloquent relations and initializing Doctrine collections or proxies | `calls` |
 | `factory_cascade` | `factory` (root class) | inclusive time of roots with children, when a case has 2+ nested calls | `nested_scan_ns` (Doctrine flush scans inside those roots); example: `top_level`, `nested`, `calls`, `max_depth`, `by_class` |
 | `password_hashing` | `scope` (`app` or `factory`), `site`, `packages` | hasher layer; `factory` is native `password_hash` inside factory frames | |
-| `destructive_db_reset` | `scope` (`body` or `setup`), `site`, `packages` | PDO time of manual DDL and truncation attempts | `has_subprocesses`; example: `ddl_ops`, `truncate_ops` |
+| `destructive_db_reset` | `scope` (`body` or `setup`), `site`, `packages` | PDO time of manual DDL and truncation attempts | `has_subprocesses`, `ddl_ops`, `truncate_ops`; example: `ddl_ops`, `truncate_ops` |
 | `growing_managed_set` | `file` | scan time of a steadily growing set: the entities visited (`managed`) and the scan's own loop and inserts (`scan_other`) | example: `scans`, `visits` |
 | `heavy_identity_map` | `file` | scan time in the costliest run of heavy revisits | example: `scans`, `peak_visits`, `revisit_pct` |
 | `repeated_fixture_world` | `file` | combined scenario setup time; `cases` counts the sharing cases | `has_subprocesses`, `nested_sleep_ns` (sleep inside the setup), `processes`; example: `phase`, `shared_cases`, `processes`, `setup_sql_ops`, `setup_flushes` |
@@ -264,7 +264,8 @@ A located hotspot counts as an explanation for its layer, so a heavy `redis` sit
 | `repeated_reads`, `lazy_loading` | eager loading with `with()` / `load()`; `Model::preventLazyLoading()` | `JOIN FETCH` or `addSelect` | load items in one query |
 | `factory_cascade` | `for()` or `recycle()` | pass created objects, or build once in a Foundry Story; when flush scans are half of it or more, flush once with Foundry's `flush_after()` | create shared rows once; mostly flush scans: flush once after the builds |
 | `repeated_fixture_world` | `$seed = true` with `RefreshDatabase` | build once so `dama/doctrine-test-bundle` keeps it (Foundry Story in `global_state`, or the test bootstrap), never `setUpBeforeClass()` under DAMA (Doctrine alone: `setUpBeforeClass()`) | `setUpBeforeClass()` |
-| `destructive_db_reset` | `RefreshDatabase` | with a Symfony kernel: `dama/doctrine-test-bundle`; Foundry `ResetDatabase`. Doctrine alone: create the schema once, `beginTransaction()` in `setUp()` and `rollBack()` in `tearDown()` | roll back a transaction per test |
+| `destructive_db_reset` (`setup`, `CREATE`/`ALTER`/`DROP`) | create the schema once and roll back only data (`RefreshDatabase`) | create the schema once and roll back only data; under `dama/doctrine-test-bundle`, on MySQL and MariaDB the statements also commit its transaction | create the schema once and roll back only data |
+| `destructive_db_reset` (`setup`, `TRUNCATE` only) | `RefreshDatabase` | with a Symfony kernel: `dama/doctrine-test-bundle` instead of the truncation; Foundry `ResetDatabase`. Doctrine alone: create the schema once, `beginTransaction()` in `setUp()` and `rollBack()` in `tearDown()` | roll back a transaction per test |
 | `sleep` (fixed, no library) | `Sleep::fake()` (also when the sleep runs inside `laravel/framework`) | `MockClock` through `ClockInterface` (also inside `symfony/clock`) | inject a clock or sleeper |
 | `outbound_http` | `Http::fake()` | `MockHttpClient` | Guzzle `MockHandler`, or stub the transport |
 | `profiler_in_test` | do not enable the query log | `framework.profiler.collect: false`; DBAL logging off; profiling off only after checking that no test reads the `db` collector | |
@@ -394,7 +395,11 @@ destructive time ran inside the test method (the test or the code under test
 changing the schema, which no rolled-back transaction undoes) and `setup` when it ran in
 `setUp()`, `tearDown()` or hooks; the advice differs accordingly, and a
 Symfony recipe does not suggest `dama/doctrine-test-bundle` when the statements
-already went through it (`packages`). A spawn or observed process wait sets
+already went through it (`packages`). A rolled-back transaction replaces
+truncation, never `CREATE`, `ALTER` or `DROP`: on MySQL and MariaDB each of
+them commits, so a `setup` reset with any of them (`ddl_ops`) is advised to create the
+schema once and roll back only data, never to use a transaction or DAMA in place
+of the schema changes. A spawn or observed process wait sets
 `has_subprocesses`: check targeted cleanup rather than assuming a rollback
 would be visible to children. Absence of a spawn is not proof of isolation.
 

@@ -4,6 +4,7 @@
 
 - Analyze traces about 30% faster after the runner exits (about 15 µs less per case): suite totals are folded from the per-file metrics once instead of adding every case twice, and trace numbers are validated one record at a time.
 - `growing_managed_set` and `heavy_identity_map` time the whole flush scan, including the scan's own loop and the inserts it computes (`scan_other`), not only the visited entities, so a growing unit of work no longer leaves a "No specific cause found" `scan_other` hotspot beside it. Rebuild any manually supplied `DAWDLE_SO`.
+- `destructive_db_reset` sums `ddl_ops` and `truncate_ops` across its cases, and a `setup` reset with `CREATE`, `ALTER` or `DROP` is advised to create the schema once and roll back only data, never a transaction or `dama/doctrine-test-bundle` in place of those statements, which MySQL and MariaDB commit at; truncation alone keeps the transaction recipe.
 - `dawdle merge` rejects a shard whose `outside` block is unbalanced (layers or phases not summing to its `wall_ns`) or whose slowest-wait site and packages are not text, as it already does for files.
 
 ## [0.3.0] - 2026-12-14
