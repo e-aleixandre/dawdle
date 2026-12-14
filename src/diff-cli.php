@@ -129,7 +129,8 @@ function humanDiff(array $diff): void
     if ($diff['findings']) {
         echo "Finding changes (suite totals, not savings):\n";
         foreach (array_slice($diff['findings'], 0, 5) as $f) {
-            $kind = $f['kind'] . (isset($f['layer']) ? " {$f['layer']}" : '');
+            $kind = $f['kind'] . (isset($f['layer']) ? " {$f['layer']}" : '') . (isset($f['pattern']) ? " ({$f['pattern']})" : '')
+                . (isset($f['scope']) ? " ({$f['scope']})" : '');
             $where = $f['site'] ?? $f['file'] ?? $f['factory'] ?? $f['packages'][0] ?? '';
             $cases = isset($f['cases']) ? sprintf(', cases %d -> %d', $f['cases']['base'], $f['cases']['head']) : '';
             printf("  %s %s  %s%s  %s\n", $f['status'], reportLabel($kind), diffDelta($f['exposed_ns'], true), $cases,

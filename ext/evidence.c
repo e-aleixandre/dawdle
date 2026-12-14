@@ -7,6 +7,7 @@
 #endif
 #include "probe.h"
 #include "Zend/zend_alloc.h"
+#include <ctype.h>
 
 struct evidence probe_evidence;
 struct sql_table probe_sql;
@@ -61,6 +62,19 @@ void evidence_reset(void)
     probe_evidence.memory.peak_start = zend_memory_peak_usage(0);
 }
 
+/* One half of a Composer package name: lowercase letters, digits and
+ * "_.-", starting with a letter or digit. Hidden tool directories such as
+ * vendor/bin/.phpunit are not packages. */
+static int package_segment(const char *s, size_t n)
+{
+    if (!n || !isalnum((unsigned char)*s))
+        return 0;
+    for (size_t i = 0; i < n; i++)
+        if (isupper((unsigned char)s[i]) || (!isalnum((unsigned char)s[i]) && !strchr("_.-", s[i])))
+            return 0;
+    return 1;
+}
+
 /* The Composer package of a vendor path: the two segments after its last
  * "/vendor/". Returns the name's length, 0 if the path names no package. */
 static size_t vendor_package(const char *path, const char **name)
@@ -69,8 +83,8 @@ static size_t vendor_package(const char *path, const char **name)
     for (const char *q = strstr(path, "/vendor/"); q; q = strstr(q + 1, "/vendor/"))
         p = q + strlen("/vendor/");
     const char *slash = p ? strchr(p, '/') : NULL;
-    const char *end = slash && slash > p ? strchr(slash + 1, '/') : NULL;
-    if (!end || end == slash + 1)
+    const char *end = slash ? strchr(slash + 1, '/') : NULL;
+    if (!end || !package_segment(p, (size_t)(slash - p)) || !package_segment(slash + 1, (size_t)(end - slash - 1)))
         return 0;
     *name = p;
     return (size_t)(end - p);
@@ -95,12 +109,14 @@ static void add_package(char *list, const char *name, size_t n)
 }
 
 /* The nearest caller outside vendor and generated code, and the vendor
- * packages on the way to it, unless the site is already set. A call made
- * entirely inside vendor code keeps only its packages. */
+ * packages on the way to it, unless an application caller is already known.
+ * A call made entirely inside vendor code keeps only its packages until a
+ * later call finds one. */
 void first_site(zend_execute_data *e, struct site *site)
 {
-    if (site->where[0] || site->packages[0])
+    if (site->where[0])
         return;
+    site->packages[0] = 0;
     zend_execute_data *p = e->prev_execute_data;
     for (int i = 0; p && i < 64; i++, p = p->prev_execute_data) {
         if (!p->func || p->func->type != ZEND_USER_FUNCTION || !p->opline)

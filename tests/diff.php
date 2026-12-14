@@ -272,11 +272,11 @@ try {
     $packages = changes([at(1, 20 * $ms, 1, ['packages' => ['acme/a']])], [at(1, 20 * $ms, 1, ['packages' => ['acme/b']])]);
     check($packages['sleep||a.php:1acme/a']['status'] === 'resolved' && $packages['sleep||a.php:1acme/b']['status'] === 'new',
         'packages are part of the location');
-    [$j, $c] = jdiff(report(), report([], [], null, [finding('sleep', 900 * $ms), finding('gc_thrashing', 50 * $ms)]), ['--fail-on-regression']);
+    [$j, $c] = jdiff(report(), report([], [], null, [finding('sleep', 900 * $ms, ['pattern' => 'fixed']), finding('gc_thrashing', 50 * $ms)]), ['--fail-on-regression']);
     check($c === 0 && $j['regressions'] === [] && count($j['findings']) === 3, 'findings are not gated and kinds stay separate');
     [$c, $o] = dawdle([write('b.json', report()), write('h.json', report([], [], null, [finding('sleep', 40 * $ms, ['pattern' => 'fixed', 'site' => 'a.php:3'])]))]);
-    check(str_contains($o, 'Finding changes') && str_contains($o, 'new sleep  +40.000 ms (n/a), cases 0 -> 1  a.php:3')
-        && str_contains($o, 'resolved sleep  -20.000 ms'), 'human finding changes');
+    check(str_contains($o, 'Finding changes') && str_contains($o, 'new sleep (fixed)  +40.000 ms (n/a), cases 0 -> 1  a.php:3')
+        && str_contains($o, 'resolved sleep (fixed)  -20.000 ms'), 'human finding changes');
     [$j] = jdiff(report([], [], null, []), report([], [], null, []));
     check($j['findings'] === [], 'empty findings');
 

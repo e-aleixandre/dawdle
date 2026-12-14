@@ -76,6 +76,10 @@ function findingChanges(array $base, array $head): array
     $pairs = [];
     foreach (['base' => $base, 'head' => $head] as $side => $findings) {
         foreach ($findings as $f) {
+            // Layer totals already compare in layers_ns; a layer crossing the hotspot share is not a change.
+            if (isset($f->top_files)) {
+                continue;
+            }
             $identity = findingIdentity($f);
             $key = json_encode($identity, JSON_THROW_ON_ERROR);
             $pairs[$key] ??= $identity;

@@ -10,6 +10,10 @@ use stdClass;
 
 const ACTIVITY_COUNTERS = ['sql_ops', 'factory_sql_ops', 'sleeps', 'gc_calls', 'kernel_inits'];
 
+/** Fields the advice and the summaries read, by finding kind. */
+const FINDING_FIELDS = ['hotspot' => ['layer'], 'sleep' => ['pattern'], 'repeated_reads' => ['scope', 'peak_select_count'],
+    'password_hashing' => ['scope'], 'factory_cascade' => ['factory']];
+
 function counter(mixed $value): bool
 {
     return is_int($value) && $value >= 0;
@@ -60,7 +64,8 @@ function validateFindings(stdClass $doc, string $error): void
     foreach ($doc->findings as $f) {
         if (!$f instanceof stdClass || !is_string($f->kind ?? null) || !is_string($f->framework ?? null)
             || !counter($f->exposed_ns ?? null) || !$f->exposed_ns || !counter($f->files ?? null)
-            || (isset($f->top_files) ? !is_array($f->top_files) : !counter($f->cases ?? null) || !is_array($f->examples ?? null))) {
+            || (isset($f->top_files) ? !is_array($f->top_files) : !counter($f->cases ?? null) || !($f->examples ?? null))
+            || array_diff(FINDING_FIELDS[$f->kind] ?? [], array_keys((array) $f))) {
             throw new RuntimeException("$error findings with kind, weight and examples.");
         }
         foreach (array_intersect_key((array) $f, array_flip(LOCATION)) as $value) {
@@ -155,10 +160,4 @@ function runInfo(stdClass $doc): array
         'min_ms' => $doc->min_ms,
         'tests' => $doc->totals->tests, 'invalid_tests' => $doc->totals->invalid_tests,
         'clipped_tests' => $doc->totals->clipped_tests];
-}
-
-/** Reports can come from other checkouts. Don't replay terminal control codes. */
-function reportLabel(string $value): string
-{
-    return (string) preg_replace('/\p{Cc}/u', '?', $value);
 }

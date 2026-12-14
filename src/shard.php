@@ -75,9 +75,6 @@ function shardFinding(stdClass $finding): array
             $result[$key] = $finding->$key;
         }
     }
-    if (isset($finding->top_files)) {
-        return $result + ['top_files' => []];
-    }
     return $result + ['examples' => array_map(shardEntry(...), $finding->examples)];
 }
 
@@ -90,7 +87,9 @@ function shardData(stdClass $doc, int $limit): array
         $files[$path] = shardMetrics($file, $limit);
     }
     $findings = new Findings();
-    $findings->import(array_values(array_map(shardFinding(...), $doc->findings)), 0);
+    // Layer hotspots are recomputed from the merged totals.
+    $located = array_filter($doc->findings, static fn(stdClass $f): bool => !isset($f->top_files));
+    $findings->import(array_values(array_map(shardFinding(...), $located)), 0);
     $outside = [];
     if (isset($doc->outside)) {
         $wait = array_intersect_key((array) $doc->outside, ['max_wait_site' => 1, 'max_wait_packages' => 1]);

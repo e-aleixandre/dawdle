@@ -24,15 +24,16 @@ const STACKS = [
     'factories' => ['laravel' => ['Factory', 'FactoryItem'], 'foundry' => ['Foundry']],
     'hasher' => ['laravel' => ['LaravelHash'], 'symfony' => ['Hasher']],
     'reset' => ['laravel' => ['AppRefresh', 'LazyRefresh', 'RefreshDatabase', 'DatabaseTransactions'],
-        'symfony' => ['Kernel', 'InitContainer', 'Managed', 'Flush', 'Foundry']],
+        'symfony' => ['Kernel', 'InitContainer', 'Foundry'], 'doctrine' => ['Managed', 'Flush']],
 ];
 
-/** The layer whose time each finding kind accounts for. */
+/** The layers whose time each finding kind can account for, whichever framework the cases use. */
 const FINDING_LAYERS = [
-    'sleep' => 'sleep', 'outbound_http' => 'outbound_http', 'slow_sql' => 'pdo', 'repeated_reads' => 'pdo',
-    'destructive_db_reset' => 'pdo', 'factory_cascade' => 'factory', 'password_hashing' => 'hasher',
-    'growing_managed_set' => 'managed', 'heavy_identity_map' => 'managed', 'over_booted_test' => 'laravel_app',
-    'kernel_reboot_churn' => 'kernel', 'profiler_in_test' => 'profiler', 'gc_thrashing' => 'gc',
+    'sleep' => ['sleep'], 'outbound_http' => ['outbound_http'], 'slow_sql' => ['pdo'], 'repeated_reads' => ['pdo'],
+    'destructive_db_reset' => ['pdo'], 'lazy_loading' => ['eloquent', 'orm'], 'factory_cascade' => ['factory', 'foundry'],
+    'password_hashing' => ['hasher'], 'growing_managed_set' => ['managed'], 'heavy_identity_map' => ['managed'],
+    'over_booted_test' => ['laravel_app', 'kernel', 'database_reset'], 'kernel_reboot_churn' => ['laravel_app', 'kernel'],
+    'profiler_in_test' => ['profiler'], 'gc_thrashing' => ['gc'],
 ];
 
 /** Packages that carry HTTP for another client: the client is the next package out. */
@@ -49,8 +50,8 @@ const LAYER_HINTS = [
         . 'tests that need no container can extend PHPUnit\Framework\TestCase.',
     'kernel' => 'The Symfony kernel boots and shuts down for each test. Warm the test cache before the run '
         . '(bin/console cache:warmup --env=test) and avoid extra bootKernel() calls.',
-    'autoload' => 'Classes load during the cases. Optimize the autoloader (composer dump-autoload --classmap-authoritative) '
-        . 'and enable OPcache for the CLI.',
+    'autoload' => 'Classes load and compile during the cases. Optimize the autoloader (composer dump-autoload '
+        . '--classmap-authoritative); OPcache only helps a CLI run with opcache.file_cache.',
     'managed' => 'Doctrine computes change sets here. Check how many managed entities each flush() scans.',
     'twig' => 'Templates compile and render here. Check that the Twig cache survives between tests.',
 ];
@@ -130,6 +131,8 @@ function advice(array $f, array $events): string
                 'laravel' => 'Tests rebuild or truncate tables by hand. RefreshDatabase migrates once and rolls back a transaction after each test.',
                 'symfony' => 'Tests rebuild or truncate tables. With dama/doctrine-test-bundle each test rolls back a transaction '
                     . "instead, and Foundry's ResetDatabase resets the schema only once.",
+                'doctrine' => 'Tests rebuild or truncate tables. Create the schema once, then wrap each test in a transaction '
+                    . '(beginTransaction() in setUp(), rollBack() in tearDown()) where the code under test allows it.',
                 'generic' => 'Tests rebuild or truncate tables. Roll back a transaction per test instead, where the code under test allows it.',
             ], $fw),
         'growing_managed_set' => 'Every flush() scans a growing set of managed entities. Flush in batches and clear() the '
@@ -164,34 +167,49 @@ function advice(array $f, array $events): string
 /** @param array<string, mixed> $f */
 function sleepAdvice(array $f): string
 {
-    $package = $f['packages'][0] ?? null;
+    $package = responsiblePackage($f['packages'] ?? []);
     $inside = $package !== null ? " inside $package" : '';
-    return match ($f['pattern']) {
-        'http_retry' => "A client library backs off between failing HTTP attempts$inside. Find the failing request "
-            . '(an unreachable host, missing credentials or a cloud metadata lookup) and configure or fake it for tests.',
-        'polling' => 'The case waits in a loop for something to happen. Wait on the condition itself, or shorten the '
-            . 'interval in tests; a fake clock can break the wait.',
-        default => $package !== null
-            ? "The sleep runs$inside. Find the option that makes it wait (a retry, timeout or back-off) and turn it down for tests."
-            : pick([
-                'laravel' => 'Call the delay through Illuminate\Support\Sleep and use Sleep::fake() in the test, so it does not wait.',
-                'symfony' => 'Sleep through an injected Symfony\Component\Clock\ClockInterface; with MockClock in tests, sleep() returns at once.',
-                'generic' => 'Make the delay injectable (a clock or a sleeper service) and skip it in tests.',
-            ], $f['framework']),
+    $clock = match ($package) {
+        'laravel/framework' => 'laravel',
+        'symfony/clock' => 'symfony',
+        null => $f['framework'],
+        default => null,
     };
+    return match (true) {
+        $f['pattern'] === 'http_retry' => "A client library backs off between failing HTTP attempts$inside. Find the failing "
+            . 'request (an unreachable host, missing credentials or a cloud metadata lookup) and configure or fake it for tests.',
+        $f['pattern'] === 'polling' => 'The case waits in a loop for something to happen. Wait on the condition itself, or '
+            . 'shorten the interval in tests; a fake clock can break the wait.',
+        $clock === null => "The sleep runs$inside. Find the option that makes it wait (a retry, timeout or back-off) "
+            . 'and turn it down for tests.',
+        default => pick([
+            'laravel' => 'Call the delay through Illuminate\Support\Sleep and use Sleep::fake() in the test, so it does not wait.',
+            'symfony' => 'Sleep through an injected Symfony\Component\Clock\ClockInterface; with MockClock in tests, sleep() returns at once.',
+            'generic' => 'Make the delay injectable (a clock or a sleeper service) and skip it in tests.',
+        ], $clock),
+    };
+}
+
+/**
+ * The package to configure: the innermost one that is not only carrying
+ * HTTP for another, since retry delays and transfers happen in the transport.
+ * @param list<string> $packages Innermost first.
+ */
+function responsiblePackage(array $packages): ?string
+{
+    return array_values(array_diff($packages, TRANSPORTS))[0] ?? $packages[0] ?? null;
 }
 
 /** @param array<string, mixed> $f */
 function httpAdvice(array $f): string
 {
-    $packages = $f['packages'] ?? [];
-    $client = array_values(array_diff($packages, TRANSPORTS))[0] ?? ($packages ? 'guzzlehttp/guzzle' : null);
+    $client = responsiblePackage($f['packages'] ?? []);
     $retries = 2 * ($f['retry_sleep_ns'] ?? 0) >= $f['exposed_ns'] ? 'Mostly back-off between failing attempts: find why the requests fail first. ' : '';
-    return $retries . match ($client) {
-        'laravel/framework' => 'Fake the transport with Http::fake(), and call Http::preventStrayRequests() to catch the rest.',
-        'symfony/http-client' => 'Use MockHttpClient in the test environment (framework.http_client.mock_response_factory).',
-        'guzzlehttp/guzzle' => 'Give the client a Guzzle MockHandler in tests.',
-        null => 'The test makes live HTTP requests. Stub the transport in the test environment.',
+    return $retries . match (true) {
+        $client === 'laravel/framework' => 'Fake the transport with Http::fake(), and call Http::preventStrayRequests() to catch the rest.',
+        $client === 'symfony/http-client' => 'Use MockHttpClient in the test environment (framework.http_client.mock_response_factory).',
+        in_array($client, TRANSPORTS, true) => 'Give the client a Guzzle MockHandler in tests.',
+        $client === null => 'The test makes live HTTP requests. Stub the transport in the test environment.',
         default => "The requests start inside $client. Configure or replace that client for tests.",
     };
 }

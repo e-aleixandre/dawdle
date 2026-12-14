@@ -53,9 +53,6 @@ const LAYERS = [
     'request' => ['Request'], 'http_client' => ['HttpClient'], 'other' => ['Case', 'Other'],
 ] + BOUNDARIES;
 
-/** Signals whose inclusive time is the max of several nested events, not their sum. */
-const BOOT_EVENTS = ['AppRefresh', 'AppBootstrap', 'AppBoot'];
-
 /** Metrics aggregated with max() instead of a sum. */
 const PEAK_METRICS = ['peak_template_count' => 1, 'factory_peak_template_count' => 1, 'factory_peak_select_count' => 1, 'max_depth' => 1,
     'max_sleep_ns' => 1, 'max_sql_op_ns' => 1, 'max_wait_ns' => 1, 'peak_mem_bytes' => 1, 'peak_increase_bytes' => 1];
@@ -63,8 +60,9 @@ const PEAK_METRICS = ['peak_template_count' => 1, 'factory_peak_template_count' 
 /** Slowest and excluded cases listed in the report. */
 const MAX_LISTED = 10;
 
-/** Findings shown by human(). */
+/** Located findings, then unexplained layers, shown by human(). */
 const HUMAN_FINDINGS = 5;
+const HUMAN_LAYERS = 2;
 
 /** Outside work below this is never summarized in the terminal. */
 const OUTSIDE_MATERIAL_NS = 1_000_000_000;
@@ -768,25 +766,34 @@ function humanFindings(array $findings, int $time, float $minMs): void
         printf("No finding above %s ms across the suite.\n", rtrim(rtrim(number_format($minMs, 3, '.', ''), '0'), '.') ?: '0');
         return;
     }
-    $shown = array_slice($findings, 0, HUMAN_FINDINGS);
-    foreach (array_slice($findings, HUMAN_FINDINGS) as $f) {
+    $layers = array_filter($findings, static fn(array $f): bool => isset($f['top_files']));
+    $located = array_diff_key($findings, $layers);
+    $shown = array_slice($located, 0, HUMAN_FINDINGS);
+    foreach (array_slice($located, HUMAN_FINDINGS) as $f) {
         if ($f['kind'] === 'repeated_reads' && $f['peak_select_count'] >= REPEATED_READ_COUNT) {
             $shown[] = $f;
             break;
         }
     }
+    $shown = [...$shown, ...array_slice($layers, 0, HUMAN_LAYERS)];
     echo "Investigate (time at stake across the suite; findings overlap, not savings):\n";
     foreach ($shown as $f) {
         $label = $f['kind'] . (isset($f['layer']) ? " {$f['layer']}" : '') . (isset($f['pattern']) ? " ({$f['pattern']})" : '')
             . (isset($f['scope']) ? " ({$f['scope']})" : '');
         $spread = isset($f['cases']) ? sprintf('%d %s', $f['cases'], $f['cases'] === 1 ? 'case' : 'cases') : '';
         $spread .= ($spread !== '' ? ' in ' : '') . sprintf('%d %s', $f['files'], $f['files'] === 1 ? 'file' : 'files');
-        printf("  %-26s %9.3f s %5.1f%%  %s\n", $label, $f['exposed_ns'] / 1e9, 100 * $f['exposed_ns'] / max(1, $time), $spread);
-        printf("    %s\n    %s\n", findingPlace($f), $f['advice']);
+        printf("  %-26s %9.3f s %5.1f%%  %s\n", reportLabel($label), $f['exposed_ns'] / 1e9, 100 * $f['exposed_ns'] / max(1, $time), $spread);
+        printf("    %s\n    %s\n", reportLabel(findingPlace($f)), reportLabel($f['advice']));
     }
     if (count($findings) > count($shown)) {
         printf("  +%d more finding(s) in the JSON report.\n", count($findings) - count($shown));
     }
+}
+
+/** Reports can come from other checkouts. Don't replay terminal control codes. */
+function reportLabel(string $value): string
+{
+    return (string) preg_replace('/\p{Cc}/u', '?', $value);
 }
 
 /** Where to look: the call site and packages, the file, or the first example.

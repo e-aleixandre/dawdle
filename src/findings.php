@@ -62,16 +62,12 @@ final class Findings
     }
 
     /**
-     * Adds findings exported by a report. Hotspots on a whole layer are
-     * derived from totals and files, so they are recomputed, not added.
+     * Adds located findings exported by a report.
      * @param list<array<string, mixed>> $findings
      */
     public function import(array $findings, int $offset): void
     {
         foreach ($findings as $f) {
-            if (isset($f['top_files'])) {
-                continue;
-            }
             $group = &$this->group($f['kind'], array_intersect_key($f, array_flip(LOCATION)), $f['framework']);
             $group['cases'] += $f['cases'];
             // Without the file names, a file seen by two reports counts twice.
@@ -98,12 +94,14 @@ final class Findings
                 $found[] = $g;
             }
         }
+        // A layer total always outweighs any site inside it, so unexplained
+        // layers come after the located findings instead of burying them.
+        usort($found, static fn(array $a, array $b): int => [$b['exposed_ns'], $b['cases']] <=> [$a['exposed_ns'], $a['cases']]);
         $found = [...$found, ...hotspots($totals, $files, $found, $minNs)];
         foreach ($found as &$f) {
             $f['advice'] = advice($f, $totals['events'] ?? []);
         }
         unset($f);
-        usort($found, static fn(array $a, array $b): int => [$b['exposed_ns'], $b['cases'] ?? 0] <=> [$a['exposed_ns'], $a['cases'] ?? 0]);
         return array_map(order(...), $found);
     }
 
@@ -113,6 +111,8 @@ final class Findings
      */
     private function &group(string $kind, array $where, string $framework): array
     {
+        // The same location must make the same key, whatever order its fields came in.
+        $where = keysInOrder($where, LOCATION);
         $key = json_encode([$kind, $where], JSON_THROW_ON_ERROR);
         $this->groups[$key] ??= ['kind' => $kind] + $where + ['framework' => $framework, 'exposed_ns' => 0, 'cases' => 0,
             'file_set' => [], 'other_files' => 0, 'examples' => []];
@@ -171,10 +171,25 @@ final class Findings
  */
 function order(array $f): array
 {
-    $first = ['kind', ...LOCATION, 'exposed_ns', 'cases', 'files'];
     $last = ['framework', 'advice', 'top_files', 'examples'];
-    $pick = static fn(array $keys): array => array_intersect_key(array_replace(array_flip($keys), $f), array_flip($keys), $f);
-    return $pick($first) + array_diff_key($f, array_flip($last)) + $pick($last);
+    $first = keysInOrder($f, ['kind', ...LOCATION, 'exposed_ns', 'cases', 'files']);
+    return $first + array_diff_key($f, array_flip($last)) + keysInOrder($f, $last);
+}
+
+/** The given keys of an array, in the given order.
+ * @param array<string, mixed> $values
+ * @param list<string> $keys
+ * @return array<string, mixed>
+ */
+function keysInOrder(array $values, array $keys): array
+{
+    $picked = [];
+    foreach ($keys as $key) {
+        if (array_key_exists($key, $values)) {
+            $picked[$key] = $values[$key];
+        }
+    }
+    return $picked;
 }
 
 /**
@@ -189,8 +204,7 @@ function hotspots(array $totals, array $files, array $found, float $minNs): arra
 {
     $explained = [];
     foreach ($found as $f) {
-        $layer = $f['layer'] ?? FINDING_LAYERS[$f['kind']] ?? null;
-        if ($layer !== null) {
+        foreach (isset($f['layer']) ? [$f['layer']] : FINDING_LAYERS[$f['kind']] ?? [] as $layer) {
             $explained[$layer] = ($explained[$layer] ?? 0) + $f['exposed_ns'];
         }
     }
@@ -208,7 +222,7 @@ function hotspots(array $totals, array $files, array $found, float $minNs): arra
         $hotspots[] = ['kind' => 'hotspot', 'layer' => $layer, 'exposed_ns' => $ns, 'files' => count($spread),
             'framework' => 'generic', 'top_files' => ranked($spread, 'layer_ns', FINDING_EXAMPLES)];
     }
-    return $hotspots;
+    return ranked($hotspots, 'exposed_ns', PHP_INT_MAX);
 }
 
 /** Frameworks and libraries whose hooks fired anywhere in the run.

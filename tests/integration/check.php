@@ -79,9 +79,15 @@ function validate(string $name, string $raw, int $tests): array
             "$name: factory scope exceeds total scope",
         );
     }
+    // Located findings rank by suite exposure, then unexplained layers do.
     $previous = PHP_INT_MAX;
+    $layers = false;
     foreach ($r['findings'] as $f) {
         ensure(!in_array($f['kind'], LAYER_ONLY, true), "$name: layer-only finding {$f['kind']}");
+        if (isset($f['top_files']) && !$layers) {
+            [$layers, $previous] = [true, PHP_INT_MAX];
+        }
+        ensure(!$layers || isset($f['top_files']), "$name: layer hotspots after located findings");
         ensure($f['exposed_ns'] > 0 && $f['exposed_ns'] <= $previous, "$name: findings ranked by suite exposure");
         $previous = $f['exposed_ns'];
         ensure(is_string($f['advice']) && $f['advice'] !== '' && is_string($f['framework']), "$name: {$f['kind']} advice");
