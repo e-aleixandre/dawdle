@@ -47,9 +47,14 @@ typedef int64_t ns;
 #define REPEATED_READS 5
 #define STALL_NS 250000000
 #define MAX_FACTORIES 64
+#define OUTSIDE_DEPTH 256
+/* Multi-cURL clients sleep up to 500 us when curl_multi_select fails. Longer
+ * library sleeps between transport calls are back-off, not pump waits. */
+#define RETRY_SLEEP_NS 1000000
+#define BOUNDARIES (FilesystemScan - OutboundHttp + 1)
 
 /* Only these contiguous groups carry a call site. Initialize on first use, not per case. */
-static char sites[FilesystemScan - OutboundHttp + 1][1024];
+static char sites[BOUNDARIES][1024];
 static inline int boundary(int g)
 {
     return g >= OutboundHttp && g <= FilesystemScan;
@@ -120,7 +125,27 @@ static struct {
     unsigned redis_sweeps;
     int curl_multi;
     ns curl_wait;
+    ns boundary_sleep[BOUNDARIES];
+    unsigned retry_sleeps, pending_sleeps;
+    ns retry_sleep, pending_sleep;
 } context;
+
+/* Observed work outside TestCase::run: bootstrap, class-level hooks between
+ * cases and shutdown. One account per process, written before the footer. */
+static struct {
+    struct {
+        zend_execute_data *frame;
+        int group;
+        ns start;
+    } stack[OUTSIDE_DEPTH];
+    unsigned depth, active[COUNT], commands;
+    int seen_case;
+    ns calls[COUNT], exclusive[COUNT], inclusive[COUNT];
+    ns prior, wall, before_first, last_end, max_wait;
+    char wait_site[1024], pending_site[1024];
+} outside;
+/* An isolation parent's run frame while its child executes the case. */
+static zend_execute_data *parked;
 static int (*old_gc)(void);
 
 static inline ns now(void)
@@ -256,6 +281,15 @@ static void write_profiles(void)
     }
 }
 
+static void group_row(int i, ns n, ns self, ns all)
+{
+    byte('G');
+    field(names[i]);
+    number(n);
+    number(self);
+    number(all);
+}
+
 static void write_case(ns elapsed)
 {
     byte('T');
@@ -284,17 +318,18 @@ static void write_case(ns elapsed)
     write_profiles();
     for (int i = 0; i < COUNT; i++)
         if (calls[i] || exclusive[i]) {
-            byte('G');
-            field(names[i]);
-            number(calls[i]);
-            number(exclusive[i]);
-            number(inclusive[i]);
-            if (boundary(i))
+            group_row(i, calls[i], exclusive[i], inclusive[i]);
+            if (boundary(i)) {
                 field(sites[i - OutboundHttp]);
+                number(context.boundary_sleep[i - OutboundHttp]);
+            }
             if (i == Redis)
                 number(context.redis_sweeps);
-            if (i == OutboundHttp)
+            if (i == OutboundHttp) {
                 number(context.curl_wait);
+                number(context.retry_sleeps);
+                number(context.retry_sleep);
+            }
             byte('\n');
         }
     for (unsigned i = 0; i < nscan; i++) {
@@ -307,6 +342,25 @@ static void write_case(ns elapsed)
     byte('.');
     byte('\n');
     drain();
+}
+
+static void write_outside(ns t)
+{
+    byte('O');
+    number(outside.wall);
+    number(outside.before_first);
+    number(outside.seen_case ? t - outside.last_end : 0);
+    number(outside.commands);
+    number(outside.max_wait);
+    field(outside.wait_site);
+    byte('\n');
+    for (int i = 0; i < COUNT; i++)
+        if (outside.calls[i] || outside.exclusive[i]) {
+            group_row(i, outside.calls[i], outside.exclusive[i], outside.inclusive[i]);
+            byte('\n');
+        }
+    byte('.');
+    byte('\n');
 }
 /* The first query inside a factory can trigger an unrelated lazy schema reset. */
 static inline int resetting(void)
@@ -526,6 +580,82 @@ static inline void tick(ns t)
         in_http += d;
 }
 
+/* Outside cases, time with no observed frame open belongs to Other. */
+static void outside_tick(ns t)
+{
+    ns d = t - outside.prior;
+    outside.exclusive[outside.depth ? outside.stack[outside.depth - 1].group : Other] += d;
+    outside.wall += d;
+    outside.prior = t;
+}
+
+static void outside_pop(ns t)
+{
+    int g = outside.stack[--outside.depth].group;
+    ns elapsed = t - outside.stack[outside.depth].start;
+    if (!--outside.active[g]) {
+        outside.inclusive[g] += elapsed;
+        /* The slowest outermost wait names its non-vendor caller. */
+        if (g == Wait && elapsed > outside.max_wait) {
+            outside.max_wait = elapsed;
+            memcpy(outside.wait_site, outside.pending_site, sizeof outside.wait_site);
+        }
+    }
+}
+
+static void outside_enter(int g, zend_execute_data *e)
+{
+    if (parked)
+        return;
+    ns t = now();
+    outside_tick(t);
+    /* Deeper calls stay charged to their observed ancestor. */
+    if (outside.depth == OUTSIDE_DEPTH)
+        return;
+    if (g == Wait && !outside.active[Wait]) {
+        outside.pending_site[0] = 0;
+        first_site(e, outside.pending_site, sizeof outside.pending_site);
+    }
+    outside.stack[outside.depth].frame = e;
+    outside.stack[outside.depth].group = g;
+    outside.stack[outside.depth++].start = t;
+    if (!boundary(g) || !outside.active[g])
+        ++outside.calls[g];
+    ++outside.active[g];
+}
+
+static inline void outside_resume(ns t)
+{
+    outside.prior = outside.last_end = t;
+}
+
+/* Frames left open by fibers or unwinding are matched, never popped blindly. */
+static void outside_leave(zend_execute_data *e)
+{
+    if (parked) {
+        if (parked == e) {
+            parked = NULL;
+            outside_resume(now());
+        }
+        return;
+    }
+    if (!outside.depth || outside.stack[outside.depth - 1].frame != e)
+        return;
+    ns t = now();
+    outside_tick(t);
+    outside_pop(t);
+}
+
+/* A case or the shutdown ends the interval, so no outside frame spans a case. */
+static void outside_pause(ns t)
+{
+    outside_tick(t);
+    while (outside.depth)
+        outside_pop(t);
+    if (!outside.seen_case)
+        outside.before_first = outside.wall;
+}
+
 static void exclude_case(void)
 {
     if (owner == getpid()) {
@@ -538,6 +668,7 @@ static void exclude_case(void)
     }
     depth = in_test = 0;
     invalid = NULL;
+    outside_resume(now());
 }
 
 static void switch_fiber(zend_fiber_context *from, zend_fiber_context *to)
@@ -550,6 +681,8 @@ static void switch_fiber(zend_fiber_context *from, zend_fiber_context *to)
 
 static void begin_case(zend_execute_data *e, ns t)
 {
+    outside_pause(t);
+    outside.seen_case = 1;
     memset(active, 0, sizeof active);
     memset(calls, 0, sizeof calls);
     memset(inclusive, 0, sizeof inclusive);
@@ -702,14 +835,49 @@ static void boundary_begin(int g, zend_execute_data *e)
     }
     if (g == Redis)
         context.redis_sweeps += redis_sweep(e);
-    if (g == OutboundHttp && zend_string_equals_literal(e->func->common.function_name, "curl_multi_exec"))
-        context.curl_multi = 1;
+    if (g == OutboundHttp) {
+        if (zend_string_equals_literal(e->func->common.function_name, "curl_multi_exec"))
+            context.curl_multi = 1;
+        /* The next attempt confirms that the preceding back-off was a retry. */
+        context.retry_sleep += context.pending_sleep;
+        context.retry_sleeps += context.pending_sleeps;
+        context.pending_sleep = context.pending_sleeps = 0;
+    }
     ++calls[g];
+}
+
+static int vendor_caller(zend_execute_data *e)
+{
+    zend_execute_data *p = e->prev_execute_data;
+    return p && p->func && p->func->type == ZEND_USER_FUNCTION &&
+           strstr(ZSTR_VAL(p->func->op_array.filename), "/vendor/");
+}
+
+/* A test sleeping between two requests is deliberate. A client library
+ * backing off between transport calls is a retry candidate until the next
+ * attempt starts; a final back-off before giving up does not count. */
+static void sleep_end(zend_execute_data *e, ns elapsed)
+{
+    if (elapsed > context.max_sleep)
+        context.max_sleep = elapsed;
+    for (int b = 0; b < BOUNDARIES; ++b)
+        if (active[OutboundHttp + b])
+            context.boundary_sleep[b] += elapsed;
+    if (calls[OutboundHttp] && !active[OutboundHttp] && elapsed >= RETRY_SLEEP_NS && vendor_caller(e)) {
+        context.pending_sleep += elapsed;
+        ++context.pending_sleeps;
+    }
 }
 
 static void enter(int g, zend_execute_data *e)
 {
-    if (trace_fd < 0 || (!in_test && g != Case) || invalid)
+    if (invalid || (trace_fd < 0 && spool_fd < 0))
+        return;
+    if (!in_test && g != Case) {
+        outside_enter(g, e);
+        return;
+    }
+    if (trace_fd < 0)
         return;
     if (depth >= MAX_DEPTH) {
         invalid = "depth";
@@ -774,7 +942,11 @@ static void enter(int g, zend_execute_data *e)
 static void leave(zend_execute_data *e, zval *value)
 {
     (void)value;
-    if (trace_fd < 0 || !in_test)
+    if (!in_test) {
+        outside_leave(e);
+        return;
+    }
+    if (trace_fd < 0)
         return;
     /* The outer run frame remains our synchronization point even after overflow
      * or a suspended frame. Never pop an unrelated frame to repair a mismatch. */
@@ -793,8 +965,8 @@ static void leave(zend_execute_data *e, zval *value)
         inclusive[g] += elapsed;
     if (g == Prepare || g == Direct || g == Execute || g == Transaction)
         sql_end(e);
-    if (g == Sleep && elapsed > context.max_sleep)
-        context.max_sleep = elapsed;
+    if (g == Sleep)
+        sleep_end(e, elapsed);
     /* Multi-cURL waits between exec calls. Keep the existing Poll layer intact. */
     if (g == Poll && context.curl_multi && !active[OutboundHttp] &&
         zend_string_equals_literal(e->func->common.function_name, "curl_multi_select"))
@@ -820,6 +992,8 @@ static void leave(zend_execute_data *e, zval *value)
         if (owner == getpid())
             write_case(t - start);
         in_test = 0;
+        /* Leave the trace write out of both accounts. */
+        outside_resume(now());
     }
 }
 #define CALLBACK(x)                                                                                          \
@@ -867,9 +1041,10 @@ static void isolation_parent(zend_execute_data *e)
     (void)e;
     if (trace_fd < 0 || !in_test || invalid)
         return;
-    if (spooling)
+    if (spooling) {
+        parked = stack[0].frame;
         depth = in_test = 0;
-    else
+    } else
         invalid = "process_isolation";
 }
 
@@ -897,7 +1072,9 @@ static void proxy_end(zend_execute_data *e, zval *value)
 /* Synchronous commands launch a child but retain their historical Wait timing. */
 static void command(zend_execute_data *e)
 {
-    if (trace_fd >= 0 && in_test && !invalid)
+    if (!in_test)
+        outside.commands += !parked;
+    else if (trace_fd >= 0 && !invalid)
         context.commands++;
     enter(Wait, e);
 }
@@ -923,7 +1100,7 @@ static void query_event(zend_execute_data *e)
 
 static void conditional_end(zend_execute_data *e, zval *value)
 {
-    if (trace_fd >= 0 && depth && stack[depth - 1].frame == e)
+    if (!in_test || (trace_fd >= 0 && depth && stack[depth - 1].frame == e))
         leave(e, value);
 }
 
@@ -1495,6 +1672,7 @@ PHP_MINIT_FUNCTION(dawdle)
     }
     if (trace_fd < 0 && spool_fd < 0)
         return SUCCESS;
+    outside_resume(now());
     zend_observer_fcall_register(init);
     zend_observer_fiber_switch_register(switch_fiber);
     old_gc = gc_collect_cycles;
@@ -1530,6 +1708,13 @@ PHP_RSHUTDOWN_FUNCTION(dawdle)
                     invalid = "aborted";
                 exclude_case();
             }
+            ns t = now();
+            if (parked) {
+                parked = NULL;
+                outside_resume(t);
+            }
+            outside_pause(t);
+            write_outside(t);
             byte('E');
             byte('N');
             byte('D');

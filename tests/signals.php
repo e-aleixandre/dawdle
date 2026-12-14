@@ -116,3 +116,24 @@ try {
     expect(str_contains($error->getMessage(), 'PDO'), 'reject impossible stall');
 }
 echo "OK: database signals\n";
+
+/** Three transport calls with two library back-off sleeps between them, optionally with a child. */
+function retryCase(string $extra = '', int $extraNs = 0, int $retryNs = 4_000_000): string
+{
+    $case = 10_000_000 - 1_000_000 - 4_000_000 - $extraNs;
+    $retries = $retryNs ? 2 : 0;
+    return "T\t10000000\t0\t0\t0\t0\t0\t0\tTest.php\tSample\ttestRun\t\nX\t0\t0\t0\t0\t0\t\t\n" . RUNTIME_ROW
+        . "G\tOutboundHttp\t3\t1000000\t1000000\tTest.php:4\t0\t0\t$retries\t$retryNs\nG\tSleep\t2\t4000000\t4000000\n"
+        . $extra . "G\tCase\t1\t$case\t10000000\n.\n";
+}
+
+$retried = signals(retryCase());
+expect($retried['sleep'][0]['pattern'] === 'http_retry' && $retried['outbound_http'][0]['exposed_ns'] === 5_000_000
+    && $retried['outbound_http'][0]['retry_sleeps'] === 2, 'library back-off is an HTTP retry');
+expect(str_contains(Dawdle\tip('outbound_http', $retried['outbound_http'][0]), 'back-off')
+    && str_contains($retried['sleep'][0]['recommendation'], 'failing request'), 'retry advice');
+$child = signals(retryCase("G\tSpawn\t1\t1000\t1000\n", 1000))['sleep'][0];
+expect($child['pattern'] === 'polling', 'a running child keeps the polling interpretation');
+$deliberate = signals(retryCase(retryNs: 0))['sleep'][0];
+expect($deliberate['pattern'] === 'fixed', 'sleeps outside library back-off are not retries');
+echo "OK: transport retry signals\n";

@@ -59,19 +59,30 @@ try {
     check(array_keys(analyze($f, 0.0)['signals']) === ['sleep'], 'zero reports only non-zero exposure');
 
     foreach (Dawdle\BOUNDARIES as $kind => [$event]) {
-        $row = "$event\t1\t15000000\t15000000\tTest.php:8";
-        if ($kind === 'redis' || $kind === 'outbound_http') {
-            $row .= "\t0";
-        }
+        $row = "$event\t1\t15000000\t15000000\tTest.php:8\t0" . (['redis' => "\t0", 'outbound_http' => "\t0\t0\t0"][$kind] ?? '');
         $ok(str_replace("Sleep\t1\t15000000\t15000000", $row, $case));
         check(analyze($f, 15.0)['signals'][$kind][0]['first_site'] === 'Test.php:8', "$kind inclusive threshold");
         $hidden = analyze($f, 15.001);
         check($hidden['signals'] === [] && $hidden['totals']['layers_ns'][$kind] === 15000000, "$kind threshold");
     }
-    foreach (["Redis\t1\t15000000\t15000000\t\t2", "OutboundHttp\t1\t15000000\t15000000\t\t6000000",
-        "Blade\t1\t15000000\t15000000", "Bus\t1\t15000000\t15000000\t\t0"] as $bad) {
+    foreach (["Redis\t1\t15000000\t15000000\t\t0\t2", "OutboundHttp\t1\t15000000\t15000000\t\t0\t6000000\t0\t0",
+        "Blade\t1\t15000000\t15000000", "Bus\t1\t15000000\t15000000\t\t0\t0", "Mailer\t1\t15000000\t15000000\t\t15000001",
+        "OutboundHttp\t1\t15000000\t15000000\t\t0\t0\t1\t999999", "OutboundHttp\t1\t15000000\t15000000\t\t0\t0\t0\t1000000"] as $bad) {
         $ok(str_replace("Sleep\t1\t15000000\t15000000", $bad, $case));
         check(fails(fn() => analyze($f)), 'invalid boundary measurement');
+    }
+
+    // The outside block: balanced layers, positional phases, footer only after it.
+    $outside = "O\t3000\t1000\t500\t1\t2000\tboot.php:3\nG\tOther\t0\t1000\t0\nG\tWait\t1\t2000\t2000\n.\n";
+    $ok($case . $outside);
+    $o = analyze($f)['outside'];
+    check($o['wall_ns'] === 3000 && $o['between_ns'] === 1500 && $o['layers_ns']['process'] === 2000
+        && $o['spawns'] === 1 && $o['max_wait_site'] === 'boot.php:3', 'outside block');
+    foreach ([str_replace("O\t3000", "O\t3001", $outside), str_replace("1000\t500", "2600\t500", $outside),
+        str_replace("2000\tboot", "2001\tboot", $outside), $outside . $outside, str_replace(".\n", '', $outside),
+        $outside . $case] as $bad) {
+        $ok($case . $bad);
+        check(fails(fn() => analyze($f)), 'invalid outside block');
     }
 
     // Two cases: truncated after the first; case ordering and unbalanced timing.

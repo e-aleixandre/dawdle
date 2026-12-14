@@ -58,6 +58,9 @@ function emitReport(array $doc, string $format, ?string $out): void
     $doc['signals'] = (object) $doc['signals'];
     $doc['files'] = (object) $doc['files'];
     $doc['totals']['layers_ns'] = (object) $doc['totals']['layers_ns'];
+    if (isset($doc['outside'])) {
+        $doc['outside']['events'] = (object) $doc['outside']['events'];
+    }
     emitJson($doc, $format, $out);
 }
 
@@ -241,6 +244,11 @@ function run(array $args): int
         emitReport($doc, $format, $out);
         if ($format === 'human') {
             human($doc);
+        }
+        if (!$doc['totals']['tests']) {
+            // A green runner with only excluded cases must not pass as a profile.
+            fwrite(STDERR, "Dawdle: no valid test cases observed; see the excluded cases.\n");
+            return $rc ?: 2;
         }
         return $rc;
     } catch (Throwable $e) {

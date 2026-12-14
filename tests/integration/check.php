@@ -128,7 +128,9 @@ function checkBoundary(array $report, string $kind, string $event, array $expect
         $lead = $leads[$method] ?? [];
         ensure(($lead['calls'] ?? 0) > 0 && ($calls === null || $lead['calls'] === $calls), "$method: $kind calls");
         $site = $lead['first_site'] ?? '';
-        ensure(!str_contains($site, '/vendor/') && preg_match('~^' . preg_quote($lead['file'], '~') . ':[1-9]\d*$~', $site),
+        // Shared helpers are application code too: the caller may be in Support/.
+        $files = preg_quote($lead['file'], '~') . '|' . preg_quote(dirname($lead['file']), '~') . '/Support/\w+\.php';
+        ensure(!str_contains($site, '/vendor/') && preg_match("~^(?:$files):[1-9]\d*$~", $site),
             "$method: $kind site");
         ensure($lead['exposed_ns'] > 0, "$method: $kind exposure");
     }
@@ -224,15 +226,22 @@ $checks = [
     },
 
     'TransportTest' => static function (string $raw, string $name): void {
-        $r = validate($name, $raw, 10);
+        $r = validate($name, $raw, 13);
         checkBoundary($r, 'outbound_http', 'OutboundHttp', [
             'testCurl' => 1, 'testGuzzle' => 1, 'testGuzzleStream' => 1, 'testLaravel' => 1,
             'testSymfonyMulti' => null, 'testSymfonyNative' => 1,
+            'testLibraryRetries' => 3, 'testDeliberatePauseBetweenRequests' => 2, 'testRetriesWhileChildRuns' => 3,
         ]);
-        exact($r['totals'], ['HttpClient' => 11], $name);
+        exact($r['totals'], ['HttpClient' => 13], $name);
+        $retried = ['testLibraryRetries' => 'http_retry', 'testRetriesWhileChildRuns' => 'polling'];
         foreach ($r['signals']['outbound_http'] as $s) {
-            ensure($s['exposed_ns'] >= 10_000_000, $s['method'] . ': missed transport wait');
+            $retries = isset($retried[$s['method']]) ? 2 : 0;
+            ensure($s['retry_sleeps'] === $retries && $s['retry_sleep_ns'] >= $retries * 20_000_000, $s['method'] . ': retry back-off');
+            ensure($s['exposed_ns'] >= ($s['method'] === 'testDeliberatePauseBetweenRequests' ? 0 : 10_000_000), $s['method'] . ': missed transport wait');
         }
+        $expected = $retried + ['testDeliberatePauseBetweenRequests' => 'fixed'];
+        $sleep = array_intersect_key(array_column($r['signals']['sleep'], 'pattern', 'method'), $expected);
+        ensure($sleep == $expected, 'library retries, a child and a deliberate pause');
         $redis = ['testRedisClients' => 4, 'testNoSweep' => 1];
         if (extension_loaded('redis')) {
             $redis['testPhpRedisWhenInstalled'] = 5;
@@ -244,12 +253,21 @@ $checks = [
     },
 
     'SideEffectsTest' => static function (string $raw, string $name): void {
-        $r = validate($name, $raw, 6);
+        $r = validate($name, $raw, 7);
         checkBoundary($r, 'mailer', 'Mailer', ['testLaravelMailer' => 1, 'testSymfonyMailer' => 1]);
         checkBoundary($r, 'blade', 'Blade', ['testBlade' => 2]);
-        checkBoundary($r, 'bus', 'Bus', ['testInlineBus' => 2, 'testSyncQueue' => 2]);
+        checkBoundary($r, 'bus', 'Bus', ['testInlineBus' => 2, 'testSyncQueue' => 2, 'testRetriesInsideJob' => 1]);
+        $bus = array_column($r['signals']['bus'], 'nested_sleep_ns', 'method');
+        ensure($bus['testRetriesInsideJob'] >= 40_000_000 && !$bus['testInlineBus'] && !$bus['testSyncQueue'], 'sleep nested in a job');
+        ensure(array_column($r['signals']['sleep'], 'pattern', 'method') === ['testRetriesInsideJob' => 'http_retry'], 'retry inside a job');
         // Testbench scans configuration during each application boot, even with fakes.
         checkBoundary($r, 'filesystem_scan', 'FilesystemScan', array_fill_keys(array_column($r['slowest'], 'method'), 1));
+    },
+
+    'IsolatedFixtureTest' => static function (string $raw, string $name): void {
+        $world = validate($name, $raw, 6)['signals']['repeated_fixture_world'];
+        ensure(count($world) === 1 && $world[0]['method'] === 'testSameA' && $world[0]['shared_cases'] === 3
+            && $world[0]['processes'] === 1 && $world[0]['setup_sql_ops'] === 4, 'one serial setup shape, distinct controls');
     },
 
     'LaravelCascadeTest' => static function (string $raw, string $name): void {

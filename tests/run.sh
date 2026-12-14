@@ -44,7 +44,7 @@ for suite in orm modern; do
     cd "$root/tests/projects/$suite"
     case $suite in
         orm) tests='PrepareTest RuntimeTest RetentionTest RecoveryTest DepthTest ObservationTest AdapterTest ToolsTest KernelTest DoctrineSuiteTest DoctrineDiagnosticsTest DoctrineReadsTest FoundryCascadeTest' ;;
-        modern) tests='HookTest IsolationTest EcosystemTest LazyDatabaseTest MigrationsTest TruncationTest LaravelSuiteTest LaravelDiagnosticsTest CakeOrmTest PestFileTest LaravelReadsTest LaravelCascadeTest InfrastructureTest TransportTest SideEffectsTest' ;;
+        modern) tests='HookTest IsolationTest EcosystemTest LazyDatabaseTest MigrationsTest TruncationTest LaravelSuiteTest LaravelDiagnosticsTest CakeOrmTest PestFileTest LaravelReadsTest LaravelCascadeTest InfrastructureTest TransportTest SideEffectsTest IsolatedFixtureTest' ;;
     esac
     for test in $tests; do
         runner=vendor/bin/phpunit
@@ -60,7 +60,7 @@ for suite in orm modern; do
             grep -q 'testFiber (Fiber switch' "$tmp/$test.log"
         fi
         if [ "$test" = IsolationTest ]; then
-            grep -q 'disable PHPUnit process isolation' "$tmp/$test.log"
+            grep -q 'add --process-isolation after the runner' "$tmp/$test.log"
         fi
         php ../../integration/check.php "$test" "$tmp/$test.json"
     done
@@ -74,13 +74,46 @@ php -n -r '
     exit($j->workers === 2 && $j->totals->tests === 2 && !$j->totals->invalid_tests
         && array_sum((array) $j->totals->layers_ns) === $j->totals->wall_ns ? 0 : 1);' "$tmp/isolated.json"
 
+# Isolation from XML alone selects worker collection, so the children are profiled.
 printf '%s\n' '<phpunit processIsolation="true"/>' >"$tmp/isolated.xml"
 vendor/bin/dawdle --format=json vendor/bin/phpunit -c "$tmp/isolated.xml" \
-    --bootstrap vendor/autoload.php ../../integration/IsolationTest.php >"$tmp/parent.json"
+    --bootstrap vendor/autoload.php ../../integration/IsolationTest.php >"$tmp/configured.json"
 php -n -r '
     $j = json_decode(file_get_contents($argv[1]), flags: JSON_THROW_ON_ERROR);
-    exit($j->totals->tests === 0 && $j->totals->invalid_tests === 2
-        && array_column($j->excluded, "reason") === ["process_isolation", "process_isolation"] ? 0 : 1);' "$tmp/parent.json"
+    exit($j->workers === 2 && $j->totals->tests === 2 && !$j->totals->invalid_tests ? 0 : 1);' "$tmp/configured.json"
+
+# Only excluded cases: the report is still written, but Dawdle fails despite a green runner.
+rc=0
+vendor/bin/dawdle --out "$tmp/excluded.json" vendor/bin/phpunit --no-configuration --bootstrap vendor/autoload.php \
+    --filter testIsolated ../../integration/IsolationTest.php >"$tmp/excluded.log" 2>&1 || rc=$?
+test "$rc" = 2
+grep -q "no valid test cases" "$tmp/excluded.log"
+php -n -r '
+    $j = json_decode(file_get_contents($argv[1]), flags: JSON_THROW_ON_ERROR);
+    exit($j->runner_exit === 0 && $j->totals->tests === 0 && $j->totals->invalid_tests === 1
+        && array_column($j->excluded, "reason") === ["process_isolation"] ? 0 : 1);' "$tmp/excluded.json"
+
+# One isolated process per case: the same setup shape repeats only across traces.
+vendor/bin/dawdle --format=json --min-ms 0 vendor/bin/phpunit --process-isolation --no-configuration \
+    --bootstrap vendor/autoload.php ../../integration/IsolatedFixtureTest.php >"$tmp/fixtures.json"
+php -n -r '
+    $j = json_decode(file_get_contents($argv[1]), true, flags: JSON_THROW_ON_ERROR);
+    $w = $j["signals"]["repeated_fixture_world"] ?? [];
+    exit($j["workers"] === 6 && count($w) === 1 && $w[0]["method"] === "testSameA" && $w[0]["shared_cases"] === 3
+        && $w[0]["processes"] === 3 && $w[0]["setup_sql_ops"] === 4 ? 0 : 1);' "$tmp/fixtures.json"
+
+# A command in the bootstrap runs before the first case and names its caller, not its arguments.
+vendor/bin/dawdle --out "$tmp/outside.json" vendor/bin/phpunit --no-configuration \
+    --bootstrap ../../fixtures/command-bootstrap.php ../../integration/IsolationTest.php --filter testInProcess >"$tmp/outside.log"
+grep -q '^Outside cases: ' "$tmp/outside.log"
+grep -q 'process .*(1 spawn(s); slowest wait .*command-bootstrap.php:[0-9]' "$tmp/outside.log"
+php -n -r '
+    $raw = file_get_contents($argv[1]);
+    $o = json_decode($raw, true, flags: JSON_THROW_ON_ERROR)["outside"];
+    exit(!str_contains($raw, "canary") && $o["before_first_ns"] >= 1.1e9 && $o["spawns"] === 1
+        && $o["layers_ns"]["process"] >= 1.1e9 && array_sum($o["layers_ns"]) === $o["wall_ns"]
+        && $o["before_first_ns"] + $o["between_ns"] + $o["after_last_ns"] === $o["wall_ns"]
+        && preg_match("~command-bootstrap\\.php:[1-9]\\d*$~", $o["max_wait_site"]) ? 0 : 1);' "$tmp/outside.json"
 
 cd "$root"
 bin/dawdle diff --format json "$tmp/DoctrineDiagnosticsTest.json" "$tmp/LaravelDiagnosticsTest.json" >/dev/null

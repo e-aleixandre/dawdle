@@ -49,13 +49,43 @@ const TIPS = [
 /** @param array<string, mixed> $entry */
 function tip(string $kind, array $entry): string
 {
+    if ($kind === 'sleep' && $entry['pattern'] === 'http_retry') {
+        return 'A client library backs off between outbound HTTP attempts. Find the failing request (unreachable host, '
+            . 'missing credentials or a metadata lookup) before changing delays.';
+    }
     if ($kind === 'sleep' && $entry['pattern'] === 'polling') {
         return 'Possible synchronization. Check the wait condition or use notification; do not freeze the clock.';
+    }
+    if ($kind === 'outbound_http' && 2 * $entry['retry_sleep_ns'] >= $entry['exposed_ns']) {
+        return 'Mostly back-off between attempts. Check why requests fail or repeat before faking the transport.';
+    }
+    if (isset(BOUNDARIES[$kind]) && 2 * $entry['nested_sleep_ns'] >= $entry['exposed_ns']) {
+        return 'Mostly sleep inside these calls. Check the sleep and outbound_http signals before faking them.';
     }
     if ($kind === 'destructive_db_reset' && $entry['has_subprocesses']) {
         return 'Child processes may need committed state. Do not assume transactional isolation; check targeted cleanup instead.';
     }
     return TIPS[$kind] ?? '';
+}
+
+/**
+ * Library back-off between transport attempts is a retry, unless the case also
+ * runs or polls a child process: a concurrency test waiting for readiness.
+ * Multi-cURL select waits are part of the transfer, not a child.
+ * @param array<string, mixed> $m
+ * @param array<string, array{calls:int, exclusive:int, inclusive:int}> $groups
+ * @param array<string, int|string> $context
+ * @param array<string, mixed>|null $http
+ */
+function sleepPattern(array $m, array $groups, array $context, ?array $http): string
+{
+    $children = $m['spawns'] || isset($groups['Wait'])
+        || ($groups['Poll']['exclusive'] ?? 0) > ($http['multi_wait_ns'] ?? 0);
+    if (!$children && $http && $http['retry_sleep_ns'] && 2 * $http['retry_sleep_ns'] >= $m['layers_ns']['sleep']) {
+        return 'http_retry';
+    }
+    $polling = $m['sleeps'] >= 3 || $context['interleaved'] || isset($groups['Wait']) || isset($groups['Poll']) || $m['spawns'];
+    return $polling ? 'polling' : 'fixed';
 }
 
 /** Candidate signals of a case: kind => exposed ns.
@@ -159,8 +189,7 @@ function caseSignals(array &$signals, array $identity, array $m, array $groups, 
                 }
                 break;
             case 'sleep':
-                $polling = $m['sleeps'] >= 3 || $context['interleaved'] || isset($groups['Wait']) || isset($groups['Poll']) || $m['spawns'];
-                $entry += ['pattern' => $polling ? 'polling' : 'fixed', 'calls' => $m['sleeps'],
+                $entry += ['pattern' => sleepPattern($m, $groups, $context, $leads['outbound_http'] ?? null), 'calls' => $m['sleeps'],
                     'max_sleep_ns' => $m['max_sleep_ns'], 'spawns_in_case' => $m['spawns'], 'first_site' => relative((string) $context['sleepSite'])];
                 break;
             case 'wait_or_spawn':

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Dawdle\Tests;
 
+use Dawdle\Tests\Support\Retries;
 use GuzzleHttp\Client;
 use GuzzleHttp\Handler\MockHandler;
 use GuzzleHttp\Handler\StreamHandler;
@@ -16,6 +17,8 @@ use Predis\Client as Predis;
 use Symfony\Component\HttpClient\CurlHttpClient;
 use Symfony\Component\HttpClient\MockHttpClient;
 use Symfony\Component\HttpClient\NativeHttpClient;
+
+require_once __DIR__ . '/Support/Retries.php';
 
 final class TransportTest extends TestCase
 {
@@ -74,6 +77,29 @@ final class TransportTest extends TestCase
     {
         $client = new NativeHttpClient(['no_proxy' => '*']);
         self::assertSame('ok', $client->request('GET', $this->loopback())->getContent());
+    }
+
+    public function testLibraryRetries(): void
+    {
+        Retries::exhaust();
+        usleep(20_000);
+        self::assertTrue(true);
+    }
+
+    public function testDeliberatePauseBetweenRequests(): void
+    {
+        $curl = curl_init(Retries::refused());
+        curl_setopt_array($curl, [CURLOPT_RETURNTRANSFER => true, CURLOPT_PROXY => '']);
+        self::assertFalse(curl_exec($curl));
+        usleep(20_000);
+        self::assertFalse(curl_exec($curl));
+    }
+
+    public function testRetriesWhileChildRuns(): void
+    {
+        $child = proc_open([PHP_BINARY, '-n', '-r', 'usleep(1000);'], [], $pipes);
+        Retries::exhaust();
+        self::assertSame(0, proc_close($child));
     }
 
     public function testFakesNeverReachATransport(): void

@@ -16,7 +16,7 @@ function createSpool(string $dir): array
 }
 
 /** @return array<string, mixed> */
-function workerReport(string $path, float $minMs): array
+function workerReport(string $path, float $minMs, FixtureSeries $fixtures): array
 {
     if (is_link($path) || !is_file($path) || !($fp = @fopen($path, 'rb'))) {
         throw new RuntimeException('Unreadable worker trace.');
@@ -26,7 +26,7 @@ function workerReport(string $path, float $minMs): array
         throw new RuntimeException('Missing or invalid worker header.');
     }
     // A PHPUnit isolation parent may hand off every case. Still require END.
-    return readTrace($fp, $minMs, allowEmpty: true);
+    return readTrace($fp, $minMs, allowEmpty: true, fixtures: $fixtures);
 }
 
 /** Read only after the coordinator has waited for its workers.
@@ -39,13 +39,16 @@ function readSpool(string $dir, float $minMs): array
         throw new RuntimeException('Cannot read the worker spool.');
     }
     $aggregate = new Aggregate();
+    // With one process per isolated case, a fixture can only repeat across traces.
+    $fixtures = new FixtureSeries();
     $workers = 0;
     foreach (array_diff($names, ['.', '..']) as $name) {
         if (!preg_match('/^\d+-\d+\.trace$/D', $name)) {
             throw new RuntimeException('Unexpected file in worker spool.');
         }
         try {
-            $worker = workerReport("$dir/$name", $minMs);
+            $fixtures->beginProcess($aggregate->observedCases());
+            $worker = workerReport("$dir/$name", $minMs, $fixtures);
             if ($worker) {
                 $aggregate->append($worker);
                 ++$workers;
@@ -57,9 +60,14 @@ function readSpool(string $dir, float $minMs): array
     if (!$workers) {
         throw new RuntimeException('No test cases observed in workers. Check filters, PHP_INI_SCAN_DIR and worker startup.');
     }
+    $summary = $aggregate->summary();
+    $fixtures->finish($summary['signals'], $minMs * 1e6);
+    if (isset($summary['signals']['repeated_fixture_world'])) {
+        $summary['signals']['repeated_fixture_world'] = ranked($summary['signals']['repeated_fixture_world']);
+    }
     return ['schema' => SCHEMA, 'php' => PHP_VERSION, 'min_ms' => $minMs, 'workers' => $workers,
         'scope' => 'Sum of TestCase::run times across workers; runner_ns is elapsed time of the outer command']
-        + $aggregate->summary();
+        + $summary;
 }
 
 function removeSpool(string $dir): void

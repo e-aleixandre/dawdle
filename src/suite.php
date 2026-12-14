@@ -54,13 +54,25 @@ final class MemorySeries
     }
 }
 
-/** Group by observed work in setUp, never by SQL identities or dataset values. */
+/** Group by observed work in setUp, never by SQL identities or dataset values.
+ * A shared series also groups isolated processes and workers running one class. */
 final class FixtureSeries
 {
     private const PATTERNS_PER_FILE = 8;
 
     /** @var array<string, array<string, array<string, mixed>>> */
     private array $files = [];
+    /** @var array<string, array<string, int>> Last process seen per pattern. */
+    private array $seen = [];
+    private int $process = 0;
+    private int $offset = 0;
+
+    /** Following cases come from another trace whose indices start after $offset. */
+    public function beginProcess(int $offset): void
+    {
+        ++$this->process;
+        $this->offset = $offset;
+    }
 
     /** @param array{file:string, method:string, case_index:int} $identity
      * @param array<string, mixed> $m
@@ -80,12 +92,17 @@ final class FixtureSeries
             if (count($patterns) >= self::PATTERNS_PER_FILE) {
                 return;
             }
-            $patterns[$pattern] = $identity + ['shared_cases' => 0, 'exposed_ns' => 0, 'phase' => 'setup',
+            $identity['case_index'] += $this->offset;
+            $patterns[$pattern] = $identity + ['shared_cases' => 0, 'processes' => 0, 'exposed_ns' => 0, 'phase' => 'setup',
                 'setup_sql_ops' => $m['setup_sql_ops'], 'setup_flushes' => $m['setup_flushes'], 'has_subprocesses' => false];
         }
         $entry = &$patterns[$pattern];
         ++$entry['shared_cases'];
         $entry['exposed_ns'] += $setup;
+        if (($this->seen[$file][$pattern] ?? null) !== $this->process) {
+            $this->seen[$file][$pattern] = $this->process;
+            ++$entry['processes'];
+        }
         if ($m['spawns']) {
             $entry['has_subprocesses'] = true;
         }

@@ -11,12 +11,15 @@ use Illuminate\Support\Facades\Bus;
 use Illuminate\Support\Facades\File;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\Queue;
+use Dawdle\Tests\Support\Retries;
 use Orchestra\Testbench\TestCase;
 use Symfony\Component\EventDispatcher\EventDispatcher;
 use Symfony\Component\Mailer\Event\SentMessageEvent;
 use Symfony\Component\Mailer\Mailer;
 use Symfony\Component\Mailer\Transport\NullTransport;
 use Symfony\Component\Mime\Email;
+
+require_once __DIR__ . '/Support/Retries.php';
 
 class RecordJob
 {
@@ -29,6 +32,14 @@ class RecordJob
     public function handle(): void
     {
         self::$ran[] = $this->payload;
+    }
+}
+
+final class RetryingJob
+{
+    public function handle(): void
+    {
+        Retries::exhaust();
     }
 }
 
@@ -89,6 +100,12 @@ final class SideEffectsTest extends TestCase
         Bus::dispatch(new RecordJob('canary-dispatch'));
         Bus::dispatchSync(new RecordJob('canary-sync'));
         self::assertSame(['canary-dispatch', 'canary-sync'], RecordJob::$ran);
+    }
+
+    public function testRetriesInsideJob(): void
+    {
+        Bus::dispatchSync(new RetryingJob());
+        self::assertSame([], RecordJob::$ran);
     }
 
     public function testSyncQueue(): void

@@ -46,7 +46,60 @@ function usesWorkers(array $runner): bool
             return true;
         }
     }
-    return false;
+    return configuredIsolation($runner);
+}
+
+/**
+ * The configuration file PHPUnit (and Pest or Collision on top of it) would
+ * load: --configuration / -c (a file or a directory), unless
+ * --no-configuration, else the first default in the working directory.
+ * @param non-empty-list<string> $runner
+ */
+function phpunitConfiguration(array $runner): ?string
+{
+    $path = null;
+    for ($args = array_slice($runner, 1); $args; ) {
+        $arg = array_shift($args);
+        if ($arg === '--') {
+            break;
+        }
+        if ($arg === '--no-configuration') {
+            return null;
+        }
+        if ($arg === '-c' || $arg === '--configuration') {
+            $path = array_shift($args);
+        } elseif (str_starts_with($arg, '--configuration=')) {
+            $path = substr($arg, strlen('--configuration='));
+        }
+    }
+    if ($path !== null && !is_dir($path)) {
+        return $path;
+    }
+    foreach (['phpunit.xml', 'phpunit.dist.xml', 'phpunit.xml.dist'] as $default) {
+        $candidate = ($path ?? '.') . "/$default";
+        if (is_file($candidate)) {
+            return $candidate;
+        }
+    }
+    return null;
+}
+
+/**
+ * PHPUnit isolates every test when the root element sets processIsolation to
+ * "true" (case-insensitive). Read that attribute only, without network access.
+ * @param non-empty-list<string> $runner
+ */
+function configuredIsolation(array $runner): bool
+{
+    $path = phpunitConfiguration($runner);
+    if ($path === null || !is_readable($path) || !class_exists(\DOMDocument::class)) {
+        return false;
+    }
+    $document = new \DOMDocument();
+    if (!@$document->load($path, LIBXML_NONET)) {
+        return false;
+    }
+    return strtolower($document->documentElement?->getAttribute('processIsolation') ?? '') === 'true';
 }
 
 /** Children start their own PHP without the parent's -d options. An empty scan

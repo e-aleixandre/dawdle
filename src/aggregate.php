@@ -17,6 +17,9 @@ final class Aggregate
     private array $excluded = [];
     /** @var array<string, list<array<string, mixed>>> */
     private array $signals = [];
+    /** @var array<string, mixed> */
+    private array $outside = [];
+    private ?string $waitSite = null;
     private int $offset = 0;
 
     public function __construct(private readonly bool $mixedThresholds = false)
@@ -46,7 +49,29 @@ final class Aggregate
                 $this->signals[$kind] = ranked($this->signals[$kind]);
             }
         }
+        if (isset($report['outside'])) {
+            $this->addOutside($report['outside']);
+        }
         $this->offset += $totals['tests'] + $totals['invalid_tests'];
+    }
+
+    /** Cases appended so far, valid or excluded: the next report's index offset. */
+    public function observedCases(): int
+    {
+        return $this->offset;
+    }
+
+    /** Sum outside work across processes like case time; keep the slowest wait's site.
+     * @param array<string, mixed> $outside
+     */
+    private function addOutside(array $outside): void
+    {
+        $site = $outside['max_wait_site'] ?? null;
+        unset($outside['max_wait_site']);
+        if ($site !== null && $outside['max_wait_ns'] > ($this->outside['max_wait_ns'] ?? 0)) {
+            $this->waitSite = $site;
+        }
+        add($this->outside, $outside);
     }
 
     /** @param list<array<string, mixed>> $current
@@ -70,7 +95,8 @@ final class Aggregate
             }
         }
         uasort($this->files, static fn(array $a, array $b): int => $b['wall_ns'] <=> $a['wall_ns']);
+        $outside = $this->outside + ($this->waitSite !== null ? ['max_wait_site' => $this->waitSite] : []);
         return ['totals' => $this->totals, 'files' => $this->files, 'signals' => array_filter($this->signals),
-            'slowest' => $this->slowest, 'excluded' => $this->excluded];
+            'slowest' => $this->slowest, 'excluded' => $this->excluded] + ($outside ? ['outside' => $outside] : []);
     }
 }
