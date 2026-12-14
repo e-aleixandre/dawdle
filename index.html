@@ -161,15 +161,15 @@
         </article>
 
       </div>
-      <div class="notes"><p>Top six layers from each profile. Times include test setup and teardown. Layers sum exactly to the case time.</p><details><summary>About these runs</summary><p>These are formatted excerpts from real CLI reports recorded before <code>dawdle/2</code>. Each bar shows a layer’s share of time inside the selected test cases. “Other” includes application code and work outside the tracked layers. Highlights can overlap; they aren’t estimates of time saved. In <code>dawdle/2</code> they are findings aggregated over the whole suite.</p></details></div>
+      <div class="notes"><p>Top six layers from each profile. Times include test setup and teardown. Layers sum exactly to the case time in a report.</p><details><summary>About these runs</summary><p>These are formatted excerpts from real CLI reports recorded before <code>dawdle/2</code>. Each bar shows a layer’s share of time inside the selected test cases. “Other” includes application code and work outside the tracked layers. Highlights can overlap; they aren’t estimates of time saved. In <code>dawdle/2</code>, findings are aggregated over the whole suite and some of these kinds changed.</p></details></div>
       <div class="signals">
         <div>
           <h3>What should we fix first?</h3>
-          <p>Each finding is summed over the whole suite: its kind, the file and line to start from, the Composer package responsible and advice for Laravel, Symfony / Doctrine or plain PHP.</p>
+          <p>Each finding is summed over the whole suite: its kind, the file and line to start from, the Composer package responsible and advice for Laravel, Symfony / Doctrine / Foundry or generic.</p>
         </div>
         <div>
           <h3>No cause? It says so.</h3>
-          <p>A layer that holds 10% of case time and that no finding explains becomes a <a href="https://github.com/e-aleixandre/dawdle/blob/main/docs/report.md#hotspot"><code>hotspot</code></a> with its top files and “No specific cause found.”</p>
+          <p>A layer that holds at least 10% of case time, and that findings explain less than half of, becomes a <a href="https://github.com/e-aleixandre/dawdle/blob/main/docs/report.md#hotspot"><code>hotspot</code></a> with its top files and “No specific cause found.”</p>
         </div>
         <div>
           <h3>Killed in CI?</h3>

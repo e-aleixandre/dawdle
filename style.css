@@ -65,7 +65,7 @@ footer .wrap{border-top:1px solid #ffffff25;justify-content:space-between;paddin
 @media(max-width:375px){.actions{gap:12px}.actions .cta{padding-inline:13px;gap:6px}.actions .icon{width:15px;height:15px}table{line-height:2.55}td:not(:first-of-type){padding-left:7px}.counters{flex-wrap:wrap}.report:not([hidden]){padding-inline:5%}.scope span{display:none}.intro h2{font-size:27px}.picker{font-size:14px}.compat li{font-size:14px}.counters dt{font-size:14px}.counters dd{font-size:16px}}
 
 .release .requirements{max-width:49ch}
-.ecosystem code,.pipeline code,.requirements code,#agent-prompt code span{white-space:nowrap}
+.ecosystem code,.pipeline code,.requirements code{white-space:nowrap}
 .release .install{display:block;width:fit-content;margin-top:24px;padding:14px 18px;font-size:clamp(14px,1.3vw,18px);line-height:1.55;border-radius:12px;color:#a7e6bf;background:#ffffff0d;user-select:all}
 .release p a{color:var(--paper);text-decoration:underline;text-underline-offset:.16em}.release p a:hover{color:#ffb17a}
 
