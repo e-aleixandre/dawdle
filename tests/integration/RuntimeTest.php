@@ -38,6 +38,22 @@ final class RuntimeTest extends TestCase
         self::assertSame(0, proc_close($process));
     }
 
+    public function testPollChildren(): void
+    {
+        $children = [];
+        for ($i = 0; $i < 3; ++$i) {
+            $children[] = proc_open([PHP_BINARY, '-n', '-r', 'usleep(50000);'], [], $pipes);
+        }
+        do {
+            usleep(10_000);
+            $running = array_filter($children, static fn($child): bool => proc_get_status($child)['running']);
+        } while ($running);
+        foreach ($children as $child) {
+            proc_close($child);
+        }
+        self::assertCount(3, $children);
+    }
+
     public function testRetainedAfterTeardown(): void
     {
         self::$cache = str_repeat('x', 5 << 20);

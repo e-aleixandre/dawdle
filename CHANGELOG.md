@@ -29,6 +29,8 @@
 - Recognize PHPUnit 13's process isolation runner: the waiting parent no longer counts an isolated case a second time.
 - CI also runs the integration suite on PHPUnit 12.5, Pest 4.7, Laravel 13, Symfony 7.4 and Doctrine ORM 3.8 / DBAL 4.6 (native lazy objects on PHP 8.4+), and weekly on the newest stable releases. It fails when any observed hook group stops firing on the fixtures, which now also cover Twig, Symfony Validator, Serializer, Messenger and container factories, Doctrine change-set recomputation, convention-named fixtures and CakePHP fixture strategies.
 - `dawdle diff` compares `outside_ns` when both reports have it. Rebuild any manually supplied `DAWDLE_SO`: the native trace records changed.
+- Point findings at the work that takes the time. `sleep` and `lazy_loading` name the application line with the most time in each case, not the first call. SQL sites skip application classes that implement a DBAL driver, connection or statement, so a driver middleware in the test suite no longer becomes the site of every query. `factory_cascade` gains `nested_scan_ns`, the Doctrine flush scans inside its builds, weighs without them and, when they are half or more, advises flushing once (Foundry's `flush_after()`).
+- Recipes no longer risk weakening tests: polling while the case's own child processes run (`spawns_in_case`, now also on the finding) points to the children instead of a shorter interval or a fake clock; turning DBAL profiling off comes after checking that no test reads the `db` collector; and a repeated Foundry or Symfony setup is built once where `dama/doctrine-test-bundle` keeps it, never in `setUpBeforeClass()` under its rollback.
 
 ## [0.2.0] - 2026-12-13
 

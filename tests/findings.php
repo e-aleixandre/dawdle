@@ -226,7 +226,7 @@ expect($laravelHash['scope'] === 'app' && $laravelHash['site'] === 'app/User.php
     && str_contains($laravelHash['advice'], 'BCRYPT_ROUNDS'), 'Laravel hashing recipe');
 expect($symfonyHash['framework'] === 'symfony' && str_contains($symfonyHash['advice'], 'security.yaml')
     && str_contains($symfonyHash['advice'], 'cost: 4') && !str_contains($symfonyHash['advice'], 'BCRYPT'), 'Symfony hashing recipe');
-$factories = "F\t2\t2\t3\t600\t500\nC\tRootFactory\t2\t0\t600\nC\tChildFactory\t0\t2\t400\n";
+$factories = "F\t2\t2\t3\t600\t500\t0\nC\tRootFactory\t2\t0\t600\nC\tChildFactory\t0\t2\t400\n";
 $cascade = fn(string $event) => findings(sample([$event => [4, 600]], RUNTIME_ROW . $factories))['factory_cascade'][0];
 $laravelCascade = $cascade('Factory');
 $foundryCascade = $cascade('Foundry');
@@ -278,7 +278,7 @@ echo "OK: aborted process\n";
 
 // Kinds count against every layer they can explain, so no "no cause found" hotspot sits beside them.
 $layerOf = static fn(array $doc): array => array_column(array_filter($doc['findings'], static fn($f) => isset($f['top_files'])), 'layer');
-$bigFactories = "F\t2\t2\t3\t5000000\t5000000\nC\tRootFactory\t2\t0\t5000000\nC\tChildFactory\t0\t2\t4000000\n";
+$bigFactories = "F\t2\t2\t3\t5000000\t5000000\t0\nC\tRootFactory\t2\t0\t5000000\nC\tChildFactory\t0\t2\t4000000\n";
 $foundry = sample(['Foundry' => [4, 5_000_000]], RUNTIME_ROW . $bigFactories);
 $doc = report($foundry);
 expect(in_array('factory_cascade', array_column($doc['findings'], 'kind'), true) && !in_array('foundry', $layerOf($doc), true),
@@ -401,6 +401,41 @@ expect(str_contains($boundary('Bus'), 'only suits tests that do not check what t
 expect(!str_contains($boundary('Blade'), 'cache'), 'no view cache claim without evidence');
 expect(str_contains($boundary('Mailer', 'Kernel'), 'with a null transport already set'), 'mail transport may already be null');
 echo "OK: recipes in context\n";
+
+// A cascade that mostly flushes weighs only the rest, and its recipe is the flush, not the object graph.
+$flushes = "F\t2\t2\t3\t5000000\t5000000\t4000000\nC\tRootFactory\t2\t0\t5000000\nC\tChildFactory\t0\t2\t4000000\nS\t100\t90\t4000000\n";
+$scanned = found(report(sample(['Foundry' => [4, 1_000_000], 'Managed' => [100, 4_000_000]], RUNTIME_ROW . $flushes)), 'factory_cascade')[0];
+expect($scanned['exposed_ns'] === 5_000_000 && $scanned['nested_scan_ns'] === 4_000_000 && Dawdle\weight($scanned, []) === 1_000_000
+    && str_starts_with($scanned['advice'], 'Most of this time is Doctrine flush scans') && str_contains($scanned['advice'], 'flush_after()')
+    && !str_contains($scanned['advice'], 'Story'), 'flush scans inside a cascade');
+expect(str_contains($foundryCascade['advice'], 'Story') && $foundryCascade['nested_scan_ns'] === 0, 'control: a cascade without flushes');
+try {
+    report(sample(['Foundry' => [4, 1_000_000], 'Managed' => [100, 4_000_000]],
+        RUNTIME_ROW . str_replace("\t4000000\nC\tRoot", "\t4000001\nC\tRoot", $flushes)));
+    throw new LogicException('Flush scans beyond the cascade accepted');
+} catch (RuntimeException $error) {
+    expect(str_contains($error->getMessage(), 'factory'), 'reject flush scans beyond the cascade');
+}
+
+// Waiting for children lasts as long as they run: a shorter interval or a fake clock is not the fix.
+$children = findings(sample(['Sleep' => [5, 5_000_000], 'Spawn' => [3, 100]]))['sleep'][0];
+expect($children['pattern'] === 'polling' && $children['spawns_in_case'] === 3 && str_contains($children['advice'], 'up to 3 child processes')
+    && !str_contains($children['advice'], 'interval') && !str_contains($children['advice'], 'clock'), 'polling for child processes');
+expect(str_contains($poll['advice'], 'shorten the interval'), 'control: polling without children');
+
+// Recipes never make a test pass without checking: debug data some test may read, data that escapes a rollback.
+$dbal = found(report(sample(['DoctrineDebug' => [3, 1000]])), 'profiler_in_test')[0]['advice'];
+expect(preg_match("~getCollector\\('db'\\).*profiling off~s", $dbal) === 1,
+    'check the db collector before turning DBAL profiling off');
+$world = static fn(string $event): string => found(report(str_repeat(sample(['Setup' => [1, 7_000_000], $event => [1, 100]],
+    RUNTIME_ROW . "A\t0\t0\t0\t1\t7000000\t0\n", 7_000_000), 3)), 'repeated_fixture_world')[0]['advice'];
+foreach (['Foundry' => 'global_state', 'Kernel' => 'test bootstrap'] as $event => $keep) {
+    $advice = $world($event);
+    expect(str_contains($advice, 'with dama/doctrine-test-bundle, ') && str_contains($advice, $keep)
+        && str_contains($advice, 'escapes its rollback') && !str_contains($advice, 'build it once in setUpBeforeClass()'),
+        "$event: build once without escaping the DAMA rollback");
+}
+echo "OK: safe recipes\n";
 
 // The summary leads and the per-file metrics close the report, for readers that stop early.
 $keys = array_keys(report(sample(['Sleep' => [1, 1000]])));

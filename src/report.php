@@ -348,7 +348,7 @@ function add(array &$target, array $m): void
 /** Attach case-local evidence before aggregation. Keep class names only on bounded finding examples.
  * @param array<string, mixed> $m
  * @param array<string, array<string, mixed>> $leads
- * @param array{top_level:int, nested:int, max_depth:int, inclusive_ns:int, cascade_ns:int}|null $factory
+ * @param array{top_level:int, nested:int, max_depth:int, inclusive_ns:int, cascade_ns:int, cascade_scan_ns:int}|null $factory
  * @param array<string, array{top_level:int, nested:int, calls:int, inclusive_ns:int}> $classes
  */
 function diagnostics(array &$m, array &$leads, ?array $factory, array $classes): void
@@ -370,7 +370,8 @@ function diagnostics(array &$m, array &$leads, ?array $factory, array $classes):
         $nested = $factory['nested'];
         $depth = $factory['max_depth'];
         if (!$top || !$depth || $depth > $nested + 1 || ($depth === 1) !== ($nested === 0)
-            || $factory['cascade_ns'] > $factory['inclusive_ns'] || $factory['inclusive_ns'] > $m['wall_ns']) {
+            || $factory['cascade_ns'] > $factory['inclusive_ns'] || $factory['inclusive_ns'] > $m['wall_ns']
+            || $factory['cascade_scan_ns'] > min($factory['cascade_ns'], $m['layers_ns']['managed'] + $m['layers_ns']['scan_other'])) {
             throw new \RuntimeException('Unbalanced factory profile');
         }
         if ($nested && !$m['clipped_tests'] && ($top !== array_sum(array_column($classes, 'top_level'))
@@ -384,7 +385,8 @@ function diagnostics(array &$m, array &$leads, ?array $factory, array $classes):
             $roots = array_filter($classes, static fn(array $c): bool => $c['top_level'] > 0);
             uasort($roots, static fn(array $a, array $b): int => $b['inclusive_ns'] <=> $a['inclusive_ns']);
             $leads['factory_cascade'] = ['factory' => (string) (array_key_first($roots) ?? '<unknown>')] + $counts
-                + ['max_depth' => $depth, 'exposed_ns' => $factory['cascade_ns'], 'by_class' => $classes];
+                + ['max_depth' => $depth, 'exposed_ns' => $factory['cascade_ns'], 'nested_scan_ns' => $factory['cascade_scan_ns'],
+                    'by_class' => $classes];
         }
     }
     if ($m['clipped_tests']) {
@@ -556,10 +558,10 @@ function readTrace($fp, ?bool &$complete = null, bool $allowEmpty = false, ?Fixt
                     }
                     break;
                 case 'F':
-                    if ($context !== null && $factory === null && $n === 5) {
-                        [$top, $nested, $depth, $time, $cascade] = ints($row);
+                    if ($context !== null && $factory === null && $n === 6) {
+                        [$top, $nested, $depth, $time, $cascade, $cascadeScan] = ints($row);
                         $factory = ['top_level' => $top, 'nested' => $nested, 'max_depth' => $depth,
-                            'inclusive_ns' => $time, 'cascade_ns' => $cascade];
+                            'inclusive_ns' => $time, 'cascade_ns' => $cascade, 'cascade_scan_ns' => $cascadeScan];
                         continue 2;
                     }
                     break;

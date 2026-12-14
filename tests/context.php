@@ -36,7 +36,7 @@ try {
     $base = $header . "X\t0\t0\t0\t0\t0\t\t\t\t\n";
     $read = "R\tbody\t6\t6\t500\t\t\n";
     $lazy = "L\t500\tTest.php:9\tlaravel/framework\nG\tLazyLoad\t6\t0\t500\n";
-    $profile = "F\t2\t2\t3\t600\t500\nC\tRootFactory\t2\t0\t600\nC\tChildFactory\t0\t2\t400\n";
+    $profile = "F\t2\t2\t3\t600\t500\t0\nC\tRootFactory\t2\t0\t600\nC\tChildFactory\t0\t2\t400\n";
     $trace = $base . $read . $lazy . $profile . $tail;
     file_put_contents($f, $trace);
     $r = analyze($f, 0.0005);
@@ -56,7 +56,8 @@ try {
     }
     foreach ([$read . $read, "R\tsetup\t6\t6\t500\t\t\n", "R\tbody\t7\t6\t500\t\t\n", "R\tbody\t6\t6\t501\t\t\n",
         "R\tbody\t6\t6\t500\t\n", "L\t500\t\n",
-        $profile . $profile, $profile . "C\tRootFactory\t1\t1\t500\n", "F\t1\t1\t2\t500\t0\n", str_replace("F\t2", "F\t4", $profile)] as $bad) {
+        $profile . $profile, $profile . "C\tRootFactory\t1\t1\t500\n", "F\t1\t1\t2\t500\t0\t0\n", str_replace("F\t2", "F\t4", $profile),
+        str_replace("500\t0\n", "500\t1\n", $profile)] as $bad) {
         file_put_contents($f, $base . $bad . $tail);
         try {
             analyze($f);

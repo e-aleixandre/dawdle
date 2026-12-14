@@ -71,10 +71,10 @@ static void profile_rows(void)
     const struct evidence *ev = &probe_evidence;
     reads_row("request", &ev->reads.worst_request);
     reads_row("body", &ev->reads.body);
-    if (ev->lazy.time) {
+    if (ev->lazy_ns) {
         trace_tag('L');
-        trace_number((uint64_t)ev->lazy.time);
-        site_fields(&ev->lazy.site);
+        trace_number((uint64_t)ev->lazy_ns);
+        site_fields(evidence_lazy_site());
         trace_end_line();
     }
     if (!ev->factory.top)
@@ -85,6 +85,7 @@ static void profile_rows(void)
     trace_number(ev->factory.max_depth);
     trace_number((uint64_t)ev->factory.inclusive);
     trace_number((uint64_t)ev->factory.cascade_ns);
+    trace_number((uint64_t)ev->factory.cascade_scan);
     trace_end_line();
     /* Per-class rows only explain a cascade, and only when complete. */
     for (unsigned i = 0; !probe_case.clipped && ev->factory.nested && i < ev->factory.classes; ++i) {
@@ -139,7 +140,7 @@ void record_case(ns elapsed)
     trace_text(c->file);
     trace_text(c->label);
     trace_text(c->method);
-    site_fields(&ev->sleep.site);
+    site_fields(evidence_sleep_site());
     trace_end_line();
     trace_tag('X');
     trace_number((uint64_t)ev->pest);

@@ -90,6 +90,7 @@ struct case_frame {
     int factory;     /* Factory/Foundry: slot in probe_factories, -1 when not a logical build. */
     int destructive; /* A schema reset statement, charged to reset_pdo. */
     int slot;        /* PDO statement frames: the SQL template slot, -1 when unknown. */
+    int site;        /* Sleep and outermost lazy-load frames: their caller's timed row, -1 when untracked. */
     ns start, self;  /* self: exclusive time, kept for PDO frames. */
 };
 
@@ -172,7 +173,6 @@ struct evidence {
         ns max;
         int64_t sql_at_last;
         unsigned sql_between;
-        struct site site;
     } sleep;
     struct {
         unsigned commands;
@@ -192,6 +192,8 @@ struct evidence {
         ns pdo;
         unsigned classes, top, nested, depth, max_depth, cascade;
         ns inclusive, cascade_ns;
+        /* Flush scans inside the open root build, and inside roots with children. */
+        ns root_scan, cascade_scan;
     } factory;
     struct {
         struct site site, factory_site;
@@ -200,10 +202,7 @@ struct evidence {
         unsigned request_id;
         struct reads body, request, worst_request;
     } reads;
-    struct {
-        ns time;
-        struct site site;
-    } lazy;
+    ns lazy_ns; /* Inclusive time of the outermost lazy loads. */
     ns boundary_sleep[BOUNDARIES];
     unsigned redis_sweeps;
     struct {
@@ -283,6 +282,8 @@ void evidence_leave(const struct case_frame *f, zend_execute_data *e, ns elapsed
 int evidence_scan_visit(zend_execute_data *e);
 int evidence_hashing_group(zend_execute_data *e);
 const struct site *evidence_boundary_site(int group);
+const struct site *evidence_sleep_site(void);
+const struct site *evidence_lazy_site(void);
 void first_site(zend_execute_data *e, struct site *site);
 zval *declared_property(zend_execute_data *e, const char *name);
 

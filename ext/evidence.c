@@ -16,6 +16,21 @@ struct factory_class probe_factories[MAX_FACTORIES];
 /* Cleared on a boundary's first call in each case, not when the case begins. */
 static struct site boundary_sites[BOUNDARIES];
 
+/* Sleeps and outermost lazy loads add up by application caller, so a case
+ * names the line that took its time, not its first call. Callers past the
+ * table's end are not attributed. */
+#define MAX_TIMED_SITES 32
+struct timed_sites {
+    unsigned count;
+    struct {
+        const zend_string *file; /* Compared by address only; at worst two callers merge. NULL: vendor code only. */
+        uint32_t line;
+        ns time;
+        struct site site;
+    } rows[MAX_TIMED_SITES];
+};
+static struct timed_sites sleep_sites, lazy_sites;
+
 #define ACTIVE(g) probe_case.time.active[g]
 
 /* A tiny fixture should not inherit the cost of starting the application. */
@@ -51,6 +66,7 @@ void evidence_reset(void)
     probe_sql.calls = probe_sql.distinct = probe_sql.repeats = probe_sql.peak = 0;
     probe_scans.count = 0;
     probe_scans.epoch++;
+    sleep_sites.count = lazy_sites.count = 0;
     memset(&probe_evidence, 0, sizeof probe_evidence);
     probe_evidence.memory.start = zend_memory_usage(0);
     probe_evidence.memory.peak_start = zend_memory_peak_usage(0);
@@ -102,15 +118,27 @@ static void add_package(char *list, const char *name, size_t n)
     list[used + n] = 0;
 }
 
-/* The nearest caller outside vendor and generated code, and the vendor
- * packages on the way to it, unless an application caller is already known.
- * A call made entirely inside vendor code keeps only its packages until a
- * later call finds one. */
-void first_site(zend_execute_data *e, struct site *site)
+/* A DBAL driver, connection or statement, such as an application's driver
+ * middleware, only carries SQL to the database: it is never the SQL's site. */
+static int dbal_transport(const zend_class_entry *ce)
 {
-    if (site->where[0])
-        return;
-    site->packages[0] = 0;
+    if (!ce || !(ce->ce_flags & ZEND_ACC_LINKED))
+        return 0;
+    for (uint32_t i = 0; i < ce->num_interfaces; i++) {
+        const zend_string *name = ce->interfaces[i]->name;
+        if (zend_string_equals_literal_ci(name, "Doctrine\\DBAL\\Driver") ||
+            zend_string_equals_literal_ci(name, "Doctrine\\DBAL\\Driver\\Connection") ||
+            zend_string_equals_literal_ci(name, "Doctrine\\DBAL\\Driver\\Statement"))
+            return 1;
+    }
+    return 0;
+}
+
+/* The nearest caller outside vendor and generated code within 64 frames, or
+ * NULL, also past DBAL transport with skip_transport. Adds the vendor
+ * packages on the way to packages, when given. */
+static zend_execute_data *app_caller(zend_execute_data *e, char *packages, int skip_transport)
+{
     zend_execute_data *p = e->prev_execute_data;
     for (int i = 0; p && i < 64; i++, p = p->prev_execute_data) {
         if (!p->func || p->func->type != ZEND_USER_FUNCTION || !p->opline)
@@ -119,13 +147,85 @@ void first_site(zend_execute_data *e, struct site *site)
         if (strstr(path, "eval()") || strstr(path, "/__CG__") || strstr(path, "://"))
             continue;
         if (!strstr(path, "/vendor/")) {
-            snprintf(site->where, sizeof site->where, "%s:%u", path, p->opline->lineno);
-            return;
+            if (skip_transport && dbal_transport(p->func->common.scope))
+                continue;
+            return p;
         }
-        size_t n = vendor_package(path, &name);
+        size_t n = packages ? vendor_package(path, &name) : 0;
         if (n)
-            add_package(site->packages, name, n);
+            add_package(packages, name, n);
     }
+    return NULL;
+}
+
+/* Where a call came from. Without an application caller, only its packages. */
+static void locate(zend_execute_data *e, struct site *site, int skip_transport)
+{
+    site->where[0] = site->packages[0] = 0;
+    zend_execute_data *p = app_caller(e, site->packages, skip_transport);
+    if (p)
+        snprintf(site->where, sizeof site->where, "%s:%u", ZSTR_VAL(p->func->op_array.filename), p->opline->lineno);
+}
+
+/* Locate a call unless an application caller is already known. A call made
+ * entirely inside vendor code keeps only its packages until a later call
+ * finds one. */
+void first_site(zend_execute_data *e, struct site *site)
+{
+    if (!site->where[0])
+        locate(e, site, 0);
+}
+
+static void first_sql_site(zend_execute_data *e, struct site *site)
+{
+    if (!site->where[0])
+        locate(e, site, 1);
+}
+
+/* The row of a call's application caller, located on its first call; -1 when the table is full. */
+static int timed_site(struct timed_sites *t, zend_execute_data *e)
+{
+    const zend_execute_data *p = app_caller(e, NULL, 0);
+    const zend_string *file = p ? p->func->op_array.filename : NULL;
+    uint32_t line = p ? p->opline->lineno : 0;
+    for (unsigned i = 0; i < t->count; i++)
+        if (t->rows[i].file == file && t->rows[i].line == line)
+            return (int)i;
+    if (t->count == MAX_TIMED_SITES)
+        return -1;
+    t->rows[t->count].file = file;
+    t->rows[t->count].line = line;
+    t->rows[t->count].time = 0;
+    locate(e, &t->rows[t->count].site, 0);
+    return (int)t->count++;
+}
+
+/* The caller with most time; a vendor-only row only when no call reached the application. */
+static const struct site *costliest(const struct timed_sites *t)
+{
+    static const struct site none;
+    const struct site *best = &none;
+    int app = 0;
+    ns most = -1;
+    for (unsigned i = 0; i < t->count; i++) {
+        int own = t->rows[i].file != NULL;
+        if (own > app || (own == app && t->rows[i].time > most)) {
+            best = &t->rows[i].site;
+            app = own;
+            most = t->rows[i].time;
+        }
+    }
+    return best;
+}
+
+const struct site *evidence_sleep_site(void)
+{
+    return costliest(&sleep_sites);
+}
+
+const struct site *evidence_lazy_site(void)
+{
+    return costliest(&lazy_sites);
 }
 
 /* Read declared storage only, without invoking property hooks or user code. */
@@ -169,8 +269,7 @@ static void app_read(zend_execute_data *e, struct reads *r, unsigned slot)
     /* Walk callers only once a template becomes a lead, not for each prepare. */
     if (hits >= REPEATED_READS && (hits == REPEATED_READS || r->slot != slot)) {
         r->slot = slot;
-        r->site = (struct site){0};
-        first_site(e, &r->site);
+        locate(e, &r->site, 1);
     }
 }
 
@@ -270,7 +369,7 @@ static int manual_reset(zend_execute_data *e, const char *q)
         ev->sql.ddl++;
     else
         return 0;
-    first_site(e, &ev->sql.reset_site);
+    first_sql_site(e, &ev->sql.reset_site);
     return 1;
 }
 
@@ -325,7 +424,7 @@ static void sql_end(const struct case_frame *f, zend_execute_data *e)
     if (op >= STALL_NS) {
         ev->sql.stalls++;
         ev->sql.stalled += op;
-        first_site(e, &ev->sql.stall_site);
+        first_sql_site(e, &ev->sql.stall_site);
     }
 }
 
@@ -405,8 +504,11 @@ static void factory_end(int i, ns elapsed)
         probe_factories[i].inclusive += elapsed;
     if (!--ev->factory.depth) {
         ev->factory.inclusive += elapsed;
-        if (ev->factory.cascade)
+        if (ev->factory.cascade) {
             ev->factory.cascade_ns += elapsed;
+            ev->factory.cascade_scan += ev->factory.root_scan;
+        }
+        ev->factory.root_scan = 0;
     }
 }
 
@@ -470,10 +572,9 @@ static int http_client_frame(zend_execute_data *e)
     return 0;
 }
 
-static void sleep_begin(zend_execute_data *e)
+static void sleep_begin(void)
 {
     struct evidence *ev = &probe_evidence;
-    first_site(e, &ev->sleep.site);
     int64_t ops = probe_case.time.calls[Execute] + probe_case.time.calls[Direct];
     if (probe_case.time.calls[Sleep] && ops != ev->sleep.sql_at_last)
         ev->sleep.sql_between = 1;
@@ -522,7 +623,7 @@ int evidence_enter(int g, zend_execute_data *e, struct case_frame *f)
         probe_scans.epoch++;
     }
     f->destructive = 0;
-    f->slot = -1;
+    f->slot = f->site = -1;
     if (g == Direct || g == Prepare || g == Execute)
         g = sql_begin(g, e, f);
     else if (g == Fetch)
@@ -538,14 +639,16 @@ int evidence_enter(int g, zend_execute_data *e, struct case_frame *f)
             break;
         case LazyLoad:
         case DoctrineLazyLoad:
-            first_site(e, &ev->lazy.site);
+            if (!ACTIVE(LazyLoad) && !ACTIVE(DoctrineLazyLoad))
+                f->site = timed_site(&lazy_sites, e);
             break;
         case Factory:
         case Foundry:
             f->factory = factory_begin(g, e);
             break;
         case Sleep:
-            sleep_begin(e);
+            f->site = timed_site(&sleep_sites, e);
+            sleep_begin();
             break;
         case Spawn:
         case Wait:
@@ -563,6 +666,9 @@ void evidence_tick(int g, ns d)
 {
     if (is_pdo(g) && factory_work())
         probe_evidence.factory.pdo += d;
+    /* A flush's change-set scan: the scan itself and the entities it visits. */
+    if ((g == Scan || g == Managed || g == Insert) && probe_evidence.factory.depth)
+        probe_evidence.factory.root_scan += d;
     if (building_scenario()) {
         probe_evidence.setup.scenario += d;
         if (g == Sleep)
@@ -589,7 +695,9 @@ void evidence_leave(const struct case_frame *f, zend_execute_data *e, ns elapsed
         zend_string_equals_literal(e->func->common.function_name, "curl_multi_select"))
         ev->http.multi_wait += elapsed;
     if ((g == LazyLoad || g == DoctrineLazyLoad) && !ACTIVE(LazyLoad) && !ACTIVE(DoctrineLazyLoad))
-        ev->lazy.time += elapsed;
+        ev->lazy_ns += elapsed;
+    if (f->site >= 0)
+        (g == Sleep ? &sleep_sites : &lazy_sites)->rows[f->site].time += elapsed;
     if ((g == Factory || g == Foundry) && f->factory >= 0)
         factory_end(f->factory, elapsed);
     /* Do not pool unrelated HTTP calls or charge them to the winning request. */

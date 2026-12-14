@@ -112,11 +112,7 @@ function advice(array $f, array $events): string
             'doctrine' => 'Collections or proxies initialize one at a time. Fetch them with a join (JOIN FETCH, addSelect) where this code needs them.',
             'generic' => 'Related records load one at a time. Load them together where this code needs them.',
         ], $fw),
-        'factory_cascade' => pick([
-            'laravel' => "Each {$f['factory']} build also creates its related models. Pass shared parents with for() or recycle(), or create them once per test.",
-            'foundry' => "Each {$f['factory']} build also creates related objects. Pass already created objects as attributes, or build the shared part once in a Story.",
-            'generic' => "Each {$f['factory']} build also creates related records. Create the shared ones once and pass them in.",
-        ], $fw),
+        'factory_cascade' => cascadeAdvice($f),
         'password_hashing' => pick([
             'laravel' => 'Use the lowest hashing cost in tests: <env name="BCRYPT_ROUNDS" value="4"/> in phpunit.xml '
                 . '(or lower the Argon settings in config/hashing.php).'
@@ -134,11 +130,7 @@ function advice(array $f, array $events): string
         'repeated_fixture_world' => nestedSleep($f, 'this setup') . (($f['processes'] ?? 0) >= $f['cases']
             ? 'Several cases build the same setup, each in its own process, so it cannot be built once for all of them. '
                 . 'Make the setup itself cheaper.'
-            : 'Several cases build the same setup. ' . pick([
-                'laravel' => 'If they only read it, seed it once: with RefreshDatabase, protected bool $seed = true seeds during the one-time migration.',
-                'foundry' => 'If they only read it, build it once in a Foundry Story or in setUpBeforeClass().',
-                'generic' => 'If they only read it, build it once in setUpBeforeClass().',
-            ], $fw) . (!empty($f['has_subprocesses']) ? ' Child processes may need committed data.' : '')),
+            : 'Several cases build the same setup. ' . worldAdvice($fw) . (!empty($f['has_subprocesses']) ? ' Child processes may need committed data.' : '')),
         'over_booted_test' => 'These tests boot the application or reset the database, but run no SQL, request or process. ' . pick([
             'laravel' => 'If they need no container, extend PHPUnit\Framework\TestCase instead of Tests\TestCase.',
             'symfony' => 'If they need no container, extend PHPUnit\Framework\TestCase instead of KernelTestCase.',
@@ -165,6 +157,38 @@ function advice(array $f, array $events): string
 function nestedSleep(array $f, string $where): string
 {
     return 2 * ($f['nested_sleep_ns'] ?? 0) >= $f['exposed_ns'] ? "Mostly sleep inside $where: see the sleep finding. " : '';
+}
+
+/** A cascade that mostly flushes gains little from creating fewer related objects.
+ * @param array<string, mixed> $f
+ */
+function cascadeAdvice(array $f): string
+{
+    if (2 * ($f['nested_scan_ns'] ?? 0) >= $f['exposed_ns']) {
+        return 'Most of this time is Doctrine flush scans inside these builds; growing_managed_set or the managed layer shows them. ' . pick([
+            'foundry' => "Flush once for the whole set: wrap the builds in Foundry's flush_after().",
+            'generic' => 'Flush once after the builds instead of once per object.',
+        ], $f['framework']);
+    }
+    return pick([
+        'laravel' => "Each {$f['factory']} build also creates its related models. Pass shared parents with for() or recycle(), or create them once per test.",
+        'foundry' => "Each {$f['factory']} build also creates related objects. Pass already created objects as attributes, or build the shared part once in a Story.",
+        'generic' => "Each {$f['factory']} build also creates related records. Create the shared ones once and pass them in.",
+    ], $f['framework']);
+}
+
+/** Data built once must survive the per-test rollback of dama/doctrine-test-bundle, which Symfony suites often use. */
+function worldAdvice(string $framework): string
+{
+    $once = static fn(string $kept): string => "If they only read it, build it once: with dama/doctrine-test-bundle, $kept "
+        . '(data from setUpBeforeClass() escapes its rollback and leaks into other classes); without it, in setUpBeforeClass() '
+        . 'if nothing resets the database between tests.';
+    return pick([
+        'laravel' => 'If they only read it, seed it once: with RefreshDatabase, protected bool $seed = true seeds during the one-time migration.',
+        'foundry' => $once('as a Foundry Story in global_state'),
+        'symfony' => $once('in the test bootstrap, before the first test'),
+        'generic' => 'If they only read it, build it once in setUpBeforeClass().',
+    ], $framework);
 }
 
 /** Schema work in setUp() or tearDown() is a reset the test chooses; in the body, the code under test does it.
@@ -212,6 +236,9 @@ function sleepAdvice(array $f): string
     return match (true) {
         $f['pattern'] === 'http_retry' => "A client library backs off between failing HTTP attempts$inside. Find the failing "
             . 'request (an unreachable host, missing credentials or a cloud metadata lookup) and configure or fake it for tests.',
+        ($f['spawns_in_case'] ?? 0) > 0 && $f['pattern'] === 'polling' => 'The case starts '
+            . ($f['spawns_in_case'] === 1 ? 'a child process' : "up to {$f['spawns_in_case']} child processes") . ' and polls: '
+            . 'if it waits for them, the wait lasts as long as they run. Profile what they do, or start fewer.',
         $f['pattern'] === 'polling' => 'The case waits in a loop for something to happen. Wait on the condition itself, or '
             . 'shorten the interval in tests; a fake clock can break the wait.',
         $clock === null => "The sleep runs$inside. Find the option that makes it wait (a retry, timeout or back-off) "
@@ -275,7 +302,9 @@ function profilerAdvice(array $collectors): string
             . 'tests that read it call $client->enableProfiler().';
     }
     if (array_intersect(['DoctrineDebug', 'DoctrineLogger'], $collectors)) {
-        $steps[] = 'Turn off DBAL logging and profiling for tests (doctrine.dbal.logging and profiling: false under when@test).';
+        $steps[] = 'Turn off DBAL logging for tests (doctrine.dbal.logging: false under when@test). Before turning profiling off, '
+            . "check that no test reads the profiler's db collector (getCollector('db')): with profiling off it records no "
+            . 'queries, so query-budget assertions would pass without checking anything.';
     }
     if (in_array('LaravelQueryLog', $collectors, true)) {
         $steps[] = 'The query log is on: leave DB::enableQueryLog() out of tests that do not read it.';

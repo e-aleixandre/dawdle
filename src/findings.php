@@ -10,8 +10,8 @@ require_once __DIR__ . '/advice.php';
 const LOCATION = ['layer', 'pattern', 'scope', 'site', 'packages', 'file', 'factory', 'collectors'];
 
 /** Example evidence summed or maximized into the finding itself. */
-const FINDING_SUMS = ['calls', 'retry_sleep_ns', 'nested_sleep_ns', 'stalled_ops', 'processes'];
-const FINDING_PEAKS = ['peak_select_count', 'max_sql_op_ns', 'max_sleep_ns'];
+const FINDING_SUMS = ['calls', 'retry_sleep_ns', 'nested_sleep_ns', 'nested_scan_ns', 'stalled_ops', 'processes'];
+const FINDING_PEAKS = ['peak_select_count', 'max_sql_op_ns', 'max_sleep_ns', 'spawns_in_case'];
 
 /** Example cases kept per finding. */
 const FINDING_EXAMPLES = 3;
@@ -209,8 +209,9 @@ function explained(array $found): array
 
 /**
  * The time a finding adds to the others, which decides its rank: a layer
- * hotspot only weighs what no finding explains, and a finding whose time is
- * mostly sleep inside it ranks after the sleep finding that reports it.
+ * hotspot only weighs what no finding explains, and a finding weighs
+ * without the sleep and Doctrine flush scans inside it, which the sleep
+ * finding and the managed-set findings or layer report.
  * @param array<string, mixed> $f
  * @param array<string, int> $explained
  */
@@ -218,7 +219,7 @@ function weight(array $f, array $explained): int
 {
     return isset($f['top_files'])
         ? $f['exposed_ns'] - ($explained[$f['layer']] ?? 0)
-        : $f['exposed_ns'] - ($f['nested_sleep_ns'] ?? 0);
+        : $f['exposed_ns'] - ($f['nested_sleep_ns'] ?? 0) - ($f['nested_scan_ns'] ?? 0);
 }
 
 /**

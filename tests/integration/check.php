@@ -125,6 +125,14 @@ function positive(array $t, array $events, string $name): void
     }
 }
 
+/** The site of the line that carries "// site: $marker" in an integration test. */
+function markedSite(string $name, string $marker): string
+{
+    $lines = preg_grep("~// site: $marker$~", file(__DIR__ . "/$name.php", FILE_IGNORE_NEW_LINES) ?: []);
+    ensure(count($lines) === 1, "$name: one line marked $marker");
+    return "../../integration/$name.php:" . (array_key_first($lines) + 1);
+}
+
 function checkReads(array $report, string $scope, string $event, array $methods, string $name, string $recipe): void
 {
     $t = $report['totals'];
@@ -163,6 +171,7 @@ function checkCascades(array $report, string $namespace, int $top, int $nested, 
     ensure(array_sum(array_column($leads, 'cases')) === count($expected), "$namespace: wrong number of cascades");
     ensure($profile['inclusive_ns'] > $profile['cascade_ns'] && $profile['cascade_ns'] === array_sum(array_column($leads, 'exposed_ns')),
         "$namespace: cascade exposure must not include flat builds");
+    ensure($profile['cascade_scan_ns'] === 0 && !array_sum(array_column($leads, 'nested_scan_ns')), "$namespace: no flush inside the builds");
     $byMethod = examples($leads);
     foreach ($expected as $method => [$roots, $children, $depth]) {
         $s = $byMethod[$method];
@@ -256,6 +265,8 @@ $checks = [
         ensure(count($debug) === 3 && $debug['SymfonyProfiler']['examples'][0]['method'] === 'testProfilerEnabledCollects'
             && str_contains($debug['SymfonyProfiler']['advice'], 'collect: false'), 'enabled Symfony profiler only');
         ensure($debug['DoctrineDebug']['examples'][0]['method'] === 'testDebugMiddlewareCollectsQueries', 'Symfony Doctrine debug middleware');
+        // Query-budget tests read the db collector: turning DBAL profiling off would empty it without failing them.
+        ensure(preg_match("~getCollector\\('db'\\).*profiling off~s", $debug['DoctrineDebug']['advice']) === 1, 'check the db collector first');
         $logging = $debug['DoctrineLogger'];
         ensure($logging['examples'][0]['method'] === 'testLoggingMiddlewareWrapsConnection' && $logging['calls'] === 2, 'Doctrine logging middleware');
     },
@@ -282,7 +293,7 @@ $checks = [
     },
 
     'RuntimeTest' => static function (string $raw, string $name): void {
-        $r = validate($name, $raw, 7);
+        $r = validate($name, $raw, 8);
         $t = $r['totals'];
         ensure($t['gc_collected'] >= 200 && $t['gc_calls'] >= 6, 'GC collection counts');
         ensure(array_keys(examples(found($r, 'gc_thrashing'))) === ['testLowYield'], 'GC yield control');
@@ -295,8 +306,15 @@ $checks = [
         ensure($sleep['testFixedDelay']['finding']['pattern'] === 'fixed' && $sleep['testFixedDelay']['max_sleep_ns'] > 0, 'fixed delay');
         ensure($sleep['testPollDatabase']['finding']['pattern'] === 'polling' && $sleep['testPollDatabase']['calls'] === 2, 'SQL polling');
         ensure($sleep['testWaitForProcess']['finding']['pattern'] === 'polling' && $sleep['testWaitForProcess']['spawns_in_case'] === 1, 'child wait');
-        $process = found($r, 'hotspot', 'process');
-        ensure(count($process) === 1 && siteOf($process[0], $name) && array_keys(examples($process)) === ['testWaitForProcess'], 'spawn site');
+        // Polling children lasts as long as they run: the recipe is about the children, not the interval or a clock.
+        $children = $sleep['testPollChildren'];
+        ensure($children['spawns_in_case'] === 3 && $children['calls'] >= 3 && $children['finding']['pattern'] === 'polling'
+            && str_contains($children['finding']['advice'], 'up to 3 child processes') && !str_contains($children['finding']['advice'], 'interval')
+            && !str_contains($children['finding']['advice'], 'clock'), 'polling children');
+        $process = examples(found($r, 'hotspot', 'process'));
+        ksort($process);
+        ensure(array_keys($process) === ['testPollChildren', 'testWaitForProcess'] && siteOf($process['testPollChildren']['finding'], $name)
+            && $process['testPollChildren']['spawns'] === 3, 'spawn sites');
     },
 
     'InfrastructureTest' => static function (string $raw, string $name): void {
@@ -377,6 +395,35 @@ $checks = [
             'testCascadeRepeatsPerRow' => [1, 6, 3],
             'testRepeatedChildren' => [2, 3, 2],
         ], 'recycle()');
+    },
+
+    // The flushes inside a cascade are the growing unit of work: it ranks first, and the cascade says so.
+    'FlushCascadeTest' => static function (string $raw, string $name): void {
+        $r = validate($name, $raw, 1);
+        $cascade = found($r, 'factory_cascade');
+        $growth = found($r, 'growing_managed_set');
+        $x = $cascade[0]['examples'][0] ?? [];
+        ensure(count($cascade) === 1 && count($growth) === 1 && $x['top_level'] === 300 && $x['nested'] === 300, 'one cascade, one growing set');
+        $kinds = array_column($r['findings'], 'kind');
+        ensure(array_search('growing_managed_set', $kinds, true) < array_search('factory_cascade', $kinds, true), 'the growing set ranks first');
+        $layers = $r['totals']['layers_ns'];
+        $scans = $cascade[0]['nested_scan_ns'];
+        ensure(2 * $scans >= $cascade[0]['exposed_ns'] && $scans <= $layers['managed'] + $layers['scan_other']
+            && $scans === $r['totals']['factory_profile']['cascade_scan_ns'], 'flush scans inside the builds');
+        ensure(str_starts_with($cascade[0]['advice'], 'Most of this time is Doctrine flush scans')
+            && str_contains($cascade[0]['advice'], 'flush_after()') && !str_contains($cascade[0]['advice'], 'Story'), 'flush recipe');
+    },
+
+    // Sleeps and lazy loads at their costliest line; SQL past the DBAL middleware that carried it.
+    'CallSiteTest' => static function (string $raw, string $name): void {
+        $r = validate($name, $raw, 3);
+        $sleep = found($r, 'sleep');
+        ensure(count($sleep) === 1 && $sleep[0]['site'] === markedSite($name, 'sleep') && $sleep[0]['calls'] === 31, 'costliest sleep line');
+        $lazy = found($r, 'lazy_loading');
+        ensure(count($lazy) === 1 && $lazy[0]['site'] === markedSite($name, 'lazy') && $lazy[0]['calls'] === 200, 'costliest lazy-load line');
+        $reads = examples(found($r, 'repeated_reads'))['testReadsThroughAnApplicationMiddleware']['finding'] ?? [];
+        ensure(($reads['site'] ?? '') === markedSite($name, 'reads') && $reads['peak_select_count'] === 12
+            && $reads['packages'] === ['doctrine/dbal'], 'reads located past the middleware');
     },
 
     'FoundryCascadeTest' => static function (string $raw, string $name): void {

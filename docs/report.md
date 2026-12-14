@@ -86,8 +86,9 @@ The run's outcome, `totals` and `findings` come first and `files` comes last, so
   - Factories: `factory_sql_ops`, `factory_peak_template_count`,
     `factory_peak_select_count`, `factory_pdo_ns`, `factory_hash_ns`.
     When logical factory builds were observed, `factory_profile` contains
-    `calls`, `top_level`, `nested`, `max_depth`, `inclusive_ns` (all roots)
-    and `cascade_ns` (roots with at least one nested build).
+    `calls`, `top_level`, `nested`, `max_depth`, `inclusive_ns` (all roots),
+    `cascade_ns` (roots with at least one nested build) and `cascade_scan_ns`
+    (Doctrine flush scans inside those roots).
 
 ### Parallel runners
 
@@ -196,8 +197,8 @@ A finding has one `kind` and a location. Cases that share both are one finding, 
 - **`examples`:** up to three contributing cases, by exposure, descending. Each has `file`, `method`, `case_index` (1-based, in trace order including exclusions), its own `exposed_ns` and the kind's extra evidence for that case. Dataset values are never recorded.
 - **`framework`:** `laravel`, `symfony`, `doctrine`, `foundry` or `generic`: the one the finding's own cases use, not just the one the suite has. It picks the wording of `advice`.
 - **`advice`:** a next step, concrete for that framework. See [Advice](#advice).
-- Findings are ranked by the time each adds to the others, then by `cases`. For most findings that is `exposed_ns`. A layer [hotspot](#hotspot) weighs only the part of its layer that the other findings do not explain, so it ranks among the located findings instead of burying them or being buried. A finding with `nested_sleep_ns` weighs `exposed_ns` minus that sleep, which the `sleep` finding already reports, so a job or a setup that mostly sleeps ranks after the sleep. `exposed_ns` itself is never reduced. Findings overlap: **never add them up as savings**.
-- Counters that add up across cases are also on the finding itself: `calls`, `retry_sleep_ns`, `nested_sleep_ns`, `stalled_ops` and `processes` are sums; `peak_select_count`, `max_sql_op_ns` and `max_sleep_ns` are maxima; `has_subprocesses` is true if any case had one. All other per-case evidence (such as `scans` or `ddl_ops`) is in `examples`.
+- Findings are ranked by the time each adds to the others, then by `cases`. For most findings that is `exposed_ns`. A layer [hotspot](#hotspot) weighs only the part of its layer that the other findings do not explain, so it ranks among the located findings instead of burying them or being buried. A finding with `nested_sleep_ns` weighs `exposed_ns` minus that sleep, which the `sleep` finding already reports, so a job or a setup that mostly sleeps ranks after the sleep. Likewise, a `factory_cascade` weighs without its `nested_scan_ns`, the Doctrine flush scans inside its builds, which `growing_managed_set`, `heavy_identity_map` or the `managed` layer report. `exposed_ns` itself is never reduced. Findings overlap: **never add them up as savings**.
+- Counters that add up across cases are also on the finding itself: `calls`, `retry_sleep_ns`, `nested_sleep_ns`, `nested_scan_ns`, `stalled_ops` and `processes` are sums; `peak_select_count`, `max_sql_op_ns`, `max_sleep_ns` and `spawns_in_case` are maxima; `has_subprocesses` is true if any case had one. All other per-case evidence (such as `scans` or `ddl_ops`) is in `examples`.
 
 ### `--min-ms`
 
@@ -209,10 +210,10 @@ One exception: **`repeated_reads` is always reported when one identical SELECT r
 
 `site` and `packages` say where a call came from, without vendor paths:
 
-- `site`: `file:line` of the first **application** frame that led to the call, within 64 frames, skipping eval and generated Doctrine proxy paths. It is relative to the working directory. Absent when no application frame is found.
+- `site`: `file:line` of the first **application** frame that led to the call, within 64 frames, skipping eval and generated Doctrine proxy paths. For SQL, application classes that implement a DBAL driver, connection or statement (such as a driver middleware) carry the statement and are skipped too: the site is the code that called DBAL. It is relative to the working directory. Absent when no application frame is found.
 - `packages`: the Composer packages (`vendor/name`) the call went through between the call and that application frame, innermost first, without repeats. For `Http::get()` in your code, `packages` could be `["guzzlehttp/guzzle", "laravel/framework"]`: the request goes through Guzzle, inside Laravel's client, called from `site`. Only Composer package names are recorded: never vendor paths, files or lines. A vendor directory that is not a Composer name (`vendor/bin/.phpunit`) gives no package. Absent when the call came straight from application code.
 
-The first call of the case that reaches an application caller supplies `site` and `packages`; it is not necessarily the slowest call. Until one does, the finding keeps the packages of the latest call made entirely inside vendor code, with no `site`.
+For `sleep` and `lazy_loading`, each case adds up the time of its calls by application caller and reports the one with most time, so a short first call does not hide the loop that follows it (up to 32 callers per case; later ones are not attributed). Elsewhere, the first call of the case that reaches an application caller supplies `site` and `packages`; it is not necessarily the slowest call. Until a call reaches one, the finding keeps the packages of a call made entirely inside vendor code, with no `site`.
 
 ### Kinds
 
@@ -220,12 +221,12 @@ Layer time is already in [Level 1](#two-levels). A finding exists only for a dia
 
 | Kind | Location | Exposed time | Evidence |
 | --- | --- | --- | --- |
-| `sleep` | `pattern` (`fixed`, `polling` or `http_retry`; more may be added), `site`, `packages` | sleep layer | `calls`, `max_sleep_ns`; example: `spawns_in_case` |
+| `sleep` | `pattern` (`fixed`, `polling` or `http_retry`; more may be added), `site`, `packages` | sleep layer | `calls`, `max_sleep_ns`, `spawns_in_case` (child processes started in a case) |
 | `outbound_http` | `site`, `packages` | observed transport, including multi-cURL waits and retry back-off | `calls`, `nested_sleep_ns`, `retry_sleep_ns`; example: `multi_wait_ns`, `retry_sleeps` |
 | `slow_sql` | `site`, `packages` | PDO operations of at least 250 ms | `max_sql_op_ns`, `stalled_ops`; example: `total_sql_ops` |
 | `repeated_reads` | `scope` (`request`, `body` or `factory`), `site`, `packages` | `request`, `body`: PDO time of the SELECTs that repeat 5+ times in that scope, all their calls included; `factory`: all PDO time inside factories | `peak_select_count`; example: `sql_ops` |
 | `lazy_loading` | `site`, `packages` | inclusive time resolving Eloquent relations and initializing Doctrine collections or proxies | `calls` |
-| `factory_cascade` | `factory` (root class) | inclusive time of roots with children, when a case has 2+ nested calls | example: `top_level`, `nested`, `calls`, `max_depth`, `by_class` |
+| `factory_cascade` | `factory` (root class) | inclusive time of roots with children, when a case has 2+ nested calls | `nested_scan_ns` (Doctrine flush scans inside those roots); example: `top_level`, `nested`, `calls`, `max_depth`, `by_class` |
 | `password_hashing` | `scope` (`app` or `factory`), `site`, `packages` | hasher layer; `factory` is native `password_hash` inside factory frames | |
 | `destructive_db_reset` | `scope` (`body` or `setup`), `site`, `packages` | PDO time of manual DDL and truncation attempts | `has_subprocesses`; example: `ddl_ops`, `truncate_ops` |
 | `growing_managed_set` | `file` | scan time of a steadily growing set | example: `scans`, `visits` |
@@ -261,13 +262,14 @@ A located hotspot counts as an explanation for its layer, so a heavy `redis` sit
 | --- | --- | --- | --- |
 | `password_hashing` | `BCRYPT_ROUNDS=4` in `phpunit.xml` (factory scope: hash once with `static::$password ??=`) | `when@test` in `security.yaml`, `algorithm: auto`, `cost: 4`, `time_cost: 3`, `memory_cost: 10` | lowest cost in the test environment |
 | `repeated_reads`, `lazy_loading` | eager loading with `with()` / `load()`; `Model::preventLazyLoading()` | `JOIN FETCH` or `addSelect` | load items in one query |
-| `factory_cascade` | `for()` or `recycle()` | pass created objects, or build once in a Foundry Story | create shared rows once |
+| `factory_cascade` | `for()` or `recycle()` | pass created objects, or build once in a Foundry Story; when flush scans are half of it or more, flush once with Foundry's `flush_after()` | create shared rows once; mostly flush scans: flush once after the builds |
+| `repeated_fixture_world` | `$seed = true` with `RefreshDatabase` | build once so `dama/doctrine-test-bundle` keeps it (Foundry Story in `global_state`, or the test bootstrap), never `setUpBeforeClass()` under DAMA (Doctrine alone: `setUpBeforeClass()`) | `setUpBeforeClass()` |
 | `destructive_db_reset` | `RefreshDatabase` | with a Symfony kernel: `dama/doctrine-test-bundle`; Foundry `ResetDatabase`. Doctrine alone: create the schema once, `beginTransaction()` in `setUp()` and `rollBack()` in `tearDown()` | roll back a transaction per test |
 | `sleep` (fixed, no library) | `Sleep::fake()` (also when the sleep runs inside `laravel/framework`) | `MockClock` through `ClockInterface` (also inside `symfony/clock`) | inject a clock or sleeper |
 | `outbound_http` | `Http::fake()` | `MockHttpClient` | Guzzle `MockHandler`, or stub the transport |
-| `profiler_in_test` | do not enable the query log | `framework.profiler.collect: false`; DBAL logging off | |
+| `profiler_in_test` | do not enable the query log | `framework.profiler.collect: false`; DBAL logging off; profiling off only after checking that no test reads the `db` collector | |
 
-Advice is guidance, not a prescription. A `sleep` inside a library, or `outbound_http` through a package, names the innermost package that is not just an HTTP transport (Guzzle and its `psr7` and `promises` parts), because the fix is usually to configure or replace that client: with `guzzlehttp/guzzle` and `aws/aws-sdk-php` in `packages`, the advice names `aws/aws-sdk-php`. A transport alone gets the Guzzle `MockHandler` advice. The client for `outbound_http` comes from `packages`, not from the framework. Child processes, polling and retry back-off have their own advice: check the failing request or the condition being waited for first.
+Advice is guidance, not a prescription. A `sleep` inside a library, or `outbound_http` through a package, names the innermost package that is not just an HTTP transport (Guzzle and its `psr7` and `promises` parts), because the fix is usually to configure or replace that client: with `guzzlehttp/guzzle` and `aws/aws-sdk-php` in `packages`, the advice names `aws/aws-sdk-php`. A transport alone gets the Guzzle `MockHandler` advice. The client for `outbound_http` comes from `packages`, not from the framework. Child processes, polling and retry back-off have their own advice: check the failing request or the condition being waited for first. Polling while the case's own child processes run lasts as long as they do, so its advice is about the children, not the interval or a fake clock.
 
 ### From `dawdle/1`
 
@@ -498,7 +500,8 @@ and `BasicEntityPersister::loadById` called directly from `ProxyFactory` (ORM
 2.20). A second-level cache or a custom persister can bypass the proxy hook.
 Already hydrated collections and ordinary `find()` calls are not proxy loads.
 `calls` counts observed resolutions, not SQL statements; `exposed_ns` counts
-nested intervals only once. `site` is the first available application caller.
+nested intervals only once. `site` is the application caller with the most
+lazy-load time in the case.
 
 **Factory cascades.** A root is depth 1. A factory building another factory
 inside it adds one level. A chain of three (`top_level: 1`, `nested: 2`,
