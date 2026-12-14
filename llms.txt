@@ -1,33 +1,36 @@
 # Dawdle
 
-> Dawdle v0.2.0 is a local, MIT-licensed profiler for PHP functional tests. Think TestProf for PHP. Read the terminal summary or use `dawdle/1` JSON to find slow cases and see where the time went.
+> Dawdle v0.3.0 is a local, MIT-licensed profiler for PHP functional tests. Think TestProf for PHP. Read the terminal summary or use `dawdle/2` JSON: where the time went across the whole suite, then findings to investigate.
 
 ## Installation and scope
 
 - Use 64-bit PHP CLI 8.2–8.6 on Linux (x86-64 or ARM64) or macOS (native Apple Silicon). ZTS requires 8.6. CI covers Linux x86-64 with 8.2–8.5 NTS and 8.6 ZTS (main thread), and both ARM64 platforms with 8.4.
 - Ask before installing from [Packagist](https://packagist.org/packages/dawdle/dawdle): `composer require --dev dawdle/dawdle`. Profiling builds a native extension locally with `cc`, matching PHP headers and `php-config`.
-- PHPUnit 9–11, Pest 2–3 and `php artisan test`. For [worker profiling](https://github.com/e-aleixandre/dawdle/blob/main/docs/report.md#parallel-runners), run ParaTest, use `--parallel` with Pest or Artisan (verified on Pest 3.8 and Laravel 12), or pass PHPUnit `--process-isolation` explicitly. Each observed worker writes its own trace to a private local spool. `totals.wall_ns` sums case times across workers and can exceed `runner_ns`.
+- PHPUnit 9.6, 11.5 and 12.5, Pest 3.8 and 4.7, and `php artisan test` (Laravel 12 and 13). CI also covers Symfony 6.4 and 7.4 with Doctrine ORM 2.20, or ORM 3.8 / DBAL 4.6, and CakePHP 5.4. For [worker profiling](https://github.com/e-aleixandre/dawdle/blob/main/docs/report.md#parallel-runners), run ParaTest, use `--parallel` with Pest or Artisan, or pass PHPUnit `--process-isolation` explicitly. Every test process, serial runs included, writes its cases to a private local spool as they end. `totals.wall_ns` sums case times across workers and can exceed `runner_ns`.
+- If the runner is killed (`SIGTERM` from a CI timeout, `SIGKILL` from the OOM killer, Ctrl-C), the report keeps the completed cases and sets `partial` to `true`.
+- Measured overhead with the `dawdle/2` report: +6.43% on Laravel.io, +15.18% on Spatie Activitylog and +114.83% on 1,500 very short synthetic cases ([method](https://github.com/e-aleixandre/dawdle/blob/main/bench/README.md)). Specific workloads, not a guarantee.
 - No telemetry or network requests by Dawdle. Tests retain their own side effects. Keep reports and test output local: paths and test names can be sensitive. SQL counts cover PDO only. Reports omit SQL text, SQL hashes and parameters.
 
 ## Coding agents
 
 - [Copy the agent prompt](https://dawdle.run/#agents): Preview or copy instructions for Claude Code, Codex or Cursor.
-- [JSON report](https://github.com/e-aleixandre/dawdle/blob/main/docs/report.md): The `dawdle/1` schema, attribution and limits.
+- [JSON report](https://github.com/e-aleixandre/dawdle/blob/main/docs/report.md): The `dawdle/2` schema, attribution and limits. Two levels: measurement (`totals`, exact `layers_ns`, `files`, `outside`, `frameworks`) and `findings` aggregated over the whole suite.
 
-1. Disable Xdebug, pcov and coverage. Run `vendor/bin/dawdle --format=json --out base.json` followed directly by `vendor/bin/phpunit`, `vendor/bin/pest`, `vendor/bin/paratest` or `php artisan test`. Keep a representative selection and the usual runner flags (e.g. `--parallel` where applicable). If either `base.json` or `head.json` exists, substitute fresh local paths throughout.
-2. For each profile require `dawdle/1` on stdout and `runner_exit` 0. Check `totals.tests` (valid) plus `totals.invalid_tests` (excluded) against the runner. Cases skipped before execution can be absent. Flag gaps, exclusions and `totals.clipped_tests` (incomplete signals) before drawing conclusions.
-3. Check `slowest` and `signals` against the source. Use `totals.layers_ns` for exclusive time. Never sum inclusive `events` or overlapping signals. `exposed_ns` is not guaranteed savings.
-4. Propose one change with evidence. Preserve assertions and isolation. With approval, time repeated runs of the same selection before and after the change without Dawdle or coverage. Report medians and verify the same tests and assertions pass.
-5. Separately, repeat the profile as `head.json` with the same PHP version, working directory, database state, filters, worker settings and signal threshold. Run `vendor/bin/dawdle diff base.json head.json` and check warnings before interpreting deltas.
+Prompt (identical to the one on the site):
 
-[Signals](https://github.com/e-aleixandre/dawdle/blob/main/docs/report.md#signals): Repeated reads in one HTTP request or the rest of the test body suggest, but do not prove, N+1 queries. Check Eloquent or Doctrine lazy loading and Laravel or Foundry factory cascades. Other leads include GC thrashing, retained memory, destructive database resets, debug collectors (`profiler_in_test`), outbound HTTP and Redis calls.
+1. Find what slows down the whole suite and fix its biggest cause safely. Ask before installing Dawdle: `composer require --dev dawdle/dawdle`.
+2. Profile the suite serially, with the usual filters, and save the report: `vendor/bin/dawdle --out dawdle.json vendor/bin/phpunit` (or `vendor/bin/pest`, `php artisan test`). Keep all data local.
+3. Require schema `dawdle/2` and `runner_exit` 0. Check `partial`, `totals.invalid_tests` and `totals.clipped_tests`. `findings` come right after `totals`, ranked by suite time: read the first ten (`jq '.findings[:10]' dawdle.json`, or the top of the file). Each has a `kind`, a `site`, `exposed_ns` summed over the suite, `cases`, `files` and `advice`. Start from the first one, confirm its cause in the code, and check the advice still fits the tests before following it. Never sum findings: `exposed_ns` is time at stake, not a guaranteed saving.
+4. Time several full runs WITHOUT Dawdle. Make one change and repeat WITHOUT profiling. Preserve cases, assertions and isolation. Report medians and counts before and after.
+
+[Findings](https://github.com/e-aleixandre/dawdle/blob/main/docs/report.md#findings): One entry per cause, by kind and location, with `site`, the responsible Composer `packages`, `exposed_ns`, `cases`, `files`, up to three `examples` and `advice` chosen for the framework the cases use (Laravel, Symfony / Doctrine / Foundry or generic). Kinds include `sleep`, `outbound_http`, `slow_sql`, `repeated_reads` (a lead, not proof of N+1), `lazy_loading`, `factory_cascade`, `password_hashing`, `destructive_db_reset`, `repeated_fixture_world`, `over_booted_test`, `gc_thrashing`, `memory_retention`, `profiler_in_test` and `hotspot` (a layer that findings do not explain: "No specific cause found."). Findings overlap and are not promised savings.
 
 ## CI commands
 
 Both read local reports in pure PHP without a compiler or native extension.
 
-- [dawdle diff](https://github.com/e-aleixandre/dawdle/blob/main/docs/diff.md): Compare two runs. `--fail-on-regression` gates total case time and PDO operation counts, not signals. Warnings do not fail CI. JSON output uses `dawdle-diff/1`.
-- [dawdle merge](https://github.com/e-aleixandre/dawdle/blob/main/docs/merge.md): `vendor/bin/dawdle merge --out suite.json shard-*.json` combines disjoint shards of one run into `dawdle/1`. It identifies the slowest shard by runner time and suggests a file split using longest processing time first (LPT). This is an estimate, not a CI configuration change. Check each shard’s exit status separately.
+- [dawdle diff](https://github.com/e-aleixandre/dawdle/blob/main/docs/diff.md): Compare two `dawdle/2` reports, including finding changes by kind and location. `--fail-on-regression` gates total case time and PDO operation counts, not findings. Warnings do not fail CI. JSON output uses `dawdle-diff/2`.
+- [dawdle merge](https://github.com/e-aleixandre/dawdle/blob/main/docs/merge.md): `vendor/bin/dawdle merge --out suite.json shard-*.json` combines disjoint shards of one run into `dawdle/2`, re-aggregating findings across shards. It identifies the slowest shard by runner time and suggests a file split using longest processing time first (LPT). This is an estimate, not a CI configuration change. Check each shard’s exit status separately.
 
 ## Start here
 
@@ -39,6 +42,6 @@ Both read local reports in pure PHP without a compiler or native extension.
 ## Project
 
 - [Source code](https://github.com/e-aleixandre/dawdle): PHP CLI and native C observer.
-- [v0.2.0 release notes](https://github.com/e-aleixandre/dawdle/releases/tag/v0.2.0)
+- [v0.3.0 release notes](https://github.com/e-aleixandre/dawdle/releases/tag/v0.3.0)
 - [Security and support](https://github.com/e-aleixandre/dawdle/blob/main/SECURITY.md): Supported versions and private reporting.
 - [MIT license](https://github.com/e-aleixandre/dawdle/blob/main/LICENSE)

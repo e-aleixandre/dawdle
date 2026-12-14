@@ -6,11 +6,11 @@
   <meta name="theme-color" content="#fff4dc">
   <meta name="referrer" content="no-referrer">
   <title>Dawdle — Local PHP test profiler for PHPUnit and Pest</title>
-  <meta name="description" content="Profile PHPUnit and Pest locally, even in parallel. Investigate N+1 queries and factory cascades, compare runs and find slow CI shards.">
+  <meta name="description" content="Profile PHPUnit and Pest locally, even in parallel. See where the whole suite spends time, which findings to investigate first, and keep a report if CI kills the run.">
   <link rel="canonical" href="https://dawdle.run/">
   <meta property="og:site_name" content="Dawdle">
   <meta property="og:title" content="Dawdle — Local PHP test profiler for PHPUnit and Pest">
-  <meta property="og:description" content="Profile PHPUnit and Pest locally, even in parallel. Investigate N+1 queries and factory cascades, compare runs and find slow CI shards.">
+  <meta property="og:description" content="Profile PHPUnit and Pest locally, even in parallel. See where the whole suite spends time, which findings to investigate first, and keep a report if CI kills the run.">
   <meta property="og:type" content="website">
   <meta property="og:url" content="https://dawdle.run/">
   <meta property="og:image" content="https://dawdle.run/assets/og-dawdle.png">
@@ -20,7 +20,7 @@
   <meta property="og:image:alt" content="Dawdle’s orange snail, Siesta. Find what's dawdling in your test suite.">
   <meta name="twitter:card" content="summary_large_image">
   <meta name="twitter:title" content="Dawdle — Local PHP test profiler for PHPUnit and Pest">
-  <meta name="twitter:description" content="Profile PHPUnit and Pest locally, even in parallel. Investigate N+1 queries and factory cascades, compare runs and find slow CI shards.">
+  <meta name="twitter:description" content="Profile PHPUnit and Pest locally, even in parallel. See where the whole suite spends time, which findings to investigate first, and keep a report if CI kills the run.">
   <meta name="twitter:image" content="https://dawdle.run/assets/og-dawdle.png">
   <meta name="twitter:image:alt" content="Dawdle’s orange snail, Siesta. Find what's dawdling in your test suite.">
   <script type="application/ld+json">
@@ -31,13 +31,13 @@
         "@type": "SoftwareApplication",
         "@id": "https://dawdle.run/#software",
         "name": "Dawdle",
-        "description": "Profile PHPUnit and Pest locally, even in parallel. Investigate N+1 queries and factory cascades, compare runs and find slow CI shards.",
+        "description": "Profile PHPUnit and Pest locally, even in parallel. See where the whole suite spends time, which findings to investigate first, and keep a report if CI kills the run.",
         "url": "https://dawdle.run/",
         "image": "https://dawdle.run/assets/og-dawdle.png",
         "applicationCategory": "DeveloperApplication",
         "operatingSystem": ["Linux", "macOS"],
-        "softwareVersion": "0.2.0",
-        "softwareRequirements": "Linux x86-64 or ARM64, or macOS on Apple Silicon. 64-bit PHP CLI 8.2–8.6 (ZTS only on 8.6). Profiling requires a C compiler and matching php-config. PHPUnit 9–11, Pest 2–3, php artisan test or ParaTest.",
+        "softwareVersion": "0.3.0",
+        "softwareRequirements": "Linux x86-64 or ARM64, or macOS on Apple Silicon. 64-bit PHP CLI 8.2–8.6 (ZTS only on 8.6). Profiling requires a C compiler and matching php-config. PHPUnit 9.6, 11.5 or 12.5, Pest 3.8 or 4.7, php artisan test or ParaTest.",
         "license": "https://opensource.org/license/mit/",
         "isAccessibleForFree": true,
         "offers": {
@@ -45,8 +45,8 @@
           "price": "0",
           "priceCurrency": "USD"
         },
-        "releaseNotes": "https://github.com/e-aleixandre/dawdle/releases/tag/v0.2.0",
-        "downloadUrl": "https://github.com/e-aleixandre/dawdle/releases/tag/v0.2.0"
+        "releaseNotes": "https://github.com/e-aleixandre/dawdle/releases/tag/v0.3.0",
+        "downloadUrl": "https://github.com/e-aleixandre/dawdle/releases/tag/v0.3.0"
       },
       {
         "@type": "SoftwareSourceCode",
@@ -146,7 +146,7 @@
 <tr><th scope="row">gc</th><td><i style="--value:9.9%"></i></td><td>4.573 s</td><td>9.9%</td></tr>
 <tr><th scope="row">orm</th><td><i style="--value:6.7%"></i></td><td>3.096 s</td><td>6.7%</td></tr>
 </tbody></table></div>
-          <div class="finding"><p class="signal">repeated_sql · 0.095s total PDO in one test</p><h3>Repetition can be intentional.</h3><p>One SQL template appeared 504 times in <code>testMultiUpdate</code>. The fixture creates 501 tags to test a limit. Repeated writes alone don’t prove an N+1 problem.</p><code class="file">TimesheetTeamControllerTest.php</code></div>
+          <div class="finding"><p class="signal">repeated SQL template · 0.095s total PDO in one test</p><h3>Repetition can be intentional.</h3><p>One SQL template appeared 504 times in <code>testMultiUpdate</code>. The fixture creates 501 tags to test a limit. Repeated writes alone don’t prove an N+1 problem.</p><code class="file">TimesheetTeamControllerTest.php</code></div>
         </article>
         <article class="report" id="cake" aria-label="CakePHP profile">
           <div class="breakdown"><p class="scope"><span aria-hidden="true">❯</span> 1419 cases | 5.034 s | runner exit 0</p>
@@ -161,27 +161,27 @@
         </article>
 
       </div>
-      <div class="notes"><p>Top six layers from each profile. Times include test setup and teardown.</p><details><summary>About these runs</summary><p>These are formatted excerpts from real CLI reports. Each bar shows a layer’s share of time inside the selected test cases. “Other” includes application code and work outside the tracked layers. The highlighted signals can overlap; they aren’t estimates of time saved.</p></details></div>
+      <div class="notes"><p>Top six layers from each profile. Times include test setup and teardown. Layers sum exactly to the case time.</p><details><summary>About these runs</summary><p>These are formatted excerpts from real CLI reports recorded before <code>dawdle/2</code>. Each bar shows a layer’s share of time inside the selected test cases. “Other” includes application code and work outside the tracked layers. Highlights can overlap; they aren’t estimates of time saved. In <code>dawdle/2</code> they are findings aggregated over the whole suite.</p></details></div>
       <div class="signals">
         <div>
-          <h3>One query per row?</h3>
-          <p>Look for possible N+1 queries within a single HTTP request or the rest of the test body. Check lazy loading in Eloquent and Doctrine.</p>
+          <h3>What should we fix first?</h3>
+          <p>Each finding is summed over the whole suite: its kind, the file and line to start from, the Composer package responsible and advice for Laravel, Symfony / Doctrine or plain PHP.</p>
         </div>
         <div>
-          <h3>What did setup build?</h3>
-          <p>Trace factory cascades by class in Laravel and Foundry. Look for destructive database resets in your tests.</p>
+          <h3>No cause? It says so.</h3>
+          <p>A layer that holds 10% of case time and that no finding explains becomes a <a href="https://github.com/e-aleixandre/dawdle/blob/main/docs/report.md#hotspot"><code>hotspot</code></a> with its top files and “No specific cause found.”</p>
         </div>
         <div>
-          <h3>What else ran?</h3>
-          <p>Check for frequent GC, retained memory, outbound HTTP and Redis calls. <a href="https://github.com/e-aleixandre/dawdle/blob/main/docs/report.md#database-and-debug-collection"><code>profiler_in_test</code></a> flags active debug collectors.</p>
+          <h3>Killed in CI?</h3>
+          <p>After a timeout (<code>SIGTERM</code>), the OOM killer (<code>SIGKILL</code>) or Ctrl-C, the report keeps every completed case and is marked <code>partial</code>.</p>
         </div>
       </div>
     </section>
     <section id="agents" class="wrap agents" aria-labelledby="agent-heading">
       <div>
         <p class="eyebrow"><svg aria-hidden="true" viewBox="0 0 42 36"><use href="#star" x="0" y="4" width="26" height="32"/><use href="#star" x="25" width="14" height="18"/></svg>AI agents</p>
-        <h2 id="agent-heading">Find one change worth making.</h2>
-        <p class="lead">Paste this prompt into Claude Code, Codex or Cursor to find a slow test, check the cause and measure one change without the profiler.</p>
+        <h2 id="agent-heading">Find the change worth making.</h2>
+        <p class="lead">Paste this prompt into Claude Code, Codex or Cursor to find what slows down the whole suite, check the cause and measure one change without the profiler.</p>
       </div>
       <button type="button" class="copy" hidden>
         <svg class="icon" aria-hidden="true"><rect x="8" y="8" width="13" height="13" rx="3"/><path d="M15 5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2"/></svg>
@@ -189,17 +189,13 @@
       </button>
       <details>
         <summary>Preview prompt</summary>
-        <p id="agent-prompt">Speed up one PHP test safely. Keep all reports and test output local.
+        <p id="agent-prompt">Find what slows down our whole test suite and fix its biggest cause safely. Ask before installing Dawdle: composer require --dev dawdle/dawdle
 
-1. Use the project’s Linux (x86-64 or ARM64) or macOS (Apple Silicon) test environment. If needed, ask before installing with <code>composer require <span>--dev</span> dawdle/dawdle</code>. Disable Xdebug, pcov and coverage.
+Profile the suite serially, with our usual filters, and save the report: vendor/bin/dawdle --out dawdle.json vendor/bin/phpunit (or vendor/bin/pest, php artisan test). Keep all data local.
 
-2. If base.json or head.json exists, substitute fresh local paths throughout. Profile a representative selection with <code>vendor/bin/dawdle <span>--format=json</span> <span>--out base.json</span></code> followed directly by <code>vendor/bin/phpunit</code>, <code>vendor/bin/pest</code>, <code>vendor/bin/paratest</code> or <code>php artisan test</code>. Keep your filters and runner flags, including <code><span>--parallel</span></code> for Pest or Artisan if applicable.
+Require schema dawdle/2 and runner_exit 0. Check partial, totals.invalid_tests and totals.clipped_tests. findings come right after totals, ranked by suite time: read the first ten (jq '.findings[:10]' dawdle.json, or the top of the file). Each has a kind, a site, exposed_ns summed over the suite, cases, files and advice. Start from the first one, confirm its cause in the code, and check the advice still fits our tests before you follow it. Never sum findings: exposed_ns is time at stake, not a guaranteed saving.
 
-3. For each profile, require <code>dawdle/1</code> on stdout and <code>runner_exit</code> 0. Check <code>totals.tests</code> (valid) plus <code>totals.invalid_tests</code> (excluded) against the runner. Flag missing cases, exclusions and <code>totals.clipped_tests</code> (incomplete signals) before drawing conclusions. Case times sum across workers.
-
-4. Check <code>slowest</code> and <code>signals</code> against the source. Use <code>totals.layers_ns</code> for exclusive time. Never sum inclusive <code>events</code> or overlapping signals. <code>exposed_ns</code> is not guaranteed savings. Cite the test and evidence for one proposed change. Preserve assertions and isolation.
-
-5. Once approved, time the same tests repeatedly before and after the change without Dawdle or coverage. Report medians and verify the same tests and assertions pass. Separately, repeat the profile as <code>head.json</code> under identical conditions. Run <code>vendor/bin/dawdle diff base.json head.json</code> and check warnings before interpreting the changes.</p>
+Time several full runs WITHOUT Dawdle. Make one change and repeat WITHOUT profiling. Preserve cases, assertions and isolation. Report medians and counts before and after.</p>
       </details>
       <span class="copy-status" role="status"></span>
     </section>
@@ -236,12 +232,13 @@
     </section>
     <section id="ecosystem" class="wrap ecosystem">
       <div><p class="eyebrow">Ecosystem</p><h2>Keep your test runner.</h2>
-        <p class="lead">Think TestProf for PHP. Run PHPUnit, Pest or <code>php artisan test</code> as usual. Read the terminal summary or use <code>dawdle/1</code> JSON with your coding agent.</p>
+        <p class="lead">Think TestProf for PHP. Run PHPUnit, Pest or <code>php artisan test</code> as usual. Read the terminal summary or use <code>dawdle/2</code> JSON with your coding agent.</p>
       </div>
       <div class="compat">
         <h3>Tested with</h3>
-        <ul><li>PHPUnit 9–11</li><li>Pest 2–3</li><li>ParaTest</li><li>Laravel / Eloquent</li><li>Symfony / Doctrine</li><li>Mockery</li><li>CakePHP</li></ul>
-        <p>Dawdle supports ParaTest, <code>--parallel</code> (tested with Pest 3.8 and Laravel 12) and explicit PHPUnit <code>--process-isolation</code>. Each worker writes its own trace to a private local spool. Summed case times can exceed elapsed time.</p>
+        <ul><li>PHPUnit 9.6, 11.5, 12.5</li><li>Pest 3.8, 4.7</li><li>ParaTest</li><li>Laravel 12, 13 / Eloquent</li><li>Symfony 6.4, 7.4</li><li>Doctrine ORM 2.20, 3.8 / DBAL 4.6</li><li>CakePHP 5.4</li><li>Mockery</li></ul>
+        <p>Verified in CI on Linux x86-64 with PHP 8.2–8.6, Linux ARM64 and macOS Apple Silicon with PHP 8.4. Dawdle supports ParaTest, <code>--parallel</code> (Pest 3.8 / 4.7, Laravel 12 / 13) and explicit PHPUnit <code>--process-isolation</code>. Every test process, serial runs included, writes its cases to a private local spool as they end. Summed case times can exceed elapsed time.</p>
+        <p>Measured overhead with the report enabled: <strong>+6.43%</strong> on Laravel.io (77 cases), <strong>+15.18%</strong> on Spatie Activitylog (149 cases) and <strong>+114.83%</strong> on 1,500 very short synthetic cases. <a href="https://github.com/e-aleixandre/dawdle/blob/main/bench/README.md">Method and raw data</a>. Measurements of specific workloads, not a guarantee.</p>
       </div>
     </section>
     <section class="wrap pipeline" aria-labelledby="pipeline-heading">
@@ -251,11 +248,11 @@
       </div>
       <div>
         <h3><a href="https://github.com/e-aleixandre/dawdle/blob/main/docs/diff.md"><code>dawdle diff</code></a></h3>
-        <p>Compare two runs. Add <code>--fail-on-regression</code> to fail CI when total case time or PDO operation counts cross your thresholds.</p>
+        <p>Compare two runs, including finding changes by kind and location (<code>dawdle-diff/2</code>). Add <code>--fail-on-regression</code> to fail CI when total case time or PDO operation counts cross your thresholds. Findings alone never fail CI.</p>
       </div>
       <div>
         <h3><a href="https://github.com/e-aleixandre/dawdle/blob/main/docs/merge.md"><code>dawdle merge</code></a></h3>
-        <p>Combine shards from one run, find the slowest shard and preview a proposed split by file, longest processing time first (LPT).</p>
+        <p>Combine shards of one run into a <code>dawdle/2</code> report with findings re-aggregated across shards. Find the slowest shard and preview a proposed split by file, longest processing time first (LPT).</p>
       </div>
     </section>
     <section class="wrap private">
@@ -265,12 +262,12 @@
     <section id="release" class="release"><div class="wrap">
       <img alt="" src="assets/dawdle-siesta-mark-dark.svg" width="320" height="320" loading="lazy">
       <div>
-        <p class="eyebrow">v0.2.0 · MIT license</p>
+        <p class="eyebrow">v0.3.0 · MIT license</p>
         <h2>Install with Composer</h2>
         <code class="install">composer require --dev dawdle/dawdle</code>
         <p class="requirements">Linux (x86-64 or ARM64) or macOS (Apple Silicon). Use 64-bit PHP CLI 8.2–8.6 (ZTS only on 8.6). Profiling builds a local extension with <code>cc</code> and matching <code>php-config</code>.</p>
         <p><a href="https://github.com/e-aleixandre/dawdle#first-run">Follow the setup guide</a> or <a href="#agents">get the agent prompt</a>.</p>
-        <p><a href="https://github.com/e-aleixandre/dawdle">GitHub</a> · <a href="https://packagist.org/packages/dawdle/dawdle">Packagist</a> · <a href="https://github.com/e-aleixandre/dawdle/releases/tag/v0.2.0">Release notes</a></p>
+        <p><a href="https://github.com/e-aleixandre/dawdle">GitHub</a> · <a href="https://packagist.org/packages/dawdle/dawdle">Packagist</a> · <a href="https://github.com/e-aleixandre/dawdle/releases/tag/v0.3.0">Release notes</a></p>
       </div>
     </div></section>
   </main>
