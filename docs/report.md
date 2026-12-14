@@ -64,9 +64,16 @@ The run's outcome, `totals` and `findings` come first and `files` comes last, so
   - `layers_ns`: exclusive ns per layer (`managed`, `orm`, `pdo`, `kernel`,
     `hasher`, `sleep`, `process`, `gc`, `profiler`, `factory`, `mockery`, `setup`, `body`, `teardown`, `request`, `other`, ...).
     Layers sum exactly to `wall_ns`. Layer time is not repeated as a finding unless something specific explains it or no finding does (see `hotspot`).
+    Directory scans that a framework makes on its own while it boots (Laravel's bootstrap and boot, including the console or HTTP kernel's own bootstrap, a Symfony kernel boot or container build), with only vendor code between the scan and the boot, count in that boot's layer (`laravel_app`, `kernel`), not in `filesystem_scan`: a scan from application code inside the boot, such as a service provider, keeps its own `filesystem_scan` site.
     The SQL statements and child processes that a Laravel reset runs (`RefreshDatabase`, `DatabaseMigrations`, `DatabaseTruncation`, `migrate:fresh`, `migrate`, `migrate:rollback`) count in `database_reset`, not in `pdo` or `process`: they are the reset's own work, such as migrations or a schema dump loaded with the database client.
   - `events`: per event `calls` and `inclusive_ns`. Inclusive times overlap and
-    must not be added together.
+    must not be added together. Some events count what boots repeat: `ConfigReload`
+    and `RouteReload` are Laravel's `LoadConfiguration::loadConfigurationFiles` and
+    `RouteServiceProvider::loadRoutes` in a later application bootstrap than the
+    first one of the process that loaded them (config and routes not cached), and
+    `BuildContainer` is a Symfony `Kernel::buildContainer`, one per container the
+    kernel builds instead of loading it from its cache (`Compile` keeps
+    `ContainerBuilder::compile` and `Kernel::dumpContainer`).
   - SQL: `sql_ops`, `sql_template_calls`, `sql_distinct_per_case_sum`,
     `sql_repeats`, `peak_template_count`, `max_sql_op_ns`, `stalled_sql_ops`,
     `stalled_sql_ns`, `ddl_ops`, `truncate_ops`, `reset_pdo_ns`. Only counts
@@ -250,7 +257,7 @@ Notes by kind:
 A `hotspot` names where time went when no diagnosis explains it. Two forms:
 
 - **A located call.** Boundary calls (`redis`, `crypto_kdf`, `mailer`, `blade`, `bus`, `filesystem_scan`) and child process waits and spawns (`process`) are grouped by `layer`, `site` and `packages`. Exposure is the inclusive time of the calls, so it can include time that also appears under `sleep` or `outbound_http` (`nested_sleep_ns`; see [Infrastructure boundaries](#infrastructure-boundaries)). Evidence: `calls` and `nested_sleep_ns` on the finding; `flush_or_keys_ops` (`redis`) or `spawns` (`process`) in the examples. Like any finding, they appear only when their suite-wide total passes `--min-ms`; the `site` is absent when no application frame was found.
-- **A layer.** A layer (`layer`, no `site`) becomes a hotspot when all hold: it takes at least **10% of case time**; it reaches `--min-ms`; and the findings that belong to that layer explain **less than half** of it. A kind counts against every layer it can explain, whatever the framework: `sleep` (`sleep`), `outbound_http` (`outbound_http`), `slow_sql`, `repeated_reads` and `destructive_db_reset` (`pdo`), `lazy_loading` (`eloquent`, `orm`), `factory_cascade` (`factory`, `foundry`), `password_hashing` (`hasher`), `growing_managed_set` and `heavy_identity_map` (`managed`, `scan_other`), `over_booted_test` (`laravel_app`, `kernel`, `database_reset`), `kernel_reboot_churn` (`laravel_app`, `kernel`), `profiler_in_test` (`profiler`) and `gc_thrashing` (`gc`). A Foundry cascade, a growing managed set or a Laravel reboot churn therefore leaves no "no cause found" hotspot beside it. `exposed_ns` is the layer's total, `files` the files with time in it, and `top_files` the three with most (`file`, `layer_ns`, `tests`). `advice` starts with **"No specific cause found."** followed by where to start for that layer. The layer hotspot is recomputed when [reports are merged](merge.md).
+- **A layer.** A layer (`layer`, no `site`) becomes a hotspot when all hold: it takes at least **10% of case time**; it reaches `--min-ms`; and the findings that belong to that layer explain **less than half** of it. A kind counts against every layer it can explain, whatever the framework: `sleep` (`sleep`), `outbound_http` (`outbound_http`), `slow_sql`, `repeated_reads` and `destructive_db_reset` (`pdo`), `lazy_loading` (`eloquent`, `orm`), `factory_cascade` (`factory`, `foundry`), `password_hashing` (`hasher`), `growing_managed_set` and `heavy_identity_map` (`managed`, `scan_other`), `over_booted_test` (`laravel_app`, `kernel`, `database_reset`), `kernel_reboot_churn` (`laravel_app`, `kernel`), `profiler_in_test` (`profiler`) and `gc_thrashing` (`gc`). A Foundry cascade, a growing managed set or a Laravel reboot churn therefore leaves no "no cause found" hotspot beside it. `exposed_ns` is the layer's total, `files` the files with time in it, and `top_files` the three with most (`file`, `layer_ns`, `tests`). `advice` starts with **"No specific cause found."** followed by where to start for that layer, from what the run shows: for `laravel_app`, the `WithCachedConfig` or `WithCachedRoutes` trait only for what `ConfigReload` or `RouteReload` saw loading again, otherwise the service providers; for `kernel`, `cache:warmup` only when the kernel built its container once (a cold cache), and what invalidates the cache when it built it more often (`BuildContainer`). The layer hotspot is recomputed when [reports are merged](merge.md).
 
 A located hotspot counts as an explanation for its layer, so a heavy `redis` site does not also produce a layer hotspot of the same size.
 
@@ -482,8 +489,8 @@ inputs, scanned paths or search patterns are recorded.
   `getIterator` and `count`, `RecursiveDirectoryIterator` construction and
   `getChildren`, and `FilesystemIterator::rewind`. This is a lower bound for
   lazy traversal, not a timer around the loop body. Individual file reads and
-  stat calls are not hooked. A framework scanning config on boot can point to
-  `setUp`. Check for per-dataset directory walks.
+  stat calls are not hooked. A framework's own scans while it boots are boot
+  time (see `layers_ns`). Check for per-dataset directory walks.
 
 ### ORM and factories
 

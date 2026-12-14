@@ -6,10 +6,10 @@ namespace Dawdle;
 
 /** Hooked events that show a framework or library is in use. */
 const FRAMEWORK_EVENTS = [
-    'laravel' => ['AppRefresh', 'AppBootstrap', 'AppBoot', 'EloquentModel', 'EloquentBuilder', 'LazyLoad', 'Factory', 'FactoryItem',
-        'LaravelHash', 'LazyRefresh', 'RefreshDatabase', 'DatabaseMigrations', 'DatabaseTruncation', 'DatabaseTransactions',
-        'MigrateFresh', 'Migrate', 'Rollback', 'Connection', 'QueryEvent', 'LaravelQueryLog', 'Blade', 'Bus'],
-    'symfony' => ['Kernel', 'InitContainer', 'Compile', 'Hasher', 'Validator', 'Serializer', 'Messenger', 'SymfonyProfiler'],
+    'laravel' => ['AppRefresh', 'AppBootstrap', 'AppBoot', 'ConfigReload', 'RouteReload', 'EloquentModel', 'EloquentBuilder',
+        'LazyLoad', 'Factory', 'FactoryItem', 'LaravelHash', 'LazyRefresh', 'RefreshDatabase', 'DatabaseMigrations', 'DatabaseTruncation',
+        'DatabaseTransactions', 'MigrateFresh', 'Migrate', 'Rollback', 'Connection', 'QueryEvent', 'LaravelQueryLog', 'Blade', 'Bus'],
+    'symfony' => ['Kernel', 'InitContainer', 'Compile', 'BuildContainer', 'Hasher', 'Validator', 'Serializer', 'Messenger', 'SymfonyProfiler'],
     'doctrine' => ['Managed', 'Scan', 'Insert', 'Recompute', 'Write', 'Flush', 'Clear', 'Read', 'Hydrate', 'Metadata', 'DBAL',
         'DoctrineLazyLoad', 'DoctrineDebug', 'DoctrineLogger', 'DataFixtures'],
     'foundry' => ['Foundry'],
@@ -48,9 +48,6 @@ const LAYER_HINTS = [
     'body' => "The time is in the test methods' own code. Start with the slowest cases of the top file.",
     'setup' => 'The time is in setUp() code itself. Check what each test rebuilds before it starts.',
     'teardown' => 'The time is in tearDown() code itself. Check what each test cleans up.',
-    'laravel_app' => 'Laravel creates and boots the application for every test. If your Laravel version has them, the '
-        . 'WithCachedConfig and WithCachedRoutes testing traits load config and routes once per process; also check what '
-        . 'service providers do on boot. Tests that need no container can extend PHPUnit\Framework\TestCase.',
     'kernel' => 'The Symfony kernel boots and shuts down for each test, with no container compiled during the cases. Avoid extra '
         . 'bootKernel() calls, and check what bundles and services do when the container initializes.',
     'autoload' => 'Classes load and compile during the cases. Optimize the autoloader (composer dump-autoload '
@@ -326,6 +323,50 @@ function profilerAdvice(array $collectors): string
 }
 
 /**
+ * A cold cache builds a kernel's container once; builds beyond that mean the
+ * cached one was invalidated or not found, which warming the cache does not fix.
+ */
+function containerHint(int $builds, int $ns): string
+{
+    $s = $ns / 1e9;
+    return match (true) {
+        $builds === 0 => sprintf('Containers were compiled during the cases (%.3f s), with no kernel container build '
+            . 'recorded. Check for tests that compile a ContainerBuilder themselves.', $s),
+        $builds === 1 => sprintf('Symfony built the kernel container once during the cases (%.3f s): the test cache was '
+            . 'cold. Warm it before the run (bin/console cache:warmup --env=test).', $s),
+        default => sprintf('Symfony built the kernel container %d times during the cases (%.3f s). A cold cache builds once '
+            . 'per environment, debug setting and cache directory; more builds mean the cached container is invalidated or '
+            . 'not reused between boots, and cache:warmup does not stop that. Check first: in debug mode (kernel.debug), a '
+            . 'change to any file the container tracks, such as a test writing into src/ or config/, invalidates it; a '
+            . 'kernel.cache_dir or environment that changes between boots builds a new one; and so can a tool that writes, '
+            . 'touches or rewrites tracked files during the run.', $builds, $s),
+    };
+}
+
+/**
+ * Laravel boot: config and routes that load from their files again after a
+ * process's first boot are the part a per-process cache removes.
+ * @param array<string, mixed> $events
+ */
+function laravelBootHint(array $events): string
+{
+    $reloads = array_filter(['config' => 'ConfigReload', 'routes' => 'RouteReload'],
+        static fn(string $event): bool => ($events[$event]['calls'] ?? 0) > 0);
+    $rest = 'Tests that need no container can extend PHPUnit\Framework\TestCase.';
+    if (!$reloads) {
+        return 'Laravel creates and boots the application for every test. Start with what service providers do in register() '
+            . "and boot(). $rest";
+    }
+    $ns = array_sum(array_map(static fn(string $event): int => $events[$event]['inclusive_ns'], $reloads));
+    $what = implode(' and ', array_keys($reloads));
+    $traits = implode(' and ', array_intersect_key(['config' => 'WithCachedConfig', 'routes' => 'WithCachedRoutes'], $reloads));
+    $loads = count($reloads) === 1 ? "has it, the $traits testing trait loads it" : "has them, the $traits testing traits load them";
+    return sprintf('Laravel creates and boots the application for every test, and loads %s from files again at later boots '
+        . '(%.3f s). If your Laravel version %s once per process; also check what service providers do on boot. %s',
+        $what, $ns / 1e9, $loads, $rest);
+}
+
+/**
  * A located call without a diagnosis, or a layer no finding explains.
  * @param array<string, mixed> $f
  * @param array<string, mixed> $events
@@ -336,7 +377,7 @@ function hotspotAdvice(array $f, array $events): string
     if (isset($f['top_files'])) {
         $migrating = $events['DatabaseMigrations']['calls'] ?? 0;
         $fresh = $events['MigrateFresh']['calls'] ?? 0;
-        $compiling = $events['Compile']['inclusive_ns'] ?? 0;
+        $compiling = ($events['Compile']['inclusive_ns'] ?? 0) + ($events['BuildContainer']['inclusive_ns'] ?? 0);
         $hint = match (true) {
             $layer === 'database_reset' && $migrating > 0 => "$migrating case(s) use DatabaseMigrations, which runs every migration "
                 . 'before each test. RefreshDatabase migrates once per process and rolls back each test; '
@@ -345,9 +386,8 @@ function hotspotAdvice(array $f, array $events): string
                 . 'drops every table and migrates again. Once per process or worker is expected: check what makes one '
                 . 'rebuild more often; php artisan schema:dump shortens each rebuild.',
             $layer === 'database_reset' => 'Laravel resets the database here. Check how often migrations run; php artisan schema:dump shortens them.',
-            $layer === 'kernel' && $compiling > 0 => sprintf('Symfony compiled the container during the cases '
-                . '(%.3f s). Warm the test cache before the run (bin/console cache:warmup --env=test); if it is warm, find what '
-                . 'invalidates it between boots: in debug mode, a change to any file the container tracks.', $compiling / 1e9),
+            $layer === 'kernel' && $compiling > 0 => containerHint($events['BuildContainer']['calls'] ?? 0, $compiling),
+            $layer === 'laravel_app' => laravelBootHint($events),
             default => LAYER_HINTS[$layer] ?? FAMILY_HINTS[LAYER_FAMILIES[$layer] ?? ''] ?? 'Start with the top file and its slowest cases.',
         };
         return 'No specific cause found. ' . $hint;

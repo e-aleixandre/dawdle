@@ -119,6 +119,47 @@ static void proxy_end(zend_execute_data *e, zval *value)
         probe_leave(e, value);
 }
 
+/* A framework's own directory scans while it boots (config files, discovery,
+ * container resources) are boot work, not scans the application chose. */
+static void scan_begin(zend_execute_data *e)
+{
+    if (!evidence_boot_work(e))
+        probe_enter(FilesystemScan, e);
+}
+
+/* Laravel loads config and routes from their files unless they are cached.
+ * The first application a process bootstraps always loads them; loading them
+ * again in a later bootstrap is what a per-process cache would avoid. */
+static unsigned bootstraps;
+
+static void bootstrap_begin(zend_execute_data *e)
+{
+    ++bootstraps;
+    probe_enter(AppBootstrap, e);
+}
+
+/* first: the bootstrap during which this process first loaded these files (the
+ * first one when that load came before any), 0 until then. */
+static void reload_begin(zend_execute_data *e, unsigned *first, int group)
+{
+    if (!*first)
+        *first = bootstraps ? bootstraps : 1;
+    if (bootstraps > *first)
+        probe_enter(group, e);
+}
+
+static void config_begin(zend_execute_data *e)
+{
+    static unsigned first;
+    reload_begin(e, &first, ConfigReload);
+}
+
+static void routes_begin(zend_execute_data *e)
+{
+    static unsigned first;
+    reload_begin(e, &first, RouteReload);
+}
+
 enum {
     SCOPE_PREFIX = 1,      /* scope is a namespace or class-name prefix */
     NAME_PREFIX = 2,       /* name is a method or function name prefix */
@@ -128,7 +169,10 @@ enum {
 };
 
 /* Begin/end pairs beyond a plain group frame, numbered after the groups. */
-enum special { RUN = GROUP_COUNT, ISOLATION_PARENT, COMMAND, HASHING, ENTITY, PROXY_LOAD, QUERY_EVENT, COLLECTOR };
+enum special {
+    RUN = GROUP_COUNT, ISOLATION_PARENT, COMMAND, HASHING, ENTITY, PROXY_LOAD, QUERY_EVENT, COLLECTOR,
+    SCAN, BOOTSTRAP, CONFIG_FILES, ROUTE_FILES
+};
 static const zend_observer_fcall_handlers specials[] = {
     [RUN - GROUP_COUNT] = {probe_run, probe_leave},
     [ISOLATION_PARENT - GROUP_COUNT] = {isolation_parent, NULL},
@@ -138,6 +182,10 @@ static const zend_observer_fcall_handlers specials[] = {
     [PROXY_LOAD - GROUP_COUNT] = {proxy_begin, proxy_end},
     [QUERY_EVENT - GROUP_COUNT] = {query_event, conditional_end},
     [COLLECTOR - GROUP_COUNT] = {collector_begin, conditional_end},
+    [SCAN - GROUP_COUNT] = {scan_begin, conditional_end},
+    [BOOTSTRAP - GROUP_COUNT] = {bootstrap_begin, probe_leave},
+    [CONFIG_FILES - GROUP_COUNT] = {config_begin, conditional_end},
+    [ROUTE_FILES - GROUP_COUNT] = {routes_begin, conditional_end},
 };
 
 struct rule {
@@ -168,8 +216,8 @@ static const struct rule functions[] = {
     {NULL, "openssl_pkey_new", INTERNAL_FUNCTION, CryptoKdf},
     {NULL, "hash_pbkdf2", INTERNAL_FUNCTION, CryptoKdf},
     {NULL, "sodium_crypto_pwhash", INTERNAL_FUNCTION, CryptoKdf},
-    {NULL, "scandir", INTERNAL_FUNCTION, FilesystemScan},
-    {NULL, "glob", INTERNAL_FUNCTION, FilesystemScan},
+    {NULL, "scandir", INTERNAL_FUNCTION, SCAN},
+    {NULL, "glob", INTERNAL_FUNCTION, SCAN},
     {NULL, "password_hash", 0, HASHING},
     {NULL, "password_verify", 0, PasswordVerify},
 };
@@ -295,7 +343,9 @@ static const struct rule methods[] = {
     {"Laravel\\BrowserKitTesting\\", "refreshApplication", SCOPE_PREFIX, AppRefresh},
     {"Laravel\\BrowserKitTesting\\", "call", SCOPE_PREFIX, Request},
     {"Illuminate\\Foundation\\Application", "boot", 0, AppBoot},
-    {"Illuminate\\Foundation\\Application", "bootstrapWith", 0, AppBootstrap},
+    {"Illuminate\\Foundation\\Application", "bootstrapWith", 0, BOOTSTRAP},
+    {"Illuminate\\Foundation\\Bootstrap\\LoadConfiguration", "loadConfigurationFiles", 0, CONFIG_FILES},
+    {"Illuminate\\Foundation\\Support\\Providers\\RouteServiceProvider", "loadRoutes", 0, ROUTE_FILES},
     {"Illuminate\\Database\\Console\\Migrations\\FreshCommand", "handle", 0, MigrateFresh},
     {"Illuminate\\Database\\Console\\Migrations\\MigrateCommand", "handle", 0, Migrate},
     {"Illuminate\\Database\\Console\\Migrations\\RollbackCommand", "handle", 0, Rollback},
@@ -337,8 +387,8 @@ static const struct rule methods[] = {
     {"Symfony\\Bridge\\Doctrine\\Middleware\\Debug\\DebugDataHolder", "addQuery", 0, DoctrineDebug},
     {"Symfony\\Component\\HttpKernel\\Profiler\\Profiler", "collect", 0, COLLECTOR},
     {"Symfony\\Component\\HttpKernel\\Profiler\\Profiler", "saveProfile", 0, SymfonyProfiler},
-    {"Symfony\\Component\\Finder\\Finder", "getIterator", 0, FilesystemScan},
-    {"Symfony\\Component\\Finder\\Finder", "count", 0, FilesystemScan},
+    {"Symfony\\Component\\Finder\\Finder", "getIterator", 0, SCAN},
+    {"Symfony\\Component\\Finder\\Finder", "count", 0, SCAN},
     {"Symfony\\Component\\HttpClient\\CurlHttpClient", "request", 0, HttpClient},
     {"Symfony\\Component\\HttpClient\\NativeHttpClient", "request", 0, HttpClient},
     {"Symfony\\Component\\HttpClient\\Response\\NativeResponse", "open", 0, OutboundHttp},
@@ -349,7 +399,7 @@ static const struct rule methods[] = {
     {"Symfony\\Component\\HttpKernel\\Kernel", "preBoot", 0, Kernel},
     {"Symfony\\Component\\HttpKernel\\Kernel", "reboot", 0, Kernel},
     {"Symfony\\Component\\HttpKernel\\Kernel", "initializeContainer", 0, InitContainer},
-    {"Symfony\\Component\\HttpKernel\\Kernel", "buildContainer", 0, Compile},
+    {"Symfony\\Component\\HttpKernel\\Kernel", "buildContainer", 0, BuildContainer},
     {"Symfony\\Component\\HttpKernel\\Kernel", "dumpContainer", 0, Compile},
     {"Symfony\\Component\\DependencyInjection\\ContainerBuilder", "compile", 0, Compile},
     {"Symfony\\Component\\BrowserKit\\AbstractBrowser", "request", 0, Request},
@@ -373,9 +423,9 @@ static const struct rule methods[] = {
     {"Predis\\Client", "executeCommand", 0, Redis},
     {"Predis\\Client", "executeRaw", 0, Redis},
     {"Redis", NULL, INTERNAL_CLASS | NOT_MAGIC, Redis},
-    {"RecursiveDirectoryIterator", "__construct", 0, FilesystemScan},
-    {"RecursiveDirectoryIterator", "getChildren", 0, FilesystemScan},
-    {"FilesystemIterator", "rewind", 0, FilesystemScan},
+    {"RecursiveDirectoryIterator", "__construct", 0, SCAN},
+    {"RecursiveDirectoryIterator", "getChildren", 0, SCAN},
+    {"FilesystemIterator", "rewind", 0, SCAN},
 };
 
 #define METHOD_RULES (sizeof methods / sizeof *methods)

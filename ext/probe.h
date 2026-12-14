@@ -20,9 +20,10 @@ typedef int64_t ns;
     X(Managed) X(Recompute) X(Write) X(Flush) X(Clear) X(Read) \
     X(Hydrate) X(Metadata) X(DBAL) X(Prepare) X(Execute) X(Direct) \
     X(Connect) X(Fetch) X(Transaction) X(Kernel) X(InitContainer) X(Container) \
-    X(Compile) X(Request) X(Foundry) X(Alice) X(DataFixtures) X(FixtureConvention) \
+    X(Compile) X(BuildContainer) X(Request) X(Foundry) X(Alice) X(DataFixtures) X(FixtureConvention) \
     X(Sleep) X(Poll) X(Spawn) X(Wait) X(GC) X(AppRefresh) \
-    X(AppBootstrap) X(AppBoot) X(LazyRefresh) X(RefreshDatabase) X(DatabaseMigrations) X(DatabaseTransactions) \
+    X(AppBootstrap) X(AppBoot) X(ConfigReload) X(RouteReload) X(LazyRefresh) X(RefreshDatabase) \
+    X(DatabaseMigrations) X(DatabaseTransactions) \
     X(MigrateFresh) X(Migrate) X(Rollback) X(Connection) X(EloquentModel) X(EloquentBuilder) \
     X(LazyLoad) X(Factory) X(FactoryItem) X(LaravelHash) X(Bcrypt) X(Argon) \
     X(PasswordHash) X(PasswordVerify) X(FactoryBcrypt) X(FactoryArgon) X(FactoryHash) X(MockCreate) \
@@ -282,6 +283,7 @@ void evidence_tick(int group, ns elapsed);
 void evidence_leave(const struct case_frame *f, zend_execute_data *e, ns elapsed);
 int evidence_scan_visit(zend_execute_data *e);
 int evidence_hashing_group(zend_execute_data *e);
+int evidence_boot_work(zend_execute_data *e);
 const struct site *evidence_boundary_site(int group);
 const struct site *evidence_sleep_site(void);
 const struct site *evidence_lazy_site(void);

@@ -212,6 +212,24 @@ function checkBoundary(array $report, string $layer, string $event, array $expec
     }
 }
 
+/** @param list<string> $reloaded What loads from files again after the first boot: config, routes or both. */
+function checkLaravelBoot(string $raw, string $name, array $reloaded): void
+{
+    $r = validate($name, $raw, 20);
+    $t = $r['totals'];
+    exact($t, ['AppBootstrap' => 20, 'Request' => 20, 'ConfigReload' => in_array('config', $reloaded, true) ? 19 : 0,
+        'RouteReload' => in_array('routes', $reloaded, true) ? 19 : 0], $name);
+    $scans = found($r, 'hotspot', 'filesystem_scan');
+    ensure(count($scans) === 1 && $scans[0]['site'] === markedSite('Support/LaravelApp', 'provider scan') && $scans[0]['cases'] === 20
+        && $scans[0]['calls'] === 20 && calls($t, 'FilesystemScan') === 20
+        && $scans[0]['exposed_ns'] === $t['events']['FilesystemScan']['inclusive_ns'], "$name: only the provider's scan");
+    $advice = found($r, 'hotspot', 'laravel_app')[0]['advice'] ?? '';
+    foreach (['config' => 'WithCachedConfig', 'routes' => 'WithCachedRoutes'] as $what => $trait) {
+        ensure(str_contains($advice, $trait) === in_array($what, $reloaded, true), "$name: $trait recipe");
+    }
+    ensure(str_contains($advice, 'service providers'), "$name: boot recipe");
+}
+
 function checkStall(array $r, string $name): void
 {
     $t = $r['totals'];
@@ -378,8 +396,9 @@ $checks = [
         ensure(count($sleep) === 1 && $sleep[0]['pattern'] === 'http_retry' && array_keys(examples($sleep)) === ['testRetriesInsideJob'],
             'retry inside a job');
         ensure(examples(found($r, 'hotspot', 'mailer'))['testSymfonyMailer']['finding']['packages'] === ['symfony/mailer'], 'mailer package');
-        // Testbench scans configuration during each application boot, even with fakes.
-        checkBoundary($r, 'filesystem_scan', 'FilesystemScan', array_fill_keys(array_column($r['slowest'], 'method'), 1), $name);
+        // Testbench scans its configuration on every boot: boot time, not a scan the tests chose.
+        ensure(!found($r, 'hotspot', 'filesystem_scan') && calls($r['totals'], 'FilesystemScan') === 0
+            && $r['totals']['layers_ns']['laravel_app'] > 0, 'framework boot scans are boot time');
     },
 
     'IsolatedFixtureTest' => static function (string $raw, string $name): void {
@@ -613,6 +632,12 @@ $checks = [
         ensure($schema['scope'] === 'setup' && str_contains($schema['advice'], 'RefreshDatabase'), 'schema built in setUp');
     },
 
+    // Config and routes that load from their files after a process's first boot are what the caching traits remove;
+    // Laravel's own scans while it boots are boot time, an application provider's scan keeps its own site.
+    'LaravelBootTest' => static fn(string $raw, string $name) => checkLaravelBoot($raw, $name, ['config', 'routes']),
+    'LaravelCachedConfigTest' => static fn(string $raw, string $name) => checkLaravelBoot($raw, $name, ['routes']),
+    'LaravelCachedBootTest' => static fn(string $raw, string $name) => checkLaravelBoot($raw, $name, []),
+
     'KernelTest' => static function (string $raw, string $name): void {
         $r = validate($name, $raw, 4);
         $t = $r['totals'];
@@ -625,7 +650,8 @@ $checks = [
         ensure(!found($r, 'repeated_fixture_world'), 'no fixtures in setup');
         ensure($t['layers_ns']['kernel'] > 0, "$name: kernel layer has no time");
         positive($t, ['Kernel', 'InitContainer'], $name);
-        exact($t, ['Container' => 1], $name);
+        // Each case boots with its own cache directory, so the container is built once per case that boots.
+        exact($t, ['Container' => 1, 'BuildContainer' => 3], $name);
         ensure(calls($t, 'Kernel') >= 2, "$name: boot and shutdown must both be observed");
     },
 

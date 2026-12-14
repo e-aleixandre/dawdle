@@ -36,8 +36,9 @@ static struct timed_sites sleep_sites, lazy_sites;
 /* A tiny fixture should not inherit the cost of starting the application. */
 static inline int building_scenario(void)
 {
-    return ACTIVE(Setup) && !ACTIVE(Kernel) && !ACTIVE(Compile) && !ACTIVE(AppRefresh) && !ACTIVE(AppBootstrap) &&
-           !ACTIVE(AppBoot) && !ACTIVE(LazyRefresh) && !ACTIVE(DatabaseTransactions) && !resetting();
+    return ACTIVE(Setup) && !ACTIVE(Kernel) && !ACTIVE(Compile) && !ACTIVE(BuildContainer) && !ACTIVE(AppRefresh) &&
+           !ACTIVE(AppBootstrap) && !ACTIVE(AppBoot) && !ACTIVE(LazyRefresh) && !ACTIVE(DatabaseTransactions) &&
+           !resetting();
 }
 
 /* The first query inside a factory can trigger an unrelated lazy schema reset. */
@@ -134,6 +135,15 @@ static int dbal_transport(const zend_class_entry *ce)
     return 0;
 }
 
+/* A frame of PHP code with a real source file; generated and eval'd code have none. */
+static const char *source_path(const zend_execute_data *p)
+{
+    if (!p->func || p->func->type != ZEND_USER_FUNCTION || !p->opline)
+        return NULL;
+    const char *path = ZSTR_VAL(p->func->op_array.filename);
+    return strstr(path, "eval()") || strstr(path, "/__CG__") || strstr(path, "://") ? NULL : path;
+}
+
 /* The nearest caller outside vendor and generated code within 64 frames, or
  * NULL, also past DBAL transport with skip_transport. Adds the vendor
  * packages on the way to packages, when given. */
@@ -141,10 +151,8 @@ static zend_execute_data *app_caller(zend_execute_data *e, char *packages, int s
 {
     zend_execute_data *p = e->prev_execute_data;
     for (int i = 0; p && i < 64; i++, p = p->prev_execute_data) {
-        if (!p->func || p->func->type != ZEND_USER_FUNCTION || !p->opline)
-            continue;
-        const char *path = ZSTR_VAL(p->func->op_array.filename), *name;
-        if (strstr(path, "eval()") || strstr(path, "/__CG__") || strstr(path, "://"))
+        const char *path = source_path(p), *name;
+        if (!path)
             continue;
         if (!strstr(path, "/vendor/")) {
             if (skip_transport && dbal_transport(p->func->common.scope))
@@ -529,6 +537,57 @@ static int redis_sweep(zend_execute_data *e)
     }
     return zend_string_equals_literal_ci(name, "flushall") || zend_string_equals_literal_ci(name, "flushdb") ||
            zend_string_equals_literal_ci(name, "keys");
+}
+
+static inline int is_boot(int g)
+{
+    return g == AppRefresh || g == AppBootstrap || g == AppBoot || g == Kernel || g == InitContainer || g == Compile ||
+           g == BuildContainer;
+}
+
+/* The innermost open frame of a framework boot, in a case or outside one. */
+static const zend_execute_data *boot_frame(void)
+{
+    if (probe_case.running) {
+        for (unsigned i = probe_case.depth; i-- > 0;)
+            if (is_boot(probe_case.stack[i].group))
+                return probe_case.stack[i].frame;
+        return NULL;
+    }
+    for (unsigned i = probe_outside.depth; i-- > 0;)
+        if (is_boot(probe_outside.stack[i].group))
+            return probe_outside.stack[i].frame;
+    return NULL;
+}
+
+/* Laravel's console and HTTP kernels finish booting after bootstrapWith()
+ * returns: deferred providers, then command discovery. */
+static int laravel_kernel_bootstrap(const zend_execute_data *p)
+{
+    const zend_function *f = p->func;
+    if (!f || !f->common.scope || !f->common.function_name ||
+        !zend_string_equals_literal(f->common.function_name, "bootstrap"))
+        return 0;
+    const zend_string *c = f->common.scope->name;
+    return zend_string_equals_literal(c, "Illuminate\\Foundation\\Console\\Kernel") ||
+           zend_string_equals_literal(c, "Illuminate\\Foundation\\Http\\Kernel");
+}
+
+/* A call the framework makes on its own while it boots: only vendor code lies
+ * between it and the boot. Its time is the boot's, wherever the boot was called
+ * from; a call from application code inside the boot, such as a service
+ * provider, keeps its own account and site. */
+int evidence_boot_work(zend_execute_data *e)
+{
+    const zend_execute_data *boot = boot_frame();
+    for (const zend_execute_data *p = e->prev_execute_data; p; p = p->prev_execute_data) {
+        if (p == boot || laravel_kernel_bootstrap(p))
+            return 1;
+        const char *path = source_path(p);
+        if (path && !strstr(path, "/vendor/"))
+            return 0;
+    }
+    return 0;
 }
 
 /* The outermost call of a boundary, before it is counted. */

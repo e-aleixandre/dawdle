@@ -422,11 +422,30 @@ expect(str_contains($schema(0, packages: 'dama/doctrine-test-bundle doctrine/dba
 expect(str_contains($schema(0, ddl: 1, truncates: 1)['advice'], 'cannot stand in'), 'schema changes decide a mixed reset');
 $layerAdvice = static fn(string $layer, array $events): string
     => array_column(report(sample($events + ['Execute' => [1, 1000]]))['findings'], 'advice', 'layer')[$layer];
-$compiled = $layerAdvice('kernel', ['Compile' => [3, 6_000_000], 'Kernel' => [1, 3_000_000]]);
+// One build is a cold cache; repeated builds are invalidation, which warming the cache does not fix.
+$cold = $layerAdvice('kernel', ['Compile' => [2, 4_000_000], 'BuildContainer' => [1, 2_000_000], 'Kernel' => [1, 3_000_000]]);
+$rebuilt = $layerAdvice('kernel', ['Compile' => [80, 4_000_000], 'BuildContainer' => [40, 2_000_000], 'Kernel' => [40, 3_000_000]]);
+$bare = $layerAdvice('kernel', ['Compile' => [3, 6_000_000], 'Kernel' => [1, 3_000_000]]);
 $booted = $layerAdvice('kernel', ['Kernel' => [1, 9_000_000]]);
-expect(str_contains($compiled, 'compiled the container during the cases (0.006 s)') && str_contains($compiled, 'invalidates')
-    && !str_contains($booted, 'cache:warmup') && str_contains($booted, 'no container compiled'), 'kernel hint follows compilation');
-expect(str_contains($layerAdvice('laravel_app', ['AppRefresh' => [1, 8_000_000]]), 'WithCachedConfig and WithCachedRoutes'), 'Laravel boot recipe');
+expect(str_contains($cold, 'built the kernel container once during the cases (0.006 s)') && str_contains($cold, 'cache:warmup --env=test')
+    && !str_contains($cold, 'invalidated'), 'one build: a cold cache');
+expect(str_contains($rebuilt, 'built the kernel container 40 times during the cases (0.006 s)') && str_contains($rebuilt, 'invalidated')
+    && str_contains($rebuilt, 'cache:warmup does not stop that') && str_contains($rebuilt, 'kernel.debug')
+    && str_contains($rebuilt, 'kernel.cache_dir') && !str_contains($rebuilt, 'Warm it'), 'repeated builds: invalidation');
+expect(str_contains($bare, 'no kernel container build') && !str_contains($bare, 'cache:warmup'), 'containers compiled by tests');
+expect(!str_contains($booted, 'cache:warmup') && str_contains($booted, 'no container compiled'), 'kernel hint follows compilation');
+// The caching traits are recommended only for what is seen loading from files after a process's first boot.
+$boot = static fn(array $reloads): string => $layerAdvice('laravel_app', ['AppRefresh' => [4, 4_000_000], 'AppBootstrap' => [4, 2_000_000]]
+    + $reloads);
+$both = $boot(['ConfigReload' => [3, 1_000_000], 'RouteReload' => [3, 2_000_000]]);
+$routes = $boot(['RouteReload' => [3, 2_000_000]]);
+$cached = $boot([]);
+expect(str_contains($both, 'loads config and routes from files again at later boots (0.003 s)')
+    && str_contains($both, 'WithCachedConfig and WithCachedRoutes testing traits load them'), 'Laravel reloads config and routes');
+expect(str_contains($routes, 'loads routes from files again') && str_contains($routes, 'the WithCachedRoutes testing trait loads it')
+    && !str_contains($routes, 'WithCachedConfig'), 'only the missing cache');
+expect(!str_contains($cached, 'WithCached') && str_contains($cached, 'service providers do in register() and boot()'),
+    'no caching trait once config and routes are cached');
 expect(str_contains($layerAdvice('database_reset', ['MigrateFresh' => [2, 8_000_000]]), 'rebuilt the database 2 time(s) with migrate:fresh'),
     'database reset hint counts the rebuilds');
 $boundary = static fn(string $event, string $framework = 'AppRefresh') => found(report(boundaryCase($event, 5_000_000,

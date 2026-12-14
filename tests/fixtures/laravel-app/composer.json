@@ -1,0 +1,4 @@
+{
+    "name": "dawdle/laravel-app-fixture",
+    "autoload": {"psr-4": {"App\\": "app/"}}
+}
