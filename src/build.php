@@ -121,6 +121,14 @@ function phpConfig(): string
     throw new RuntimeException("Missing php-config. $hint");
 }
 
+/** @return list<string> The module's C sources or headers, in a stable order. */
+function moduleFiles(string $extension): array
+{
+    $files = glob(__DIR__ . "/../ext/*.$extension") ?: [];
+    sort($files);
+    return $files;
+}
+
 function compileModule(string $target): void
 {
     $config = phpConfig();
@@ -135,7 +143,7 @@ function compileModule(string $target): void
     // Mach-O modules resolve Zend symbols from the php binary when loaded.
     $link = isMac() ? ['-bundle', '-undefined', 'dynamic_lookup'] : ['-shared'];
     tool([$cc, '-O3', '-Wall', '-Wextra', '-fPIC', ...$link, '-DCOMPILE_DL_DAWDLE=1', ...$includes,
-        __DIR__ . '/../ext/dawdle.c', '-o', $target], 'Compilation failed; see compiler output above.'
+        ...moduleFiles('c'), '-o', $target], 'Compilation failed; see compiler output above.'
         . macHint('If the compiler is missing or outdated, run: xcode-select --install'));
     checkModule($target);
 }
@@ -164,9 +172,10 @@ function modulePath(string $scratch): string
         return "$scratch/dawdle.so";
     }
 
+    $sources = array_map(static fn(string $file): string => basename($file) . '=' . hash_file('sha256', $file),
+        [...moduleFiles('c'), ...moduleFiles('h')]);
     $key = hash('sha256', implode(':', [VERSION, hash_file('sha256', __FILE__), PHP_BINARY, PHP_VERSION, PHP_DEBUG, PHP_ZTS, php_uname('m'),
-        hash_file('sha256', __DIR__ . '/../ext/dawdle.c'),
-        hash_file('sha256', __DIR__ . '/../ext/php_dawdle.h')]));
+        ...$sources]));
     $path = "$cache/$key.so";
     if (!is_link($path) && is_file($path) && fileowner($path) === fileowner($scratch)
         && (fileperms($path) & 0022) === 0 && moduleLoads($path)) {

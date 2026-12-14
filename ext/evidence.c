@@ -1,0 +1,551 @@
+/* Evidence a case collects beyond its group times: SQL templates and reads,
+ * schema resets and stalls, factories, sleeps and HTTP retries, boundary
+ * call sites, lazy loads, password hashing and Doctrine change-set scans.
+ * Everything is bounded and cleared when a case begins. */
+#ifdef HAVE_CONFIG_H
+#include "config.h"
+#endif
+#include "probe.h"
+#include "Zend/zend_alloc.h"
+
+struct evidence probe_evidence;
+struct sql_table probe_sql;
+struct scans probe_scans;
+struct factory_class probe_factories[MAX_FACTORIES];
+/* Cleared on a boundary's first call in each case, not when the case begins. */
+static char boundary_sites[BOUNDARIES][SITE_SIZE];
+
+#define ACTIVE(g) probe_case.time.active[g]
+
+/* The first query inside a factory can trigger an unrelated lazy schema reset. */
+static inline int resetting(void)
+{
+    return ACTIVE(RefreshDatabase) || ACTIVE(DatabaseMigrations) || ACTIVE(DatabaseTruncation) ||
+           ACTIVE(MigrateFresh) || ACTIVE(Migrate) || ACTIVE(Rollback);
+}
+
+/* A tiny fixture should not inherit the cost of starting the application. */
+static inline int building_scenario(void)
+{
+    return ACTIVE(Setup) && !ACTIVE(Kernel) && !ACTIVE(Compile) && !ACTIVE(AppRefresh) && !ACTIVE(AppBootstrap) &&
+           !ACTIVE(AppBoot) && !ACTIVE(LazyRefresh) && !ACTIVE(DatabaseTransactions) && !resetting();
+}
+
+static inline int factory_work(void)
+{
+    return ACTIVE(Factory) && !resetting();
+}
+
+/* Reads made by the application under test, not by fixtures or resets. */
+static inline struct reads *app_scope(void)
+{
+    if (!ACTIVE(Body) || ACTIVE(Setup) || ACTIVE(Teardown) || ACTIVE(Factory) || ACTIVE(Foundry) || ACTIVE(Alice) ||
+        ACTIVE(DataFixtures) || ACTIVE(FixtureConvention) || ACTIVE(CakeFixture) || ACTIVE(LazyRefresh) ||
+        ACTIVE(DatabaseTransactions) || resetting())
+        return NULL;
+    return ACTIVE(Request) ? &probe_evidence.reads.request : &probe_evidence.reads.body;
+}
+
+void evidence_reset(void)
+{
+    /* Treat stale SQL slots as empty. Only clear the table on wraparound. */
+    if (++probe_sql.generation == 0) {
+        memset(probe_sql.slots, 0, sizeof probe_sql.slots);
+        probe_sql.generation = 1;
+    }
+    probe_sql.calls = probe_sql.distinct = probe_sql.repeats = probe_sql.peak = 0;
+    probe_scans.count = 0;
+    probe_scans.epoch++;
+    memset(&probe_evidence, 0, sizeof probe_evidence);
+    probe_evidence.memory.start = zend_memory_usage(0);
+    probe_evidence.memory.peak_start = zend_memory_peak_usage(0);
+}
+
+/* The nearest caller outside vendor and generated code, if site is still empty. */
+void first_site(zend_execute_data *e, char *site, size_t size)
+{
+    zend_execute_data *p = e->prev_execute_data;
+    for (int i = 0; !site[0] && p && i < 64; i++, p = p->prev_execute_data) {
+        if (!p->func || p->func->type != ZEND_USER_FUNCTION || !p->opline)
+            continue;
+        const char *path = ZSTR_VAL(p->func->op_array.filename);
+        if (!strstr(path, "/vendor/") && !strstr(path, "eval()") && !strstr(path, "/__CG__") && !strstr(path, "://"))
+            snprintf(site, size, "%s:%u", path, p->opline->lineno);
+    }
+}
+
+/* Read declared storage only, without invoking property hooks or user code. */
+zval *declared_property(zend_execute_data *e, const char *name)
+{
+    if (Z_TYPE(e->This) != IS_OBJECT)
+        return NULL;
+    zend_property_info *pi = zend_hash_str_find_ptr(&e->func->common.scope->properties_info, name, strlen(name));
+    if (!pi || (pi->flags & ZEND_ACC_STATIC) || pi->offset < OBJ_PROP_TO_OFFSET(0))
+        return NULL;
+#if PHP_VERSION_ID >= 80400
+    if ((pi->flags & ZEND_ACC_VIRTUAL) || pi->offset == ZEND_VIRTUAL_PROPERTY_OFFSET)
+        return NULL;
+#endif
+    return OBJ_PROP(Z_OBJ(e->This), pi->offset);
+}
+
+static void app_read(zend_execute_data *e, struct reads *r, unsigned slot)
+{
+    struct reads *request = &probe_evidence.reads.request;
+    unsigned hits;
+    if (r == request) {
+        if (probe_sql.slots[slot].request_id != probe_evidence.reads.request_id) {
+            probe_sql.slots[slot].request_id = probe_evidence.reads.request_id;
+            probe_sql.slots[slot].request_reads = 0;
+        }
+        hits = ++probe_sql.slots[slot].request_reads;
+    } else
+        hits = ++probe_sql.slots[slot].body_reads;
+    if (hits <= r->peak)
+        return;
+    r->peak = hits;
+    /* Walk callers only once a template becomes a lead, not for each prepare. */
+    if (hits >= REPEATED_READS && (hits == REPEATED_READS || r->slot != slot)) {
+        r->slot = slot;
+        r->site[0] = 0;
+        first_site(e, r->site, sizeof r->site);
+    }
+}
+
+/* Store only bounded, in-process equality tags. Never export SQL or its hashes. */
+static void sql_template(zend_execute_data *e, zend_string *query, int select)
+{
+    struct sql_table *t = &probe_sql;
+    uint64_t hash = ZSTR_HASH(query);
+    t->calls++;
+    for (unsigned slot = hash % SQL_SLOTS;; slot = (slot + 1) % SQL_SLOTS) {
+        if (t->slots[slot].generation != t->generation) {
+            if (t->distinct == MAX_SQL_TEMPLATES) {
+                probe_case.clipped = 1;
+                return;
+            }
+            ++t->distinct;
+            t->slots[slot].generation = t->generation;
+            t->slots[slot].count = 0;
+            t->slots[slot].factory_count = 0;
+            t->slots[slot].body_reads = t->slots[slot].request_id = 0;
+            t->slots[slot].hash = hash;
+        } else if (t->slots[slot].hash != hash)
+            continue;
+        unsigned n = ++t->slots[slot].count;
+        if (n > 1)
+            t->repeats++;
+        if (n > t->peak)
+            t->peak = n;
+        if (factory_work()) {
+            unsigned hits = ++t->slots[slot].factory_count;
+            if (hits > probe_evidence.factory.peak)
+                probe_evidence.factory.peak = hits;
+            if (select && hits > probe_evidence.factory.select_peak)
+                probe_evidence.factory.select_peak = hits;
+        } else if (select) {
+            struct reads *r = app_scope();
+            if (r)
+                app_read(e, r, slot);
+        }
+        return;
+    }
+}
+
+/* Bound prefix work even on malformed or heavily indented statements. */
+static const char *sql_prefix(zval *z)
+{
+    if (!z || Z_TYPE_P(z) != IS_STRING)
+        return "";
+    const char *q = Z_STRVAL_P(z);
+    for (unsigned i = 0; i < 64 && (*q == ' ' || *q == '\t' || *q == '\n' || *q == '\r'); ++i)
+        ++q;
+    return q;
+}
+
+static inline int keyword(const char *q, const char *word)
+{
+    size_t n = strlen(word);
+    return !strncasecmp(q, word, n) && q[n] && strchr(" \r\n\t", q[n]);
+}
+
+/* Schema work issued by hand, outside a framework reset. */
+static int manual_reset(zend_execute_data *e, const char *q)
+{
+    struct evidence *ev = &probe_evidence;
+    if (resetting() || ACTIVE(LazyRefresh))
+        return 0;
+    if (keyword(q, "TRUNCATE"))
+        ev->sql.truncates++;
+    else if (keyword(q, "DROP") || keyword(q, "CREATE") || keyword(q, "ALTER"))
+        ev->sql.ddl++;
+    else
+        return 0;
+    first_site(e, ev->sql.reset_site, sizeof ev->sql.reset_site);
+    return 1;
+}
+
+/* Prepare counts templates, not executions. At execute, inspect only the
+ * declared queryString prefix, not bound values or driver-expanded SQL. */
+static int sql_begin(int g, zend_execute_data *e, struct case_frame *f)
+{
+    zval *z = NULL;
+    if (g == Execute)
+        z = declared_property(e, "queryString");
+    else if (ZEND_CALL_NUM_ARGS(e))
+        z = ZEND_CALL_ARG(e, 1);
+    const char *q = sql_prefix(z);
+    if (g != Execute && z && Z_TYPE_P(z) == IS_STRING) {
+        /* Preserve the original template/savepoint semantics beyond the DDL prefix. */
+        const char *sql = q + strspn(q, " \r\n\t");
+        if (g == Direct && (!strncasecmp(sql, "SAVEPOINT ", 10) || !strncasecmp(sql, "RELEASE SAVEPOINT ", 18) ||
+                            !strncasecmp(sql, "ROLLBACK TO ", 12)))
+            return Transaction;
+        sql_template(e, Z_STR_P(z), keyword(sql, "SELECT"));
+    }
+    if (g == Prepare)
+        return g;
+    f->destructive = manual_reset(e, q);
+    if (factory_work())
+        probe_evidence.factory.ops++;
+    else {
+        struct reads *r = app_scope();
+        if (r)
+            r->ops++;
+    }
+    return g;
+}
+
+static void sql_end(const struct case_frame *f, zend_execute_data *e)
+{
+    struct evidence *ev = &probe_evidence;
+    /* Do not mistake time in observed callbacks (e.g. a SQLite UDF) for a lock. */
+    ns op = f->self;
+    if (op > ev->sql.max_op)
+        ev->sql.max_op = op;
+    if (op >= STALL_NS) {
+        ev->sql.stalls++;
+        ev->sql.stalled += op;
+        first_site(e, ev->sql.stall_site, sizeof ev->sql.stall_site);
+    }
+    if (f->destructive)
+        ev->sql.reset_pdo += op;
+}
+
+static int persistent_foundry(zend_string *name)
+{
+    return zend_string_equals_literal(name, "Zenstruck\\Foundry\\Persistence\\PersistentObjectFactory") ||
+           zend_string_equals_literal(name, "Zenstruck\\Foundry\\Persistence\\PersistentProxyObjectFactory");
+}
+
+/* Count logical builds without changing the existing Factory/Foundry events.
+ * Laravel delegates create -> make and re-enters with state applied. Foundry
+ * collections fan out to individual creates; persistent layers call parent.
+ * Returns the class slot, MAX_FACTORIES when clipped, -1 for a delegation. */
+static int factory_begin(int g, zend_execute_data *e)
+{
+    struct evidence *ev = &probe_evidence;
+    if (Z_TYPE(e->This) != IS_OBJECT)
+        return -1;
+    zend_function *f = e->func;
+    zend_function *caller = e->prev_execute_data ? e->prev_execute_data->func : NULL;
+    if (g == Foundry) {
+        zend_string *base = f->common.scope->name;
+        if (!zend_string_equals_literal(f->common.function_name, "create") ||
+            !(zend_string_equals_literal(base, "Zenstruck\\Foundry\\ObjectFactory") || persistent_foundry(base)))
+            return -1;
+    }
+    if (caller && caller->common.scope && caller->common.function_name) {
+        zend_string *name = caller->common.function_name;
+        if (g == Factory && caller->common.scope == f->common.scope &&
+            (zend_string_equals_literal(name, "create") || zend_string_equals_literal(name, "make")))
+            return -1;
+        if (g == Foundry && persistent_foundry(caller->common.scope->name) &&
+            (zend_string_equals_literal(name, "doCreate") || zend_string_equals_literal(name, "create")))
+            return -1;
+    }
+
+    /* Preserve depth, counts and timing even when class attribution clips. */
+    if (ev->factory.depth) {
+        ++ev->factory.nested;
+        ev->factory.cascade = 1;
+    } else {
+        ++ev->factory.top;
+        ev->factory.cascade = 0;
+    }
+    if (++ev->factory.depth > ev->factory.max_depth)
+        ev->factory.max_depth = ev->factory.depth;
+
+    /* Class entries live for the request. Never send generated class names,
+     * which can contain paths, source positions and embedded nulls. */
+    zend_class_entry *ce = Z_OBJCE(e->This);
+    if ((ce->ce_flags & ZEND_ACC_ANON_CLASS) || ce->type != ZEND_USER_CLASS ||
+        strstr(ZSTR_VAL(ce->info.user.filename), "eval()"))
+        ce = NULL;
+    unsigned i = 0;
+    while (i < ev->factory.classes && probe_factories[i].ce != ce)
+        ++i;
+    if (i == ev->factory.classes) {
+        if (i == MAX_FACTORIES || (ce && ZSTR_LEN(ce->name) > 255)) {
+            probe_case.clipped = 1;
+            return MAX_FACTORIES;
+        }
+        probe_factories[i] = (struct factory_class){.ce = ce};
+        ++ev->factory.classes;
+    }
+    if (ev->factory.depth > 1)
+        ++probe_factories[i].nested;
+    else
+        ++probe_factories[i].top;
+    ++probe_factories[i].active;
+    return (int)i;
+}
+
+static void factory_end(int i, ns elapsed)
+{
+    struct evidence *ev = &probe_evidence;
+    if (i != MAX_FACTORIES && !--probe_factories[i].active)
+        probe_factories[i].inclusive += elapsed;
+    if (!--ev->factory.depth) {
+        ev->factory.inclusive += elapsed;
+        if (ev->factory.cascade)
+            ev->factory.cascade_ns += elapsed;
+    }
+}
+
+/* Compare only command identifiers. Never call getId() or unpack a command payload. */
+static int redis_sweep(zend_execute_data *e)
+{
+    zend_string *name = e->func->common.function_name;
+    if (e->func->type == ZEND_USER_FUNCTION && ZEND_CALL_NUM_ARGS(e)) {
+        zval *arg = ZEND_CALL_ARG(e, 1);
+        if (zend_string_equals_literal(name, "executeCommand") && Z_TYPE_P(arg) == IS_OBJECT) {
+            zend_string *ce = Z_OBJCE_P(arg)->name;
+            return zend_string_equals_literal(ce, "Predis\\Command\\Redis\\FLUSHALL") ||
+                   zend_string_equals_literal(ce, "Predis\\Command\\Redis\\FLUSHDB") ||
+                   zend_string_equals_literal(ce, "Predis\\Command\\Redis\\KEYS");
+        }
+        if (zend_string_equals_literal(name, "command") && Z_TYPE_P(arg) == IS_STRING)
+            name = Z_STR_P(arg);
+    }
+    return zend_string_equals_literal_ci(name, "flushall") || zend_string_equals_literal_ci(name, "flushdb") ||
+           zend_string_equals_literal_ci(name, "keys");
+}
+
+/* The outermost call of a boundary, before it is counted. */
+void evidence_boundary(int g, zend_execute_data *e)
+{
+    struct evidence *ev = &probe_evidence;
+    if (!probe_case.time.calls[g]) {
+        char *site = boundary_sites[g - FIRST_BOUNDARY];
+        *site = 0;
+        first_site(e, site, SITE_SIZE);
+    }
+    if (g == Redis)
+        ev->redis_sweeps += redis_sweep(e);
+    if (g == OutboundHttp) {
+        if (zend_string_equals_literal(e->func->common.function_name, "curl_multi_exec"))
+            ev->http.multi = 1;
+        /* The next attempt confirms that the preceding back-off was a retry. */
+        ev->http.retry_sleep += ev->http.pending_sleep;
+        ev->http.retry_sleeps += ev->http.pending_sleeps;
+        ev->http.pending_sleep = ev->http.pending_sleeps = 0;
+    }
+}
+
+const char *evidence_boundary_site(int g)
+{
+    return boundary_sites[g - FIRST_BOUNDARY];
+}
+
+/* Sleep wrappers and locks also live in vendor code, so only an HTTP client
+ * on the stack makes a sleep back-off. The walk is bounded and runs only for
+ * sleeps that already follow a transport call. */
+static int http_client_frame(zend_execute_data *e)
+{
+    static const char *const clients[] = {"GuzzleHttp\\", "Symfony\\Component\\HttpClient\\", "Aws\\",
+                                          "Illuminate\\Http\\Client\\"};
+    for (int n = 0; e && n < 32; e = e->prev_execute_data, ++n) {
+        zend_class_entry *ce = e->func ? e->func->common.scope : NULL;
+        for (size_t i = 0; ce && i < sizeof clients / sizeof *clients; ++i)
+            if (!strncmp(ZSTR_VAL(ce->name), clients[i], strlen(clients[i])))
+                return 1;
+    }
+    return 0;
+}
+
+static void sleep_begin(zend_execute_data *e)
+{
+    struct evidence *ev = &probe_evidence;
+    first_site(e, ev->sleep.site, sizeof ev->sleep.site);
+    int64_t ops = probe_case.time.calls[Execute] + probe_case.time.calls[Direct];
+    if (probe_case.time.calls[Sleep] && ops != ev->sleep.sql_at_last)
+        ev->sleep.sql_between = 1;
+    ev->sleep.sql_at_last = ops;
+}
+
+/* A test sleeping between two requests is deliberate. An HTTP client
+ * backing off between transport calls is a retry candidate until the next
+ * attempt starts; a final back-off before giving up does not count. */
+static void sleep_end(zend_execute_data *e, ns elapsed)
+{
+    struct evidence *ev = &probe_evidence;
+    if (elapsed > ev->sleep.max)
+        ev->sleep.max = elapsed;
+    for (int b = 0; b < BOUNDARIES; ++b)
+        if (ACTIVE(FIRST_BOUNDARY + b))
+            ev->boundary_sleep[b] += elapsed;
+    if (probe_case.time.calls[OutboundHttp] && !ACTIVE(OutboundHttp) && elapsed >= RETRY_SLEEP_NS &&
+        http_client_frame(e)) {
+        ev->http.pending_sleep += elapsed;
+        ++ev->http.pending_sleeps;
+    }
+}
+
+/* Fixture work while a scenario is being built, before the body runs. */
+static void setup_work(int g)
+{
+    struct evidence *ev = &probe_evidence;
+    if (g == Direct || g == Execute)
+        ev->setup.ops++;
+    if (g == Flush)
+        ev->setup.flushes++;
+    if (g == FactoryItem || (g == Foundry && !ACTIVE(Foundry)))
+        ev->setup.builds++;
+    if ((g == Alice || g == DataFixtures || g == FixtureConvention) && !ACTIVE(g))
+        ev->setup.loads++;
+}
+
+/* A frame opens. Returns its group: a savepoint sent as a query is a Transaction. */
+int evidence_enter(int g, zend_execute_data *e, struct case_frame *f)
+{
+    struct evidence *ev = &probe_evidence;
+    if (g == Scan && !ACTIVE(Scan)) {
+        probe_scans.visits = probe_scans.repeated = 0;
+        probe_scans.base = probe_case.time.exclusive[Managed];
+        probe_scans.epoch++;
+    }
+    f->destructive = 0;
+    if (g == Direct || g == Prepare || g == Execute)
+        g = sql_begin(g, e, f);
+    if (building_scenario())
+        setup_work(g);
+    switch (g) {
+        case Request:
+            if (!ACTIVE(Request)) {
+                ++ev->reads.request_id;
+                memset(&ev->reads.request, 0, sizeof ev->reads.request);
+            }
+            break;
+        case LazyLoad:
+        case DoctrineLazyLoad:
+            first_site(e, ev->lazy.site, sizeof ev->lazy.site);
+            break;
+        case Factory:
+        case Foundry:
+            f->factory = factory_begin(g, e);
+            break;
+        case Sleep:
+            sleep_begin(e);
+            break;
+        case Spawn:
+        case Wait:
+        case Poll:
+            first_site(e, ev->process.site, sizeof ev->process.site);
+            break;
+    }
+    return g;
+}
+
+/* Time passes in the innermost open frame. */
+void evidence_tick(int g, ns d)
+{
+    if (is_pdo(g)) {
+        if (factory_work())
+            probe_evidence.factory.pdo += d;
+        else {
+            struct reads *r = app_scope();
+            if (r)
+                r->pdo += d;
+        }
+    }
+    if (building_scenario())
+        probe_evidence.setup.scenario += d;
+}
+
+/* A frame closes, after its group's inclusive time is settled. */
+void evidence_leave(const struct case_frame *f, zend_execute_data *e, ns elapsed)
+{
+    struct evidence *ev = &probe_evidence;
+    int g = f->group;
+    if (g == Prepare || g == Direct || g == Execute || g == Transaction)
+        sql_end(f, e);
+    if (g == Sleep)
+        sleep_end(e, elapsed);
+    /* Multi-cURL waits between exec calls. Keep the existing Poll layer intact. */
+    if (g == Poll && ev->http.multi && !ACTIVE(OutboundHttp) &&
+        zend_string_equals_literal(e->func->common.function_name, "curl_multi_select"))
+        ev->http.multi_wait += elapsed;
+    if ((g == LazyLoad || g == DoctrineLazyLoad) && !ACTIVE(LazyLoad) && !ACTIVE(DoctrineLazyLoad))
+        ev->lazy.time += elapsed;
+    if ((g == Factory || g == Foundry) && f->factory >= 0)
+        factory_end(f->factory, elapsed);
+    /* Do not pool unrelated HTTP calls or charge them to the winning request. */
+    if (g == Request && !ACTIVE(Request) && ev->reads.request.peak >= REPEATED_READS &&
+        ev->reads.request.pdo > ev->reads.worst_request.pdo)
+        ev->reads.worst_request = ev->reads.request;
+    if (g == Scan && !ACTIVE(Scan)) {
+        struct scans *s = &probe_scans;
+        if (s->count >= MAX_SCANS)
+            probe_case.clipped = 1;
+        else {
+            s->runs[s->count].visits = s->visits;
+            s->runs[s->count].repeated = s->repeated;
+            s->runs[s->count++].self = probe_case.time.exclusive[Managed] - s->base;
+        }
+    }
+}
+
+/* computeChangeSet: an entity visited by a flush's scan, or an insert or
+ * recompute outside it. Entities repeat when the previous scan saw them. */
+int evidence_scan_visit(zend_execute_data *e)
+{
+    struct scans *s = &probe_scans;
+    zend_execute_data *p = e->prev_execute_data;
+    if (!ACTIVE(Scan) || !p || !p->func || !p->func->common.function_name ||
+        !zend_string_equals_literal(p->func->common.function_name, "computeChangeSets"))
+        return ACTIVE(Scan) ? Insert : Recompute;
+    s->visits++;
+    if (ZEND_CALL_NUM_ARGS(e) >= 2 && Z_TYPE_P(ZEND_CALL_ARG(e, 2)) == IS_OBJECT) {
+        zend_object *o = Z_OBJ_P(ZEND_CALL_ARG(e, 2));
+        unsigned h = o->handle;
+        if (h < MAX_HANDLES) {
+            if (s->seen[h].epoch == s->epoch - 1 && s->seen[h].address == (uintptr_t)o)
+                s->repeated++;
+            s->seen[h].epoch = s->epoch;
+            s->seen[h].address = (uintptr_t)o;
+        } else
+            probe_case.clipped = 1;
+    } else
+        probe_case.clipped = 1;
+    return Managed;
+}
+
+/* Classify only the algorithm token, never inspect plaintext, salt or options. */
+int evidence_hashing_group(zend_execute_data *e)
+{
+    int factory = factory_work();
+    int group = factory ? FactoryHash : PasswordHash;
+    if (ZEND_CALL_NUM_ARGS(e) >= 2) {
+        zval *algo = ZEND_CALL_ARG(e, 2);
+        if (Z_TYPE_P(algo) == IS_STRING) {
+            if (zend_string_equals_literal(Z_STR_P(algo), "2y"))
+                group = factory ? FactoryBcrypt : Bcrypt;
+            else if (zend_string_equals_literal(Z_STR_P(algo), "argon2i") ||
+                     zend_string_equals_literal(Z_STR_P(algo), "argon2id"))
+                group = factory ? FactoryArgon : Argon;
+        }
+    }
+    first_site(e, factory ? probe_evidence.hashing.factory_site : probe_evidence.hashing.site, SITE_SIZE);
+    return group;
+}

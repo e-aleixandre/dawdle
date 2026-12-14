@@ -1,0 +1,260 @@
+/* Internal interface of the case profiler: groups, per-case state and the
+ * entry points shared by the hooks, the accounting and the trace records. */
+#ifndef DAWDLE_PROBE_H
+#define DAWDLE_PROBE_H
+
+#include "php.h"
+#include "Zend/zend_observer.h"
+#include <stdint.h>
+
+/* PHP loads modules with RTLD_GLOBAL: never interpose on another module's symbols. */
+#pragma GCC visibility push(hidden)
+
+typedef int64_t ns;
+
+/* Every observed kind of work. Names are the trace's event names. The PDO
+ * groups (Prepare..Transaction) and the boundary groups (OutboundHttp..
+ * FilesystemScan) are ranges, so their order is checked below. */
+/* clang-format off */
+#define GROUPS(X) X(Case) X(Setup) X(Body) X(Teardown) X(Scan) X(Insert) \
+    X(Managed) X(Recompute) X(Write) X(Flush) X(Clear) X(Read) \
+    X(Hydrate) X(Metadata) X(DBAL) X(Prepare) X(Execute) X(Direct) \
+    X(Connect) X(Fetch) X(Transaction) X(Kernel) X(InitContainer) X(Container) \
+    X(Compile) X(Request) X(Foundry) X(Alice) X(DataFixtures) X(FixtureConvention) \
+    X(Sleep) X(Poll) X(Spawn) X(Wait) X(GC) X(AppRefresh) \
+    X(AppBootstrap) X(AppBoot) X(LazyRefresh) X(RefreshDatabase) X(DatabaseMigrations) X(DatabaseTransactions) \
+    X(MigrateFresh) X(Migrate) X(Rollback) X(Connection) X(EloquentModel) X(EloquentBuilder) \
+    X(LazyLoad) X(Factory) X(FactoryItem) X(LaravelHash) X(Bcrypt) X(Argon) \
+    X(PasswordHash) X(PasswordVerify) X(FactoryBcrypt) X(FactoryArgon) X(FactoryHash) X(MockCreate) \
+    X(MockExpect) X(MockVerify) X(MockCheck) X(ProphecyCreate) X(ProphecyExpect) X(ProphecyVerify) \
+    X(Faker) X(CakeTable) X(CakeQuery) X(CakeConnection) X(CakeFixture) X(Hasher) \
+    X(Twig) X(Validator) X(Serializer) X(Messenger) X(Autoload) X(DoctrineLazyLoad) \
+    X(SymfonyProfiler) X(DoctrineDebug) X(DoctrineLogger) X(LaravelQueryLog) X(QueryEvent) X(DatabaseTruncation) \
+    X(HttpClient) X(OutboundHttp) X(Redis) X(CryptoKdf) X(Mailer) X(Blade) X(Bus) X(FilesystemScan) X(Other)
+/* clang-format on */
+#define GROUP_ID(x) x,
+enum group { GROUPS(GROUP_ID) GROUP_COUNT };
+#undef GROUP_ID
+
+#define FIRST_PDO Prepare
+#define LAST_PDO Transaction
+#define FIRST_BOUNDARY OutboundHttp
+#define LAST_BOUNDARY FilesystemScan
+#define BOUNDARIES (LAST_BOUNDARY - FIRST_BOUNDARY + 1)
+_Static_assert(Execute == FIRST_PDO + 1 && Direct == FIRST_PDO + 2 && Connect == FIRST_PDO + 3 &&
+                   Fetch == FIRST_PDO + 4 && LAST_PDO == FIRST_PDO + 5,
+               "PDO groups must stay contiguous");
+_Static_assert(Redis == FIRST_BOUNDARY + 1 && CryptoKdf == FIRST_BOUNDARY + 2 && Mailer == FIRST_BOUNDARY + 3 &&
+                   Blade == FIRST_BOUNDARY + 4 && Bus == FIRST_BOUNDARY + 5 && LAST_BOUNDARY == FIRST_BOUNDARY + 6,
+               "Boundary groups must stay contiguous");
+
+extern const char *const group_names[GROUP_COUNT];
+
+#define MAX_DEPTH 2048
+#define OUTSIDE_DEPTH 256
+#define MAX_SCANS 32768
+#define MAX_HANDLES (1u << 18)
+/* Distinct statements tracked per case. Twice as many slots keep the table
+ * at most half full, so every lookup ends quickly at a free slot. */
+#define MAX_SQL_TEMPLATES 4096
+#define SQL_SLOTS (2 * MAX_SQL_TEMPLATES)
+#define MAX_FACTORIES 64
+#define REPEATED_READS 5
+#define STALL_NS 250000000
+/* Multi-cURL clients sleep up to 500 us when curl_multi_select fails. Longer
+ * library sleeps between transport calls are back-off, not pump waits. */
+#define RETRY_SLEEP_NS 1000000
+#define SITE_SIZE 1024
+
+static inline int is_pdo(int g)
+{
+    return g >= FIRST_PDO && g <= LAST_PDO;
+}
+
+/* A boundary counts and locates only its outermost call. */
+static inline int is_boundary(int g)
+{
+    return g >= FIRST_BOUNDARY && g <= LAST_BOUNDARY;
+}
+
+/* Calls, exclusive and inclusive time per group. Calls stay ns-wide like the trace fields. */
+struct accounts {
+    unsigned active[GROUP_COUNT];
+    ns calls[GROUP_COUNT], exclusive[GROUP_COUNT], inclusive[GROUP_COUNT];
+};
+
+struct case_frame {
+    zend_execute_data *frame;
+    int group;
+    int factory;     /* Factory/Foundry: slot in probe_factories, -1 when not a logical build. */
+    int destructive; /* A schema reset statement, charged to reset_pdo. */
+    ns start, self;  /* self: exclusive time, kept for PDO frames. */
+};
+
+/* The TestCase::run invocation being timed. */
+struct test_case {
+    int running;
+    const char *invalid; /* Reason for excluding this case, never the suite. */
+    int clipped;         /* A bounded table overflowed: some counts are lower bounds. */
+    unsigned depth;
+    struct case_frame stack[MAX_DEPTH];
+    struct accounts time;
+    ns start, prior, in_setup, in_http;
+    char file[1024], label[512], method[256];
+};
+
+/* Repeated SELECTs within one scope: the body, or one HTTP request. */
+struct reads {
+    unsigned ops, peak, slot;
+    ns pdo;
+    char site[SITE_SIZE];
+};
+
+/* In-process equality tags of SQL templates. Never SQL text or exported hashes. */
+struct sql_table {
+    uint32_t generation; /* Slots of an older generation are free. */
+    unsigned calls, distinct, repeats, peak;
+    struct {
+        uint64_t hash;
+        uint32_t count, factory_count, generation, body_reads, request_reads, request_id;
+    } slots[SQL_SLOTS];
+};
+
+/* Doctrine change-set scans: visits per scan and entities seen in the previous one. */
+struct scans {
+    unsigned count, visits, repeated;
+    uint32_t epoch;
+    ns base;
+    struct {
+        uint32_t visits, repeated;
+        ns self;
+    } runs[MAX_SCANS];
+    struct {
+        uint32_t epoch;
+        uintptr_t address;
+    } seen[MAX_HANDLES];
+};
+
+struct factory_class {
+    zend_class_entry *ce;
+    unsigned top, nested, active;
+    ns inclusive;
+};
+
+/* What a case collects beyond its group times, cleared when it begins. */
+struct evidence {
+    int pest;
+    struct {
+        size_t start, peak_start;
+        uint64_t collected;
+    } memory;
+    struct {
+        ns max;
+        int64_t sql_at_last;
+        unsigned sql_between;
+        char site[SITE_SIZE];
+    } sleep;
+    struct {
+        unsigned commands;
+        char site[SITE_SIZE];
+    } process;
+    struct {
+        unsigned ddl, truncates, stalls;
+        ns reset_pdo, max_op, stalled;
+        char reset_site[SITE_SIZE], stall_site[SITE_SIZE];
+    } sql;
+    struct {
+        unsigned ops, flushes, builds, loads;
+        ns scenario;
+    } setup;
+    struct {
+        unsigned ops, peak, select_peak;
+        ns pdo;
+        unsigned classes, top, nested, depth, max_depth, cascade;
+        ns inclusive, cascade_ns;
+    } factory;
+    struct {
+        char site[SITE_SIZE], factory_site[SITE_SIZE];
+    } hashing;
+    struct {
+        unsigned request_id;
+        struct reads body, request, worst_request;
+    } reads;
+    struct {
+        ns time;
+        char site[SITE_SIZE];
+    } lazy;
+    ns boundary_sleep[BOUNDARIES];
+    unsigned redis_sweeps;
+    struct {
+        int multi;
+        ns multi_wait;
+        unsigned retry_sleeps, pending_sleeps;
+        ns retry_sleep, pending_sleep;
+    } http;
+};
+
+/* Work observed in one process outside TestCase::run: bootstrap, class-level
+ * hooks between cases and shutdown. Written once, before the footer. */
+struct outside {
+    struct {
+        zend_execute_data *frame;
+        int group;
+        ns start;
+    } stack[OUTSIDE_DEPTH];
+    unsigned depth, commands;
+    int seen_case;
+    struct accounts time;
+    ns prior, wall, before_first, last_end, max_wait;
+    char wait_site[SITE_SIZE], pending_site[SITE_SIZE];
+};
+
+extern struct test_case probe_case;
+extern struct outside probe_outside;
+extern struct evidence probe_evidence;
+extern struct sql_table probe_sql;
+extern struct scans probe_scans;
+extern struct factory_class probe_factories[MAX_FACTORIES];
+
+/* Accounting (probe.c). */
+void probe_start(void);
+void probe_stop(void);
+/* Close the account of this process at request shutdown. */
+void probe_finish(void);
+/* Observation is on: this process joined the spool and its trace is usable. */
+int probe_observing(void);
+/* A case is being timed and still counts. */
+int probe_timing(void);
+/* The innermost open case frame is e: a conditional begin did open it. */
+int probe_top_frame(zend_execute_data *e);
+void probe_enter(int group, zend_execute_data *e);
+void probe_leave(zend_execute_data *e, zval *value);
+void probe_run(zend_execute_data *e);
+void probe_park_case(void);
+void probe_count_command(void);
+
+/* Evidence (evidence.c), called by the accounting for each case frame. */
+void evidence_reset(void);
+int evidence_enter(int group, zend_execute_data *e, struct case_frame *f);
+void evidence_boundary(int group, zend_execute_data *e);
+void evidence_tick(int group, ns elapsed);
+void evidence_leave(const struct case_frame *f, zend_execute_data *e, ns elapsed);
+int evidence_scan_visit(zend_execute_data *e);
+int evidence_hashing_group(zend_execute_data *e);
+const char *evidence_boundary_site(int group);
+void first_site(zend_execute_data *e, char *site, size_t size);
+zval *declared_property(zend_execute_data *e, const char *name);
+
+/* Trace records (records.c). */
+void record_case(ns elapsed);
+void record_exclusion(const char *reason);
+void record_outside(ns now);
+void record_footer(void);
+
+/* Observer registration (hooks.c). */
+void hooks_index(void);
+zend_observer_fcall_handlers hooks_for(zend_execute_data *e);
+
+#pragma GCC visibility pop
+
+#endif

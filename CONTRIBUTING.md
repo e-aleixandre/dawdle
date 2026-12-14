@@ -17,7 +17,7 @@ php bench/verify.php
 ## Adding an observation
 
 1. Start with a real integration test and a negative control. Show which calls should count and which similarly named helpers must not. Include sensitive canaries if adding metadata.
-2. In `ext/dawdle.c`, match a specific function and declaring scope. Zend caches matches: put per-invocation checks in callbacks. Avoid invoking user code, exporting argument values or retaining object references. Bound per-case state and reset it at each case boundary.
+2. In `ext/hooks.c`, add a rule for a specific function and declaring scope. Zend caches matches: put per-invocation checks in callbacks, and per-case evidence in `ext/evidence.c`. Avoid invoking user code, exporting argument values or retaining object references. Bound per-case state and reset it at each case boundary.
 3. Assign the event to exactly one exclusive layer in `src/report.php`. Keep inclusive events separate. Define a useful signal only if the observation supports one; document units, thresholds and limits in [the JSON contract](docs/report.md).
 4. Extend `tests/integration/check.php` to assert expected counts, balanced time and privacy. Exercise affected PHP versions with `-Wall -Wextra -Werror` and both compilers if possible. Check overhead using [the benchmark method](https://github.com/e-aleixandre/dawdle/blob/main/bench/README.md).
 

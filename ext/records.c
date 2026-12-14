@@ -1,0 +1,210 @@
+/* Trace records: the private line format the analyzer (src/report.php,
+ * readTrace) parses by position. Change both sides together. */
+#ifdef HAVE_CONFIG_H
+#include "config.h"
+#endif
+#include "probe.h"
+#include "trace.h"
+#include "Zend/zend_alloc.h"
+
+static void reads_row(const char *scope, const struct reads *r)
+{
+    if (r->peak < REPEATED_READS)
+        return;
+    trace_tag('R');
+    trace_text(scope);
+    trace_number(r->peak);
+    trace_number(r->ops);
+    trace_number((uint64_t)r->pdo);
+    trace_text(r->site);
+    trace_end_line();
+}
+
+static void measurement_rows(void)
+{
+    const struct evidence *ev = &probe_evidence;
+    trace_tag('M');
+    trace_number(ev->memory.start);
+    trace_number(zend_memory_usage(0));
+    trace_number(ev->memory.peak_start);
+    trace_number(zend_memory_peak_usage(0));
+    trace_number(ev->memory.collected);
+    trace_number((uint64_t)ev->sleep.max);
+    trace_number(ev->sleep.sql_between);
+    trace_number(ev->process.commands);
+    trace_text(ev->process.site);
+    trace_end_line();
+    if (ev->setup.ops || ev->setup.flushes || ev->setup.builds || ev->setup.loads) {
+        trace_tag('A');
+        trace_number(ev->setup.ops);
+        trace_number(ev->setup.flushes);
+        trace_number(ev->setup.builds);
+        trace_number(ev->setup.loads);
+        trace_number((uint64_t)ev->setup.scenario);
+        trace_end_line();
+    }
+    if (ev->sql.max_op || ev->sql.ddl || ev->sql.truncates) {
+        trace_tag('D');
+        trace_number((uint64_t)ev->sql.max_op);
+        trace_number(ev->sql.stalls);
+        trace_number((uint64_t)ev->sql.stalled);
+        trace_number(ev->sql.ddl);
+        trace_number(ev->sql.truncates);
+        trace_number((uint64_t)ev->sql.reset_pdo);
+        trace_text(ev->sql.stall_site);
+        trace_text(ev->sql.reset_site);
+        trace_end_line();
+    }
+}
+
+static void profile_rows(void)
+{
+    const struct evidence *ev = &probe_evidence;
+    reads_row("request", &ev->reads.worst_request);
+    reads_row("body", &ev->reads.body);
+    if (ev->lazy.time) {
+        trace_tag('L');
+        trace_number((uint64_t)ev->lazy.time);
+        trace_text(ev->lazy.site);
+        trace_end_line();
+    }
+    if (!ev->factory.top)
+        return;
+    trace_tag('F');
+    trace_number(ev->factory.top);
+    trace_number(ev->factory.nested);
+    trace_number(ev->factory.max_depth);
+    trace_number((uint64_t)ev->factory.inclusive);
+    trace_number((uint64_t)ev->factory.cascade_ns);
+    trace_end_line();
+    /* Per-class rows only explain a cascade, and only when complete. */
+    for (unsigned i = 0; !probe_case.clipped && ev->factory.nested && i < ev->factory.classes; ++i) {
+        const struct factory_class *c = &probe_factories[i];
+        trace_tag('C');
+        trace_text(c->ce ? ZSTR_VAL(c->ce->name) : "<anonymous>");
+        trace_number(c->top);
+        trace_number(c->nested);
+        trace_number((uint64_t)c->inclusive);
+        trace_end_line();
+    }
+}
+
+static void group_row(int g, const struct accounts *a)
+{
+    trace_tag('G');
+    trace_text(group_names[g]);
+    trace_number((uint64_t)a->calls[g]);
+    trace_number((uint64_t)a->exclusive[g]);
+    trace_number((uint64_t)a->inclusive[g]);
+}
+
+/* Boundary groups carry their first caller, nested sleep and own evidence. */
+static void boundary_fields(int g)
+{
+    const struct evidence *ev = &probe_evidence;
+    trace_text(evidence_boundary_site(g));
+    trace_number((uint64_t)ev->boundary_sleep[g - FIRST_BOUNDARY]);
+    if (g == Redis)
+        trace_number(ev->redis_sweeps);
+    if (g == OutboundHttp) {
+        trace_number((uint64_t)ev->http.multi_wait);
+        trace_number(ev->http.retry_sleeps);
+        trace_number((uint64_t)ev->http.retry_sleep);
+    }
+}
+
+void record_case(ns elapsed)
+{
+    if (!trace_owned())
+        return;
+    const struct test_case *c = &probe_case;
+    const struct evidence *ev = &probe_evidence;
+    trace_tag('T');
+    trace_number((uint64_t)elapsed);
+    trace_number((uint64_t)c->clipped);
+    trace_number(probe_sql.calls);
+    trace_number(probe_sql.repeats);
+    trace_number(probe_sql.peak);
+    trace_number((uint64_t)c->in_setup);
+    trace_number((uint64_t)c->in_http);
+    trace_text(c->file);
+    trace_text(c->label);
+    trace_text(c->method);
+    trace_text(ev->sleep.site);
+    trace_end_line();
+    trace_tag('X');
+    trace_number((uint64_t)ev->pest);
+    trace_number(ev->factory.ops);
+    trace_number(ev->factory.peak);
+    trace_number(ev->factory.select_peak);
+    trace_number((uint64_t)ev->factory.pdo);
+    trace_text(ev->hashing.site);
+    trace_text(ev->hashing.factory_site);
+    trace_end_line();
+    measurement_rows();
+    profile_rows();
+    for (int g = 0; g < GROUP_COUNT; g++) {
+        if (!c->time.calls[g] && !c->time.exclusive[g])
+            continue;
+        group_row(g, &c->time);
+        if (is_boundary(g))
+            boundary_fields(g);
+        trace_end_line();
+    }
+    for (unsigned i = 0; i < probe_scans.count; i++) {
+        trace_tag('S');
+        trace_number(probe_scans.runs[i].visits);
+        trace_number(probe_scans.runs[i].repeated);
+        trace_number((uint64_t)probe_scans.runs[i].self);
+        trace_end_line();
+    }
+    trace_tag('.');
+    trace_end_line();
+    trace_flush();
+}
+
+void record_exclusion(const char *reason)
+{
+    if (!trace_owned())
+        return;
+    trace_tag('I');
+    trace_text(reason);
+    trace_text(probe_case.file);
+    trace_text(probe_case.method);
+    trace_end_line();
+    trace_flush();
+}
+
+void record_outside(ns now)
+{
+    if (!trace_owned())
+        return;
+    const struct outside *o = &probe_outside;
+    trace_tag('O');
+    trace_number((uint64_t)o->wall);
+    trace_number((uint64_t)o->before_first);
+    trace_number((uint64_t)(o->seen_case ? now - o->last_end : 0));
+    trace_number(o->commands);
+    trace_number((uint64_t)o->max_wait);
+    trace_text(o->wait_site);
+    trace_end_line();
+    for (int g = 0; g < GROUP_COUNT; g++) {
+        if (o->time.calls[g] || o->time.exclusive[g]) {
+            group_row(g, &o->time);
+            trace_end_line();
+        }
+    }
+    trace_tag('.');
+    trace_end_line();
+}
+
+void record_footer(void)
+{
+    if (!trace_owned())
+        return;
+    trace_tag('E');
+    trace_tag('N');
+    trace_tag('D');
+    trace_end_line();
+    trace_flush();
+}

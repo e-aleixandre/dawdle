@@ -41,13 +41,15 @@ else
 fi
 
 version=0.2.0
+# Every module source and header the build compiles.
+module='ext/config.m4 ext/dawdle.c ext/evidence.c ext/hooks.c ext/php_dawdle.h ext/probe.c ext/probe.h ext/records.c ext/trace.c ext/trace.h'
 mkdir "$tmp/dist" "$tmp/home dir" "$tmp/composer-home" "$tmp/composer-cache"
 zip="$tmp/dist/dawdle-$version.zip"
 git archive --format=zip -o "$zip" "$treeish"
 
 # .gitattributes export-ignore must be applied; shipped files must be present.
 listing=$(unzip -Z1 "$zip")
-for f in bin/dawdle composer.json src/cli.php src/build.php ext/config.m4 ext/dawdle.c ext/php_dawdle.h LICENSE README.md; do
+for f in bin/dawdle composer.json src/cli.php src/build.php $module LICENSE README.md; do
     printf '%s\n' "$listing" | grep -Fxq "$f" || fail "dist zip lacks $f"
 done
 if printf '%s\n' "$listing" | grep -Eq '^(tests|bench|\.github|\.gitattributes|\.gitignore)(/|$)'; then
@@ -82,7 +84,7 @@ test -d "$pkg" || fail 'package not installed'
 test -z "$(find vendor -type l ! -path 'vendor/bin/*' ! -path 'vendor/composer/*')" || fail 'installed tree contains symlinks'
 test -x "$pkg/bin/dawdle" || fail 'installed bin/dawdle is not executable'
 test -x vendor/bin/dawdle || fail 'vendor/bin/dawdle is not executable'
-for f in ext/config.m4 ext/dawdle.c ext/php_dawdle.h src/cli.php; do
+for f in $module src/cli.php; do
     test -f "$pkg/$f" || fail "installed package lacks $f"
 done
 for p in tests bench .github .gitattributes; do

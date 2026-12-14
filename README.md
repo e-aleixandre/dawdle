@@ -31,7 +31,7 @@ vendor/bin/dawdle php artisan test --filter Checkout
 vendor/bin/dawdle --format=json php artisan test tests/Feature
 ```
 
-On the first profiling run, Dawdle compiles [one C file](ext/dawdle.c) locally and checks that PHP can load it. The private cache is `$XDG_CACHE_HOME/dawdle` if set, otherwise `~/.cache/dawdle` on Linux or `~/Library/Caches/dawdle` on macOS. No permanent PHP configuration or precompiled module downloads.
+On the first profiling run, Dawdle compiles [its small C module](ext/) locally and checks that PHP can load it. The private cache is `$XDG_CACHE_HOME/dawdle` if set, otherwise `~/.cache/dawdle` on Linux or `~/Library/Caches/dawdle` on macOS. No permanent PHP configuration or precompiled module downloads.
 
 Profiling requires `cc` and `php-config` matching the CLI. If they're missing:
 
