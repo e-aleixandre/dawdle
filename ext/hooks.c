@@ -195,6 +195,7 @@ static const struct {
 static const struct rule methods[] = {
     /* PHPUnit */
     {"PHPUnit\\Framework\\SeparateProcessTestRunner", "run", 0, ISOLATION_PARENT},
+    {"PHPUnit\\Framework\\TestRunner\\SeparateProcessTestRunner", "run", 0, ISOLATION_PARENT}, /* PHPUnit 13 */
     {"PHPUnit\\Framework\\TestRunner", "runInSeparateProcess", 0, ISOLATION_PARENT},
     {"PHPUnit\\Util\\PHP\\AbstractPhpProcess", "runTestJob", 0, ISOLATION_PARENT},
     {"PHPUnit\\Framework\\TestCase", "run", 0, RUN},
