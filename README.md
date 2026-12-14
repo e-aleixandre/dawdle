@@ -24,7 +24,7 @@ vendor/bin/dawdle vendor/bin/phpunit --filter Checkout
 vendor/bin/dawdle vendor/bin/pest tests/Feature
 ```
 
-**New in v0.2.0:** parallel runners, `php artisan test`, [`dawdle merge`](docs/merge.md), native ARM64 CI coverage, [application read and factory diagnostics](docs/report.md#kinds) and [`dawdle diff`](docs/diff.md).
+**New in v0.3.0:** the [`dawdle/2` report](docs/report.md) with findings aggregated over the whole suite, and reports that survive a CI timeout, the OOM killer or Ctrl-C. Parallel runners, `php artisan test`, [`dawdle merge`](docs/merge.md) and [`dawdle diff`](docs/diff.md) arrived in v0.2.0.
 
 ```sh
 vendor/bin/dawdle php artisan test --filter Checkout

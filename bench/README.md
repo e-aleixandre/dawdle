@@ -1,6 +1,6 @@
 # What does Dawdle cost?
 
-A profiler changes timing. This is a local comparison of the same suites run with plain PHP and under Dawdle with the `dawdle/2` report (unreleased, after 0.2.0), not a performance guarantee.
+A profiler changes timing. This is a local comparison of the same suites run with plain PHP and under Dawdle 0.3.0 and its `dawdle/2` report, not a performance guarantee.
 
 - [results.csv](results.csv): all 108 timed invocations (54 plain, 54 Dawdle) of the measured build.
 - [parity.json](parity.json): the invariant counters expected for each workload (case counts, SQL operations, clipped cases, event call counts, JUnit manifest and per-file digests).

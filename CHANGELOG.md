@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased]
+## [0.3.0] - 2026-12-14
 
 - **Breaking: `dawdle/2` replaces `dawdle/1`.** The report has two levels: where the time went (`totals`, layers, `files`, `outside`, plus a new top-level `frameworks`) and what to investigate (`findings`, replacing `signals`). `merge` and `diff` read `dawdle/2` only; `diff` writes `dawdle-diff/2`.
 - Findings are aggregated over the whole suite by kind and location, weighed by the exposure of every contributing case with no per-case threshold, with `cases`, `files`, up to three `examples`, `framework` and `advice`. `--min-ms` is now the minimum suite-wide exposure of a finding. A `repeated_reads` finding with 10 or more identical SELECTs is always reported.
@@ -55,3 +55,6 @@
 - Rank slow tests and attribute time to framework setup, database work, fixtures, hashing, sleeps and other selected operations.
 - Export the `dawdle/1` JSON report, including runner time, per-file totals, bounded findings and explicitly excluded cases.
 - Choose the PHP binary and build a checked module in a private cache, without global PHP configuration.
+
+[0.3.0]: https://github.com/e-aleixandre/dawdle/compare/v0.2.0...v0.3.0
+[0.2.0]: https://github.com/e-aleixandre/dawdle/compare/v0.1.0...v0.2.0
