@@ -396,11 +396,10 @@ static int redis_sweep(zend_execute_data *e)
 void evidence_boundary(int g, zend_execute_data *e)
 {
     struct evidence *ev = &probe_evidence;
-    if (!probe_case.time.calls[g]) {
-        struct site *site = &boundary_sites[g - FIRST_BOUNDARY];
+    struct site *site = &boundary_sites[g - FIRST_BOUNDARY];
+    if (!probe_case.time.calls[g])
         *site = (struct site){0};
-        first_site(e, site);
-    }
+    first_site(e, site);
     if (g == Redis)
         ev->redis_sweeps += redis_sweep(e);
     if (g == OutboundHttp) {

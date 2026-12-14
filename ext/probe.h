@@ -105,7 +105,8 @@ struct test_case {
 };
 
 /* Where a call came from: the nearest application caller (file:line) and the
- * Composer packages it went through to get there, innermost first. Set once. */
+ * Composer packages it went through to get there, innermost first. Fixed once
+ * the application caller is known; until then, the last vendor-only call's. */
 struct site {
     char where[SITE_SIZE];
     char packages[PACKAGES_SIZE];

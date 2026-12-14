@@ -207,7 +207,7 @@ One exception: **`repeated_reads` is always reported when one identical SELECT r
 - `site`: `file:line` of the first **application** frame that led to the call, within 64 frames, skipping eval and generated Doctrine proxy paths. It is relative to the working directory. Absent when no application frame is found.
 - `packages`: the Composer packages (`vendor/name`) the call went through between the call and that application frame, innermost first, without repeats. For `Http::get()` in your code, `packages` could be `["guzzlehttp/guzzle", "laravel/framework"]`: the request goes through Guzzle, inside Laravel's client, called from `site`. Only Composer package names are recorded: never vendor paths, files or lines. A vendor directory that is not a Composer name (`vendor/bin/.phpunit`) gives no package. Absent when the call came straight from application code.
 
-The first call of the case supplies `site` and `packages`; it is not necessarily the slowest call. A call made entirely inside vendor code keeps its packages until a later call in the case reaches an application caller; that caller then replaces the vendor-only site.
+The first call of the case that reaches an application caller supplies `site` and `packages`; it is not necessarily the slowest call. Until one does, the finding keeps the packages of the latest call made entirely inside vendor code, with no `site`.
 
 ### Kinds
 

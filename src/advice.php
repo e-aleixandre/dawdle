@@ -130,8 +130,8 @@ function advice(array $f, array $events): string
             : pick([
                 'laravel' => 'Tests rebuild or truncate tables. RefreshDatabase migrates once per process and rolls back a transaction '
                     . 'after each test; DatabaseMigrations, DatabaseTruncation and schema changes in setUp() redo the work every test.',
-                'symfony' => 'Tests rebuild or truncate tables. With dama/doctrine-test-bundle each test rolls back a transaction '
-                    . "instead, and Foundry's ResetDatabase resets the schema only once.",
+                'symfony' => 'Tests rebuild or truncate tables. With dama/doctrine-test-bundle, each test rolls back a transaction '
+                    . "and Foundry's ResetDatabase resets the schema only once.",
                 'doctrine' => 'Tests rebuild or truncate tables. Create the schema once, then wrap each test in a transaction '
                     . '(beginTransaction() in setUp(), rollBack() in tearDown()) where the code under test allows it.',
                 'generic' => 'Tests rebuild or truncate tables. Roll back a transaction per test instead, where the code under test allows it.',
@@ -170,7 +170,8 @@ function sleepAdvice(array $f): string
 {
     $package = responsiblePackage($f['packages'] ?? []);
     $inside = $package !== null ? " inside $package" : '';
-    $clock = match ($package) {
+    // A clock can only be faked where the sleep itself is called.
+    $clock = match ($f['packages'][0] ?? null) {
         'laravel/framework' => 'laravel',
         'symfony/clock' => 'symfony',
         null => $f['framework'],

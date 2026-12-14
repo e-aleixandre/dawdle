@@ -18,6 +18,13 @@ final class VendorPathTest extends TestCase
         self::assertTrue(true);
     }
 
+    public function testApplicationCallerAfterVendorOnlyCall(): void
+    {
+        Sleeper::deep(80);
+        Sleeper::nap(); // The site of this case.
+        self::assertTrue(true);
+    }
+
     public function testToolWithoutPackage(): void
     {
         dawdle_tool_nap();

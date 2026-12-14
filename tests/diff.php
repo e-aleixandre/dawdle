@@ -287,10 +287,14 @@ try {
     // Fields that advice and summaries read must be there.
     $noPattern = finding('sleep', 20 * $ms, ['site' => 'a.php:1']);
     $noExamples = finding('sleep', 20 * $ms, ['pattern' => 'fixed', 'site' => 'a.php:1'], []);
-    foreach (['without pattern' => $noPattern, 'without examples' => $noExamples] as $name => $bad) {
+    $listPattern = finding('sleep', 20 * $ms, ['pattern' => ['fixed'], 'site' => 'a.php:1']);
+    $listFactory = finding('factory_cascade', 20 * $ms, ['factory' => ['A']]);
+    $textPeak = finding('repeated_reads', 20 * $ms, ['scope' => 'body', 'peak_select_count' => '12']);
+    foreach (['without pattern' => $noPattern, 'without examples' => $noExamples, 'with a list pattern' => $listPattern,
+        'with a list factory' => $listFactory, 'with a text peak' => $textPeak] as $name => $bad) {
         foreach ([[report(), report([], [], null, [$bad])], [report([], [], null, [$bad]), report()]] as [$base, $head]) {
             [$c, $o, $e] = dawdle([write('b.json', $base), write('h.json', $head)]);
-            check($c === 2 && $o === '' && $e !== '', "sleep finding $name is invalid");
+            check($c === 2 && $o === '' && str_contains($e, 'Invalid'), "finding $name is invalid");
         }
     }
 

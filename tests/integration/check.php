@@ -556,7 +556,10 @@ $checks = [
     },
     // Only Composer names are packages: vendor/bin/.tool is not one, and vendor/acme/sleeper is.
     'VendorPathTest' => static function (string $raw, string $name): void {
-        $sleeps = examples(found(validate($name, $raw, 2), 'sleep'));
+        $sleeps = examples(found(validate($name, $raw, 3), 'sleep'));
+        $later = $sleeps['testApplicationCallerAfterVendorOnlyCall']['finding'] ?? [];
+        ensure(($later['site'] ?? '') === "../../integration/$name.php:24" && $later['packages'] === ['acme/sleeper'],
+            "$name: a later application caller replaces a vendor-only site");
         ensure(($sleeps['testPackageBetweenTestAndTool']['finding']['packages'] ?? null) === ['acme/sleeper'], "$name: package missing");
         ensure(!isset($sleeps['testToolWithoutPackage']['finding']['packages']) && siteOf($sleeps['testToolWithoutPackage']['finding'], $name),
             "$name: hidden vendor directory named a package");

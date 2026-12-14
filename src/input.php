@@ -10,6 +10,9 @@ use stdClass;
 
 const ACTIVITY_COUNTERS = ['sql_ops', 'factory_sql_ops', 'sleeps', 'gc_calls', 'kernel_inits'];
 
+/** Location fields that hold a list of names; the others hold one string. */
+const LIST_LOCATIONS = ['packages', 'collectors'];
+
 /** Fields the advice and the summaries read, by finding kind. */
 const FINDING_FIELDS = ['hotspot' => ['layer'], 'sleep' => ['pattern'], 'repeated_reads' => ['scope', 'peak_select_count'],
     'password_hashing' => ['scope'], 'factory_cascade' => ['factory']];
@@ -65,11 +68,15 @@ function validateFindings(stdClass $doc, string $error): void
         if (!$f instanceof stdClass || !is_string($f->kind ?? null) || !is_string($f->framework ?? null)
             || !counter($f->exposed_ns ?? null) || !$f->exposed_ns || !counter($f->files ?? null)
             || (isset($f->top_files) ? !is_array($f->top_files) : !counter($f->cases ?? null) || !($f->examples ?? null))
-            || array_diff(FINDING_FIELDS[$f->kind] ?? [], array_keys((array) $f))) {
+            || array_diff(FINDING_FIELDS[$f->kind] ?? [], array_keys((array) $f))
+            || (isset($f->peak_select_count) && !counter($f->peak_select_count))) {
             throw new RuntimeException("$error findings with kind, weight and examples.");
         }
-        foreach (array_intersect_key((array) $f, array_flip(LOCATION)) as $value) {
-            if (!is_string($value) && !(is_array($value) && $value && array_filter($value, 'is_string') === $value)) {
+        foreach (array_intersect_key((array) $f, array_flip(LOCATION)) as $key => $value) {
+            $valid = in_array($key, LIST_LOCATIONS, true)
+                ? is_array($value) && $value && array_is_list($value) && array_filter($value, 'is_string') === $value
+                : is_string($value);
+            if (!$valid) {
                 throw new RuntimeException("$error finding locations.");
             }
         }
