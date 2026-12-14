@@ -469,7 +469,10 @@ $checks = [
         exact($t, ['Setup' => 2, 'Teardown' => 2, 'Sleep' => 3], $name);
         $byIndex = array_column($r['slowest'], 'method', 'case_index');
         ensure($byIndex[1] === 'testBefore' && $byIndex[3] === 'testAfter', 'valid neighbors preserved');
-        ensure(array_keys(examples(found($r, 'sleep'))) === ['testBefore', 'testAfter'], 'invalid metrics did not leak');
+        // Close exposures can swap places on a loaded host: compare the set.
+        $sleeps = array_keys(examples(found($r, 'sleep')));
+        sort($sleeps);
+        ensure($sleeps === ['testAfter', 'testBefore'], 'invalid metrics did not leak');
     },
 
     // Positive: growing identity map, repeated SQL, sleeps and GC. Negative: the flat dataset adds no growth case.
