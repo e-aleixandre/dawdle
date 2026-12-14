@@ -288,6 +288,22 @@ expect(in_array('foundry', $layerOf($doc), true), 'control: Foundry time without
 $churn = report(sample(['AppRefresh' => [5, 5_000_000]]));
 expect(isset(findings(sample(['AppRefresh' => [5, 5_000_000]]))['kernel_reboot_churn']) && !in_array('laravel_app', $layerOf($churn), true),
     'Laravel reboot churn explains laravel_app');
+// Each S row times the whole scan: 0.6 ms visiting entities, 0.4 ms in the scan's own loop and inserts.
+$flushScans = static function (callable $visits): string {
+    $rows = '';
+    for ($i = 1; $i <= 16; ++$i) {
+        $rows .= sprintf("S\t%d\t%d\t1000000\n", $visits($i), $visits($i - 1));
+    }
+    return sample(['Managed' => [array_sum(array_map($visits, range(1, 16))), 9_600_000], 'Scan' => [16, 4_800_000],
+        'Insert' => [16, 1_600_000]], RUNTIME_ROW . $rows, wall: 17_000_000);
+};
+$doc = report($flushScans(static fn(int $i): int => 20 * $i));
+$growth = found($doc, 'growing_managed_set');
+expect(count($growth) === 1 && $growth[0]['exposed_ns'] === 16_000_000 && !$layerOf($doc),
+    'a growing set explains its whole scans, managed and scan_other');
+$doc = report($flushScans(static fn(int $i): int => $i ? 170 : 0));
+expect(!found($doc, 'growing_managed_set') && in_array('scan_other', $layerOf($doc), true),
+    'control: scan_other without growth is a hotspot');
 echo "OK: kinds explain several layers\n";
 
 // Sleep and HTTP advice names the package to configure, and fakes the framework clock.

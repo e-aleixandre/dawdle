@@ -275,7 +275,7 @@ function metrics(array $case, array $groups, array $scans, array $context): arra
     }
     $visits = array_sum(array_column($scans, 'visits'));
     $clipped = (bool) $case['clipped'];
-    if (!$clipped && ($visits !== ($groups['Managed']['calls'] ?? 0) || array_sum(array_column($scans, 'ns')) !== $layers['managed'])) {
+    if (!$clipped && ($visits !== ($groups['Managed']['calls'] ?? 0) || array_sum(array_column($scans, 'ns')) !== $layers['managed'] + $layers['scan_other'])) {
         throw new \RuntimeException('Unbalanced scan measurements');
     }
     $growth = $clipped ? 0 : growthTime($scans);

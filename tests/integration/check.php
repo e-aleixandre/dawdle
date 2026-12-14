@@ -410,6 +410,9 @@ $checks = [
         $scans = $cascade[0]['nested_scan_ns'];
         ensure(2 * $scans >= $cascade[0]['exposed_ns'] && $scans <= $layers['managed'] + $layers['scan_other']
             && $scans === $r['totals']['factory_profile']['cascade_scan_ns'], 'flush scans inside the builds');
+        // The scan's own loop and inserts grow with the set too: no "no cause found" scan_other beside it.
+        ensure($growth[0]['exposed_ns'] > $layers['managed'] && $growth[0]['exposed_ns'] <= $layers['managed'] + $layers['scan_other']
+            && !found($r, 'hotspot', 'scan_other') && !found($r, 'hotspot', 'managed'), 'the growing set covers its whole scans');
         ensure(str_starts_with($cascade[0]['advice'], 'Most of this time is Doctrine flush scans')
             && str_contains($cascade[0]['advice'], 'flush_after()') && !str_contains($cascade[0]['advice'], 'Story'), 'flush recipe');
     },

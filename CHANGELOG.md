@@ -3,6 +3,7 @@
 ## [Unreleased]
 
 - Analyze traces about 30% faster after the runner exits (about 15 µs less per case): suite totals are folded from the per-file metrics once instead of adding every case twice, and trace numbers are validated one record at a time.
+- `growing_managed_set` and `heavy_identity_map` time the whole flush scan, including the scan's own loop and the inserts it computes (`scan_other`), not only the visited entities, so a growing unit of work no longer leaves a "No specific cause found" `scan_other` hotspot beside it. Rebuild any manually supplied `DAWDLE_SO`.
 
 ## [0.3.0] - 2026-12-14
 

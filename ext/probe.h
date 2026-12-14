@@ -141,7 +141,8 @@ struct sql_table {
     struct sql_slot slots[SQL_SLOTS];
 };
 
-/* Doctrine change-set scans: visits per scan and entities seen in the previous one. */
+/* Doctrine change-set scans: visits per scan, entities seen in the previous one
+ * and the whole time of each outermost scan. */
 struct scans {
     unsigned count, visits, repeated;
     uint32_t epoch;

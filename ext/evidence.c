@@ -613,13 +613,21 @@ static void setup_work(int g)
         ev->setup.loads++;
 }
 
+/* A flush's change-set scan: the scan itself, the entities it visits and the
+ * inserts it computes. Only an open scan accrues time in these groups. */
+static ns scan_time(void)
+{
+    const ns *x = probe_case.time.exclusive;
+    return x[Scan] + x[Managed] + x[Insert];
+}
+
 /* A frame opens. Returns its group: a savepoint sent as a query is a Transaction. */
 int evidence_enter(int g, zend_execute_data *e, struct case_frame *f)
 {
     struct evidence *ev = &probe_evidence;
     if (g == Scan && !ACTIVE(Scan)) {
         probe_scans.visits = probe_scans.repeated = 0;
-        probe_scans.base = probe_case.time.exclusive[Managed];
+        probe_scans.base = scan_time();
         probe_scans.epoch++;
     }
     f->destructive = 0;
@@ -711,7 +719,7 @@ void evidence_leave(const struct case_frame *f, zend_execute_data *e, ns elapsed
         else {
             s->runs[s->count].visits = s->visits;
             s->runs[s->count].repeated = s->repeated;
-            s->runs[s->count++].self = probe_case.time.exclusive[Managed] - s->base;
+            s->runs[s->count++].self = scan_time() - s->base;
         }
     }
 }

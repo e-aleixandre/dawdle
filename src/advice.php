@@ -31,7 +31,8 @@ const STACKS = [
 const FINDING_LAYERS = [
     'sleep' => ['sleep'], 'outbound_http' => ['outbound_http'], 'slow_sql' => ['pdo'], 'repeated_reads' => ['pdo'],
     'destructive_db_reset' => ['pdo'], 'lazy_loading' => ['eloquent', 'orm'], 'factory_cascade' => ['factory', 'foundry'],
-    'password_hashing' => ['hasher'], 'growing_managed_set' => ['managed'], 'heavy_identity_map' => ['managed'],
+    'password_hashing' => ['hasher'], 'growing_managed_set' => ['managed', 'scan_other'],
+    'heavy_identity_map' => ['managed', 'scan_other'],
     'repeated_fixture_world' => ['setup', 'factory', 'foundry', 'eloquent', 'orm', 'pdo'],
     'over_booted_test' => ['laravel_app', 'kernel', 'database_reset'], 'kernel_reboot_churn' => ['laravel_app', 'kernel'],
     'profiler_in_test' => ['profiler'], 'gc_thrashing' => ['gc'],
