@@ -135,7 +135,7 @@
 <tr><th scope="row">autoload</th><td><i style="--value:1.7%"></i></td><td>0.170 s</td><td>1.7%</td></tr>
 <tr><th scope="row">other</th><td><i style="--value:1.2%"></i></td><td>0.117 s</td><td>1.2%</td></tr>
 </tbody></table></div>
-          <div class="finding"><p class="signal">hotspot · database_reset · 4.448s</p><h3>Migrations before every test.</h3><p>The database reset holds 44.1% of case time across 29 files, and 24 cases use <code>DatabaseMigrations</code>. Dawdle names no deeper cause; its advice is <code>RefreshDatabase</code>, which migrates once per process. The heaviest file is shown.</p><code class="file">tests/Integration/Jobs/RegisterUserTest.php</code></div>
+          <div class="finding"><p class="signal">hotspot · database_reset · 4.448s</p><h3>Migrations before every test.</h3><p>The database reset holds 44.1% of case time across 29 files, and 24 cases use <code>DatabaseMigrations</code>. Dawdle names no deeper cause; its advice is <code>RefreshDatabase</code>, which migrates once per process. The file shown has the most reset time.</p><code class="file">tests/Integration/Jobs/RegisterUserTest.php</code></div>
         </article>
         <article class="report" id="kimai" aria-label="Kimai profile">
           <div class="breakdown"><p class="scope"><span aria-hidden="true">❯</span> 721 cases | 40.208 s in cases | 43.876 s outside | runner exit 0</p>
