@@ -60,9 +60,8 @@ static void release_children(void)
 }
 
 /* Without DAWDLE_SERIAL_DEPTH every descendant may run cases (workers,
- * isolated children). With it, only the process that many PHP generations
- * below the controller does: 0 for a runner started directly, 1 for the
- * child `php artisan test` starts. A stray variable never stops PHP. */
+ * isolated children). With it, only one process does: depth 0 is a runner
+ * started directly, depth 1 the child `php artisan test` starts. A stray variable never stops PHP. */
 int trace_join(void)
 {
     const char *dir = getenv("DAWDLE_SPOOL_DIR");
@@ -123,7 +122,7 @@ void trace_open(void)
     close(spool_fd);
     spool_fd = -1;
     if (trace_fd < 0) {
-        fprintf(stderr, "Dawdle: cannot create worker trace.\n");
+        fprintf(stderr, "Dawdle: cannot create the trace file; check TMPDIR.\n");
         return;
     }
     trace_tag('W');
@@ -152,6 +151,7 @@ void trace_flush(void)
             continue;
         if (n <= 0) {
             /* A partly written trace cannot be repaired; the reader drops its last record. */
+            fprintf(stderr, "Dawdle: cannot write the trace; check free space in TMPDIR. The report will be partial.\n");
             close(trace_fd);
             trace_fd = -1;
             break;

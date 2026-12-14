@@ -183,6 +183,37 @@ function outliveInterrupts(): void
     }
 }
 
+/**
+ * Wait for the runner and return its exit status (the signal number if it was
+ * killed). With pcntl, a signal sent only to the controller is forwarded, so
+ * it cannot be ignored while the runner keeps going. PHP retries a blocking
+ * waitpid after EINTR without running the handler, so poll instead.
+ * @param resource $child
+ */
+function waitRunner($child): int
+{
+    if (!function_exists('pcntl_waitpid')) {
+        return proc_close($child);
+    }
+    pcntl_async_signals(true);
+    foreach ([SIGINT, SIGTERM] as $signal) {
+        pcntl_signal($signal, static function (int $signo) use ($child): void {
+            proc_terminate($child, $signo);
+        });
+    }
+    $pid = (int) proc_get_status($child)['pid'];
+    // The handler runs when a signal interrupts the sleep.
+    while (pcntl_waitpid($pid, $status, WNOHANG) === 0) {
+        usleep(20000);
+    }
+    // Restore the defaults so Ctrl-C still works during the analysis.
+    foreach ([SIGINT, SIGTERM] as $signal) {
+        pcntl_signal($signal, SIG_DFL);
+    }
+    proc_close($child);
+    return (int) (pcntl_wifexited($status) ? pcntl_wexitstatus($status) : pcntl_wtermsig($status));
+}
+
 /** @param non-empty-list<string> $runner
  * @return array<string, mixed>
  */
@@ -199,7 +230,7 @@ function profile(array $runner, string $module, string $scratch, bool $json, flo
     if (!is_resource($child)) {
         throw new RuntimeException('Failed to launch the runner.');
     }
-    $rc = proc_close($child);
+    $rc = waitRunner($child);
     $elapsed = hrtime(true) - $started;
     return readSpool("$scratch/spool", $min, serial: !$workers) + ['runner_exit' => $rc, 'runner_ns' => $elapsed];
 }

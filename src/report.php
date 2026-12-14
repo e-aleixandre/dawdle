@@ -4,7 +4,7 @@ declare(strict_types=1);
 namespace Dawdle;
 
 /**
- * Streaming analyzer. Reads one process trace written by the extension and
+ * Report builder. Reads process traces written by the extension and
  * builds the dawdle/1 report. Loaded by the CLI via require; it has no side effects.
  */
 

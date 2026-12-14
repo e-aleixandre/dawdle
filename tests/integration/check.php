@@ -439,12 +439,12 @@ $checks = [
         ensure($t['pest_tests'] === 0 && $t['kernel_inits'] === 0, "$name: unexpected Pest or kernel activity");
     },
 
-    // Real Pest file: every case is a generated Pest case.
     'SqlFloodTest' => static function (string $raw, string $name): void {
-        // Only the overflowing case clips; every statement is still counted.
+        // Only the overflowing case clips; every statement is still counted, and one seen before the limit still repeats.
         $t = validate($name, $raw, 2)['totals'];
-        ensure($t['sql_template_calls'] === 24096 && $t['sql_ops'] === 24096 && $t['sql_repeats'] === 0, "$name: statement counts");
+        ensure($t['sql_template_calls'] === 24097 && $t['sql_ops'] === 24097 && $t['sql_repeats'] === 1, "$name: statement counts");
     },
+    // Real Pest file: every case is a generated Pest case.
     'PestFileTest' => static function (string $raw, string $name): void {
         $t = validate($name, $raw, 4)['totals'];
         ensure($t['pest_tests'] === $t['tests'], "$name: every case must be a Pest case");

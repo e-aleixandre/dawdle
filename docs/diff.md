@@ -28,7 +28,7 @@ and SQL counts agree with the totals. Extra fields are ignored.
 Use the same filter, working directory, PHP version, database state, coverage
 settings and signal threshold. Check `warnings` before attributing a change to
 an optimization. Dawdle warns about nonzero runner exits (even if equal),
-different valid case counts overall or by file, exclusions, clipped counters,
+different valid case counts overall or by file, partial reports (a side with `incomplete_processes`), exclusions, clipped counters,
 and differences in PHP version, `min_ms`, report scope or observed process count. Matching counts do **not** prove
 the same cases ran. A removed file may just be a rename or a changed filter.
 
@@ -74,7 +74,7 @@ zero for the calculation.
 
 - `schema`: `dawdle-diff/1`. Treat fields as additive.
 - `base`, `head`: objects with `php`, `runner_exit`, `min_ms`, `tests`,
-  `invalid_tests` and `clipped_tests` from each run.
+  `incomplete_processes`, `invalid_tests` and `clipped_tests` from each run.
 - `warnings`: list of strings. `thresholds`: effective `max_wall_pct`,
   `min_wall_delta_ms`, `max_sql_pct`, `min_sql_delta`. `regressions`: list of
   triggered metric names, populated even without `--fail-on-regression`.

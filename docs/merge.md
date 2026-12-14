@@ -37,7 +37,8 @@ Each shard's `outside` block stays in its own report; the aggregate has none.
 - `straggler` (input basename) and `straggler_unit` (1-based input position).
   Ties pick the first maximum. `units_summary`, in input order, marks **all**
   ties with `is_critical_path`. Each has `name`, `runner_ns`, `wall_ns`,
-  `php`, `min_ms`, `runner_exit`, `tests`, `invalid_tests` and `clipped_tests`.
+  `php`, `min_ms`, `runner_exit`, `incomplete_processes`, `tests`,
+  `invalid_tests` and `clipped_tests`.
 - `lpt.buckets`, each with `files` and estimated `wall_ns`, and
   `lpt.estimated_max_ns`, the largest proposed load. By default the number
   of buckets is the number of inputs. Use `--rebalance K` (1–1024) to try
@@ -66,8 +67,9 @@ The first ten exclusions are retained. No new cross-process signal is inferred.
 Check `warnings` before comparing. Different PHP versions produce `php: "mixed"`.
 Different thresholds use the largest `min_ms` and discard weaker findings;
 missing evidence cannot be recovered. The first nonzero `runner_exit` is
-retained. A nonzero exit, excluded cases (`invalid_tests`) or clipped counters
-(`clipped_tests`) are flagged by shard. `merge` checks the same schema, case
+retained. A nonzero exit, a partial shard (`incomplete_processes`), excluded cases
+(`invalid_tests`) or clipped counters (`clipped_tests`) are flagged by shard.
+The merged report carries `partial` and the summed `incomplete_processes`. `merge` checks the same schema, case
 references and balances as `diff` and also requires balanced `layers_ns`
 for each file. Use trusted reports and non-sensitive
 filenames: a merged artifact still contains project paths and test names.

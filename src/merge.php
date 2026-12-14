@@ -69,6 +69,9 @@ function mergeReports(array $paths, int $buckets): array
         if ($doc->runner_ns > $limit) {
             throw new RuntimeException("Shard $id: runner_ns out of range.");
         }
+        if ($doc->incomplete_processes > $limit) {
+            throw new RuntimeException("Shard $id: incomplete_processes out of range.");
+        }
         $aggregate->append(shardData($doc, $limit));
         $unit = runInfo($doc) + ['name' => basename($path), 'runner_ns' => $doc->runner_ns, 'wall_ns' => $doc->totals->wall_ns];
         $units[] = $unit;

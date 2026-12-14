@@ -6,7 +6,6 @@
 - Serial runs, including `php artisan test`, use the same private spool as parallel runs instead of a pipe. A forked child that outlives the runner no longer delays Dawdle or inflates `runner_ns`, and serial Artisan no longer depends on how Collision spells the runner command.
 - Exclude a case that calls `exit()` (or hits a fatal error) as `aborted` instead of counting it as valid.
 - Past 4,096 distinct SQL statements in one case, keep counting without slowing down: the per-case table no longer scans every slot for each new statement.
-
 - Profile the children when the PHPUnit configuration sets `processIsolation="true"`, without the CLI flag. A run whose cases were all excluded still writes its report but exits non-zero, and a per-test isolation exclusion now points to `--process-isolation` instead of suggesting to disable isolation.
 - Add an `outside` block to `dawdle/1`: observed work outside `TestCase::run` (bootstrap, class-level hooks, shutdown) by position, layer and event, with process spawns and the caller of the slowest wait. The terminal summarizes it when material.
 - Recognize library retry back-off between outbound HTTP attempts: `outbound_http` gains `retry_sleeps`, `retry_sleep_ns` and `multi_wait_ns`, and `sleep.pattern` gains `http_retry` when no child process is involved. Boundary signals report `nested_sleep_ns`, and advice points to the failing request before faking a wrapper such as the bus.

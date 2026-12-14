@@ -24,7 +24,13 @@ function processReport(string $path, float $minMs, ?FixtureSeries $fixtures, ?bo
     if (is_link($path) || !is_file($path) || !($fp = @fopen($path, 'rb'))) {
         throw new RuntimeException('Unreadable trace.');
     }
-    if (fgets($fp, 16) !== "W\t1\n") {
+    $header = fgets($fp, 16);
+    if ($header === false && feof($fp)) {
+        // Died before writing the header, or the disk was full: no cases.
+        fclose($fp);
+        return [];
+    }
+    if ($header !== "W\t1\n") {
         fclose($fp);
         throw new RuntimeException('Missing or invalid trace header.');
     }
