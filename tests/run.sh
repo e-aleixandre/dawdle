@@ -62,9 +62,10 @@ integration() {
     esac
     for test in $tests; do
         runner=vendor/bin/phpunit
+        directory=
         # Pest 4 requires its test directory to exist.
-        if [ "$test" = PestFileTest ]; then runner='vendor/bin/pest --test-directory=../../integration'; fi
-        vendor/bin/dawdle --min-ms 0 --out "$out/$test.json" $runner --no-configuration \
+        if [ "$test" = PestFileTest ]; then runner=vendor/bin/pest directory=--test-directory=../../integration; fi
+        vendor/bin/dawdle --min-ms 0 --out "$out/$test.json" "$runner" ${directory:+"$directory"} --no-configuration \
             --bootstrap vendor/autoload.php "../../integration/$test.php" >"$out/$test.log" 2>&1 || {
             cat "$out/$test.log" >&2; exit 1;
         }
@@ -149,14 +150,19 @@ modern_family() {
             && preg_match("~command-bootstrap\\.php:[1-9]\\d*$~", $o["max_wait_site"]) ? 0 : 1);' "$out/outside.json"
 }
 
-# Each generation of fixtures must fire every hook family on its own: a
+# Each generation of fixtures must fire every hook group on its own: a
 # framework release that renames a hooked method fails here, not in silence.
 for generation in '' -latest; do
     out=$tmp/reports$generation
     mkdir "$out"
     families=
     for family in orm modern; do
-        case " $projects " in *" $family$generation "*) "${family}_family" "$family$generation"; families="$families $family" ;; esac
+        case " $projects " in *" $family$generation "*) ;; *) continue ;; esac
+        case $family in
+            orm) orm_family "orm$generation" ;;
+            modern) modern_family "modern$generation" ;;
+        esac
+        families="$families $family"
     done
     if [ "$families" = ' orm modern' ]; then
         php -n "$root/tests/hooks.php" "$root/ext/probe.h" "$out"

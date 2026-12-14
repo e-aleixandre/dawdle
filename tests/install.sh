@@ -4,23 +4,26 @@ set -eu
 cd "$(dirname "$0")"
 . ./projects.sh
 cd projects
+# Alternative manifests are disposable copies beside the real one.
+alternative() {
+    export COMPOSER=".$1-$$.json"
+    trap 'rm -f -- "$COMPOSER" "${COMPOSER%.json}.lock"' EXIT
+    cp composer.json "$COMPOSER"
+}
 for suite in $projects; do (
     cd "$suite"
-    # Alternative manifests are disposable copies beside the real one.
-    alternative() {
-        export COMPOSER=".$1-$$.json"
-        trap 'rm -f -- "$COMPOSER" "${COMPOSER%.json}.lock"' EXIT
-        cp composer.json "$COMPOSER"
-    }
     case $suite in
     *-latest)
         if [ -n "${UNLOCKED_FIXTURES-}" ]; then
-            # The newest stable release of every package that resolves on this PHP.
+            # The newest stable releases, never older than the lock's majors:
+            # if they do not resolve on this PHP, the install fails visibly.
             alternative unlocked
             php -r '
                 $j = json_decode(file_get_contents($argv[1]), true, flags: JSON_THROW_ON_ERROR);
                 foreach ($j["require-dev"] as $name => &$constraint) {
-                    $constraint = $name === "dawdle/dawdle" ? $constraint : "*";
+                    if ($name !== "dawdle/dawdle") {
+                        $constraint = preg_replace("~^\\^(\\S+).*~", ">=$1", $constraint);
+                    }
                 }
                 unset($j["config"]["platform"]);
                 $j["config"] = (object) $j["config"];
@@ -40,7 +43,5 @@ for suite in $projects; do (
     esac
     composer install --prefer-dist --no-progress --no-interaction --no-scripts
     composer check-platform-reqs
-    if [ -n "${UNLOCKED_FIXTURES-}" ]; then
-        composer show --direct
-    fi
+    case $suite in *-latest) if [ -n "${UNLOCKED_FIXTURES-}" ]; then composer show --direct; fi ;; esac
 ); done

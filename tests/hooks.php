@@ -9,16 +9,18 @@ declare(strict_types=1);
  * Usage: php hooks.php <probe.h> <report-dir>
  */
 
-/** No hook opens these: they classify calls already observed by another group. */
+/** Not tied to a framework name: Other is time with no observed frame open, and the
+ * rest are buckets of the password_hash() hook picked by its algorithm argument, a
+ * hook that Bcrypt and FactoryArgon already prove fires. */
 const DERIVED = [
     'Other' => 'time with no observed frame open',
-    'Argon' => 'password_hash() outside factories, by its algorithm argument',
+    'Argon' => 'password_hash() with Argon2 outside factories',
     'PasswordHash' => 'password_hash() with an algorithm Dawdle does not name',
     'FactoryHash' => 'the same, inside a model factory',
 ];
 
 [, $header, $dir] = $argv + [null, '', ''];
-if (!preg_match('~#define GROUPS\(X\)(.*?)\n/\*~s', (string) @file_get_contents($header), $m)
+if (!preg_match('~#define GROUPS\(X\)((?:[^\n]*\\\\\n)*[^\n]*)~', (string) @file_get_contents($header), $m)
     || !preg_match_all('~X\((\w+)\)~', $m[1], $groups)) {
     fwrite(STDERR, "hooks: no GROUPS list in $header\n");
     exit(2);
