@@ -109,7 +109,7 @@ Investigate (time at stake across the suite; findings overlap, not savings):
     Directories are scanned here. Build the file list once per suite instead of per test.
   destructive_db_reset           0.000 s   0.1%  4 cases in 1 file
     at ../../integration/LaravelSuiteTest.php:54 in laravel/framework; e.g. ../../integration/LaravelSuiteTest.php::testFixtureCount (#4)
-    Tests rebuild or truncate tables by hand. RefreshDatabase migrates once and rolls back a transaction after each test.
+    Tests rebuild or truncate tables. RefreshDatabase migrates once per process and rolls back a transaction after each test; DatabaseMigrations, DatabaseTruncation and schema changes in setUp() redo the work every test.
   hotspot autoload               0.092 s  37.8%  1 file
     top file ../../integration/LaravelSuiteTest.php (0.092 s across its 7 case(s))
     No specific cause found. Classes load and compile during the cases. Optimize the autoloader (composer dump-autoload --classmap-authoritative); OPcache only helps a CLI run with opcache.file_cache.

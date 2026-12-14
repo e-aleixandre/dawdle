@@ -128,7 +128,8 @@ function advice(array $f, array $events): string
             ? 'Tables are rebuilt or truncated, and child processes may need committed data: a rolled-back transaction '
                 . 'would hide it from them. Narrow the cleanup to the tables the test writes.'
             : pick([
-                'laravel' => 'Tests rebuild or truncate tables by hand. RefreshDatabase migrates once and rolls back a transaction after each test.',
+                'laravel' => 'Tests rebuild or truncate tables. RefreshDatabase migrates once per process and rolls back a transaction '
+                    . 'after each test; DatabaseMigrations, DatabaseTruncation and schema changes in setUp() redo the work every test.',
                 'symfony' => 'Tests rebuild or truncate tables. With dama/doctrine-test-bundle each test rolls back a transaction '
                     . "instead, and Foundry's ResetDatabase resets the schema only once.",
                 'doctrine' => 'Tests rebuild or truncate tables. Create the schema once, then wrap each test in a transaction '
