@@ -1,0 +1,228 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Dawdle;
+
+require_once __DIR__ . '/advice.php';
+
+/** Fields that locate a finding. Together with its kind, they identify it across reports. */
+const LOCATION = ['layer', 'pattern', 'scope', 'site', 'packages', 'file', 'factory', 'collectors'];
+
+/** Example evidence summed or maximized into the finding itself. */
+const FINDING_SUMS = ['calls', 'retry_sleep_ns', 'nested_sleep_ns', 'stalled_ops'];
+const FINDING_PEAKS = ['peak_select_count', 'max_sql_op_ns', 'max_sleep_ns'];
+
+/** Example cases kept per finding. */
+const FINDING_EXAMPLES = 3;
+
+/** Identical SELECTs in one scope that are reported whatever their time: N+1 queries are cheap on a local database. */
+const REPEATED_READ_COUNT = 10;
+
+/** A layer is a hotspot from this share of case time, unless findings already explain half of it. */
+const HOTSPOT_SHARE = .10;
+
+/**
+ * Suite-level findings: one group per kind and location, summed over every
+ * case that contributed, whatever the case's own exposure. Groups are only
+ * filtered and ranked in report(), so worker traces and CI shards can be
+ * combined before deciding what matters.
+ */
+final class Findings
+{
+    /** @var array<string, array<string, mixed>> */
+    private array $groups = [];
+
+    /**
+     * @param array<string, mixed> $where Location fields (see LOCATION); empty values are dropped.
+     * @param array{file:string, method:string, case_index:int} $identity
+     * @param array<string, mixed> $evidence exposed_ns plus kind-specific counts for the example.
+     * @param int $cases Cases this observation stands for: several for a pattern shared by cases.
+     */
+    public function observe(string $kind, array $where, string $framework, array $identity, array $evidence, int $cases = 1): void
+    {
+        $where = array_filter($where, static fn($v): bool => $v !== '' && $v !== []);
+        $group = &$this->group($kind, $where, $framework);
+        $group['cases'] += $cases;
+        $group['file_set'][$identity['file']] = true;
+        $this->add($group, $identity + $evidence, [$identity + $evidence]);
+    }
+
+    /** Adds the findings of another trace, offsetting its case indices. */
+    public function absorb(self $other, int $offset): void
+    {
+        foreach ($other->groups as $theirs) {
+            $where = array_intersect_key($theirs, array_flip(LOCATION));
+            $group = &$this->group($theirs['kind'], $where, $theirs['framework']);
+            $group['cases'] += $theirs['cases'];
+            $group['file_set'] += $theirs['file_set'];
+            $group['other_files'] += $theirs['other_files'];
+            $this->add($group, $theirs, self::shift($theirs['examples'], $offset));
+        }
+    }
+
+    /**
+     * Adds findings exported by a report. Hotspots on a whole layer are
+     * derived from totals and files, so they are recomputed, not added.
+     * @param list<array<string, mixed>> $findings
+     */
+    public function import(array $findings, int $offset): void
+    {
+        foreach ($findings as $f) {
+            if (isset($f['top_files'])) {
+                continue;
+            }
+            $group = &$this->group($f['kind'], array_intersect_key($f, array_flip(LOCATION)), $f['framework']);
+            $group['cases'] += $f['cases'];
+            // Without the file names, a file seen by two reports counts twice.
+            $group['other_files'] += $f['files'];
+            $this->add($group, $f, self::shift($f['examples'], $offset));
+        }
+    }
+
+    /**
+     * Ranked findings at or above the suite-wide threshold, plus hotspots on
+     * layers that no finding explains.
+     * @param array<string, mixed> $totals
+     * @param array<string, array<string, mixed>> $files
+     * @return list<array<string, mixed>>
+     */
+    public function report(float $minNs, array $totals, array $files): array
+    {
+        $found = [];
+        foreach ($this->groups as $g) {
+            $counted = $g['kind'] === 'repeated_reads' && ($g['peak_select_count'] ?? 0) >= REPEATED_READ_COUNT;
+            if ($g['exposed_ns'] > 0 && ($g['exposed_ns'] >= $minNs || $counted)) {
+                $g['files'] = count($g['file_set']) + $g['other_files'];
+                unset($g['file_set'], $g['other_files']);
+                $found[] = $g;
+            }
+        }
+        $found = [...$found, ...hotspots($totals, $files, $found, $minNs)];
+        foreach ($found as &$f) {
+            $f['advice'] = advice($f, $totals['events'] ?? []);
+        }
+        unset($f);
+        usort($found, static fn(array $a, array $b): int => [$b['exposed_ns'], $b['cases'] ?? 0] <=> [$a['exposed_ns'], $a['cases'] ?? 0]);
+        return array_map(order(...), $found);
+    }
+
+    /**
+     * @param array<string, mixed> $where
+     * @return array<string, mixed>
+     */
+    private function &group(string $kind, array $where, string $framework): array
+    {
+        $key = json_encode([$kind, $where], JSON_THROW_ON_ERROR);
+        $this->groups[$key] ??= ['kind' => $kind] + $where + ['framework' => $framework, 'exposed_ns' => 0, 'cases' => 0,
+            'file_set' => [], 'other_files' => 0, 'examples' => []];
+        $group = &$this->groups[$key];
+        if ($group['framework'] === 'generic') {
+            $group['framework'] = $framework;
+        }
+        return $group;
+    }
+
+    /**
+     * @param array<string, mixed> $group
+     * @param array<string, mixed> $evidence Summed into the group.
+     * @param list<array<string, mixed>> $examples
+     */
+    private function add(array &$group, array $evidence, array $examples): void
+    {
+        $group['exposed_ns'] += $evidence['exposed_ns'];
+        foreach (FINDING_SUMS as $k) {
+            if (isset($evidence[$k])) {
+                $group[$k] = ($group[$k] ?? 0) + $evidence[$k];
+            }
+        }
+        foreach (FINDING_PEAKS as $k) {
+            if (isset($evidence[$k])) {
+                $group[$k] = max($group[$k] ?? 0, $evidence[$k]);
+            }
+        }
+        if (!empty($evidence['has_subprocesses'])) {
+            $group['has_subprocesses'] = true;
+        }
+        $kept = $group['examples'];
+        foreach ($examples as $e) {
+            // An example keeps its own file, the rest of the location is the finding's.
+            $kept[] = array_diff_key($e, array_flip(array_diff(LOCATION, ['file'])));
+        }
+        $group['examples'] = ranked($kept, 'exposed_ns', FINDING_EXAMPLES);
+    }
+
+    /**
+     * @param list<array<string, mixed>> $examples
+     * @return list<array<string, mixed>>
+     */
+    private static function shift(array $examples, int $offset): array
+    {
+        foreach ($examples as &$e) {
+            $e['case_index'] += $offset;
+        }
+        return $examples;
+    }
+}
+
+/** Identity, location and weight first; advice and examples last.
+ * @param array<string, mixed> $f
+ * @return array<string, mixed>
+ */
+function order(array $f): array
+{
+    $first = ['kind', ...LOCATION, 'exposed_ns', 'cases', 'files'];
+    $last = ['framework', 'advice', 'top_files', 'examples'];
+    $pick = static fn(array $keys): array => array_intersect_key(array_replace(array_flip($keys), $f), array_flip($keys), $f);
+    return $pick($first) + array_diff_key($f, array_flip($last)) + $pick($last);
+}
+
+/**
+ * A layer holding a material share of case time without a finding that
+ * accounts for at least half of it. Names where the time is, not why.
+ * @param array<string, mixed> $totals
+ * @param array<string, array<string, mixed>> $files
+ * @param list<array<string, mixed>> $found
+ * @return list<array<string, mixed>>
+ */
+function hotspots(array $totals, array $files, array $found, float $minNs): array
+{
+    $explained = [];
+    foreach ($found as $f) {
+        $layer = $f['layer'] ?? FINDING_LAYERS[$f['kind']] ?? null;
+        if ($layer !== null) {
+            $explained[$layer] = ($explained[$layer] ?? 0) + $f['exposed_ns'];
+        }
+    }
+    $hotspots = [];
+    foreach ($totals['layers_ns'] as $layer => $ns) {
+        if ($ns <= 0 || $ns < $minNs || $ns < HOTSPOT_SHARE * $totals['wall_ns'] || 2 * ($explained[$layer] ?? 0) >= $ns) {
+            continue;
+        }
+        $spread = [];
+        foreach ($files as $path => $file) {
+            if ($file['layers_ns'][$layer] ?? 0) {
+                $spread[] = ['file' => $path, 'layer_ns' => $file['layers_ns'][$layer], 'tests' => $file['tests']];
+            }
+        }
+        $hotspots[] = ['kind' => 'hotspot', 'layer' => $layer, 'exposed_ns' => $ns, 'files' => count($spread),
+            'framework' => 'generic', 'top_files' => ranked($spread, 'layer_ns', FINDING_EXAMPLES)];
+    }
+    return $hotspots;
+}
+
+/** Frameworks and libraries whose hooks fired anywhere in the run.
+ * @param array<string, mixed> ...$events
+ * @return list<string>
+ */
+function frameworks(array ...$events): array
+{
+    $seen = array_merge(...array_map('array_keys', $events));
+    $found = [];
+    foreach (FRAMEWORK_EVENTS as $name => $markers) {
+        if (array_intersect($markers, $seen)) {
+            $found[] = $name;
+        }
+    }
+    return $found;
+}

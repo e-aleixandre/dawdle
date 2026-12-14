@@ -76,4 +76,5 @@ function humanMerge(array $doc): void
             count($bucket['files']), reportLabel($bucket['files'][0] ?? '-'));
     }
     echo "Check suite and database compatibility before moving files. Full assignments in JSON.\n";
+    humanFindings($doc['findings'], $doc['totals']['wall_ns'], $doc['min_ms']);
 }

@@ -56,33 +56,46 @@ function shardEntry(stdClass $entry): array
     foreach ((array) $entry as $key => $value) {
         if ($key === 'by_class') {
             $result[$key] = evidenceCounters($value, ['top_level', 'nested', 'calls', 'inclusive_ns']);
-        } elseif ($key === 'events') {
-            $result[$key] = evidenceCounters($value, ['calls', 'inclusive_ns']);
-        } elseif ($key === 'collectors') {
-            if (!is_array($value) || array_filter($value, static fn($v): bool => !in_array($v, LAYERS['profiler'], true))) {
-                throw new RuntimeException('Invalid shard: unknown profiler collector.');
-            }
-            $result[$key] = $value;
         } elseif (is_int($value) || is_bool($value) || is_float($value)
-            || (is_string($value) && in_array($key, ['file', 'method', 'reason', 'scope', 'phase', 'pattern',
-                'first_site', 'first_nonfactory_hash_site', 'recommendation'], true))) {
+            || (is_string($value) && in_array($key, ['file', 'method', 'reason', 'phase', 'retained_over'], true))) {
             $result[$key] = $value;
         }
     }
     return $result;
 }
 
+/** A finding's location and weight; its advice is written again for the merged report.
+ * @return array<string, mixed>
+ */
+function shardFinding(stdClass $finding): array
+{
+    $result = array_intersect_key((array) $finding, array_flip(['kind', 'framework', ...LOCATION]));
+    foreach (['exposed_ns', 'cases', 'files', ...FINDING_SUMS, ...FINDING_PEAKS, 'has_subprocesses'] as $key) {
+        if (isset($finding->$key) && (is_int($finding->$key) || is_bool($finding->$key))) {
+            $result[$key] = $finding->$key;
+        }
+    }
+    if (isset($finding->top_files)) {
+        return $result + ['top_files' => []];
+    }
+    return $result + ['examples' => array_map(shardEntry(...), $finding->examples)];
+}
+
 /** @return array<string, mixed> */
 function shardData(stdClass $doc, int $limit): array
 {
-    $files = $signals = [];
+    $files = [];
     foreach ($doc->files as $path => $file) {
         validateLayers($file, 'Invalid shard file: expected');
         $files[$path] = shardMetrics($file, $limit);
     }
-    foreach ($doc->signals as $kind => $entries) {
-        $signals[$kind] = array_map(shardEntry(...), $entries);
+    $findings = new Findings();
+    $findings->import(array_values(array_map(shardFinding(...), $doc->findings)), 0);
+    $outside = [];
+    if (isset($doc->outside)) {
+        $wait = array_intersect_key((array) $doc->outside, ['max_wait_site' => 1, 'max_wait_packages' => 1]);
+        $outside = ['outside' => shardMetrics((object) array_diff_key((array) $doc->outside, $wait), $limit) + $wait];
     }
-    return ['totals' => shardMetrics($doc->totals, $limit), 'files' => $files, 'signals' => $signals,
-        'excluded' => array_map(shardEntry(...), $doc->excluded), 'slowest' => array_map(shardEntry(...), $doc->slowest)];
+    return ['totals' => shardMetrics($doc->totals, $limit), 'files' => $files, 'findings' => $findings,
+        'excluded' => array_map(shardEntry(...), $doc->excluded), 'slowest' => array_map(shardEntry(...), $doc->slowest)] + $outside;
 }

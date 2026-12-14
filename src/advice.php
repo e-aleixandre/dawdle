@@ -1,0 +1,269 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Dawdle;
+
+/** Hooked events that show a framework or library is in use. */
+const FRAMEWORK_EVENTS = [
+    'laravel' => ['AppRefresh', 'AppBootstrap', 'AppBoot', 'EloquentModel', 'EloquentBuilder', 'LazyLoad', 'Factory', 'FactoryItem',
+        'LaravelHash', 'LazyRefresh', 'RefreshDatabase', 'DatabaseMigrations', 'DatabaseTruncation', 'DatabaseTransactions',
+        'MigrateFresh', 'Migrate', 'Rollback', 'Connection', 'QueryEvent', 'LaravelQueryLog', 'Blade', 'Bus'],
+    'symfony' => ['Kernel', 'InitContainer', 'Compile', 'Hasher', 'Validator', 'Serializer', 'Messenger', 'SymfonyProfiler'],
+    'doctrine' => ['Managed', 'Scan', 'Insert', 'Recompute', 'Write', 'Flush', 'Clear', 'Read', 'Hydrate', 'Metadata', 'DBAL',
+        'DoctrineLazyLoad', 'DoctrineDebug', 'DoctrineLogger', 'DataFixtures'],
+    'foundry' => ['Foundry'],
+    'cakephp' => ['CakeTable', 'CakeQuery', 'CakeConnection', 'CakeFixture'],
+];
+
+/** For each question a recipe depends on, the events of a case that answer it, in order of preference. */
+const STACKS = [
+    'app' => ['laravel' => ['AppRefresh', 'AppBootstrap', 'AppBoot'], 'symfony' => ['Kernel', 'InitContainer']],
+    'orm' => ['laravel' => ['EloquentModel', 'EloquentBuilder', 'LazyLoad'],
+        'doctrine' => ['Read', 'Hydrate', 'Write', 'Flush', 'Managed', 'Metadata', 'DoctrineLazyLoad']],
+    'factories' => ['laravel' => ['Factory', 'FactoryItem'], 'foundry' => ['Foundry']],
+    'hasher' => ['laravel' => ['LaravelHash'], 'symfony' => ['Hasher']],
+    'reset' => ['laravel' => ['AppRefresh', 'LazyRefresh', 'RefreshDatabase', 'DatabaseTransactions'],
+        'symfony' => ['Kernel', 'InitContainer', 'Managed', 'Flush', 'Foundry']],
+];
+
+/** The layer whose time each finding kind accounts for. */
+const FINDING_LAYERS = [
+    'sleep' => 'sleep', 'outbound_http' => 'outbound_http', 'slow_sql' => 'pdo', 'repeated_reads' => 'pdo',
+    'destructive_db_reset' => 'pdo', 'factory_cascade' => 'factory', 'password_hashing' => 'hasher',
+    'growing_managed_set' => 'managed', 'heavy_identity_map' => 'managed', 'over_booted_test' => 'laravel_app',
+    'kernel_reboot_churn' => 'kernel', 'profiler_in_test' => 'profiler', 'gc_thrashing' => 'gc',
+];
+
+/** Packages that carry HTTP for another client: the client is the next package out. */
+const TRANSPORTS = ['guzzlehttp/guzzle', 'guzzlehttp/psr7', 'guzzlehttp/promises'];
+
+/** Where to start on a layer that no finding explains. */
+const LAYER_HINTS = [
+    'other' => 'The time is in code Dawdle does not classify: application code, assertions or unhooked libraries. '
+        . 'Start with the top file; a call-graph profiler such as SPX or Excimer shows what runs there.',
+    'body' => "The time is in the test methods' own code. Start with the slowest cases of the top file.",
+    'setup' => 'The time is in setUp() code itself. Check what each test rebuilds before it starts.',
+    'teardown' => 'The time is in tearDown() code itself. Check what each test cleans up.',
+    'laravel_app' => 'Laravel creates and boots the application for every test. Check what service providers do on boot; '
+        . 'tests that need no container can extend PHPUnit\Framework\TestCase.',
+    'kernel' => 'The Symfony kernel boots and shuts down for each test. Warm the test cache before the run '
+        . '(bin/console cache:warmup --env=test) and avoid extra bootKernel() calls.',
+    'autoload' => 'Classes load during the cases. Optimize the autoloader (composer dump-autoload --classmap-authoritative) '
+        . 'and enable OPcache for the CLI.',
+    'managed' => 'Doctrine computes change sets here. Check how many managed entities each flush() scans.',
+    'twig' => 'Templates compile and render here. Check that the Twig cache survives between tests.',
+];
+
+/** Layers that share a hint. */
+const LAYER_FAMILIES = [
+    'pdo' => 'sql', 'dbal' => 'sql', 'connection' => 'sql', 'orm' => 'sql', 'eloquent' => 'sql', 'cake_orm' => 'sql', 'cake_db' => 'sql',
+    'factory' => 'fixtures', 'foundry' => 'fixtures', 'alice' => 'fixtures', 'data_fixtures' => 'fixtures',
+    'fixture_convention' => 'fixtures', 'faker' => 'fixtures', 'cake_fixtures' => 'fixtures',
+];
+
+const FAMILY_HINTS = [
+    'sql' => 'SQL and ORM work spread over many statements, without a slow or repeated pattern. '
+        . 'Compare sql_ops by file, starting with the top file.',
+    'fixtures' => 'Building fixtures takes this time. Check how many rows each test creates, starting with the top file.',
+];
+
+/** The framework a recipe should target, from the events of one case.
+ * @param array<string, mixed> $events
+ */
+function stack(string $question, array $events): string
+{
+    foreach (STACKS[$question] as $framework => $markers) {
+        foreach ($markers as $event) {
+            if (isset($events[$event])) {
+                return $framework;
+            }
+        }
+    }
+    return 'generic';
+}
+
+/** Pick the text for a framework, or the generic one.
+ * @param array<string, string> $texts
+ */
+function pick(array $texts, string $framework): string
+{
+    return $texts[$framework] ?? $texts['generic'];
+}
+
+/** The next step for a finding, specific to the framework its cases use.
+ * @param array<string, mixed> $f
+ * @param array<string, mixed> $events Events of the whole run.
+ */
+function advice(array $f, array $events): string
+{
+    $fw = $f['framework'];
+    return match ($f['kind']) {
+        'sleep' => sleepAdvice($f),
+        'outbound_http' => httpAdvice($f),
+        'slow_sql' => 'One SQL call took at least 250 ms. Run EXPLAIN on the statement at the site, and check locks and '
+            . 'busy timeouts; slowness alone does not prove a lock.',
+        'repeated_reads' => readsAdvice($f),
+        'lazy_loading' => pick([
+            'laravel' => 'Relations load one at a time. Eager load them with with() or load(); Model::preventLazyLoading() in tests finds the rest.',
+            'doctrine' => 'Collections or proxies initialize one at a time. Fetch them with a join (JOIN FETCH, addSelect) where this code needs them.',
+            'generic' => 'Related records load one at a time. Load them together where this code needs them.',
+        ], $fw),
+        'factory_cascade' => pick([
+            'laravel' => "Each {$f['factory']} build also creates its related models. Pass shared parents with for() or recycle(), or create them once per test.",
+            'foundry' => "Each {$f['factory']} build also creates related objects. Pass already created objects as attributes, or build the shared part once in a Story.",
+            'generic' => "Each {$f['factory']} build also creates related records. Create the shared ones once and pass them in.",
+        ], $fw),
+        'password_hashing' => pick([
+            'laravel' => 'Use the lowest hashing cost in tests: <env name="BCRYPT_ROUNDS" value="4"/> in phpunit.xml '
+                . '(or lower the Argon settings in config/hashing.php).'
+                . (($f['scope'] ?? '') === 'factory' ? " Hash the factory's password once: static::\$password ??= Hash::make('password')." : ''),
+            'symfony' => 'Use the lowest hashing cost in tests: under when@test in config/packages/security.yaml, set the '
+                . 'password hasher to algorithm: auto, cost: 4, time_cost: 3, memory_cost: 10.',
+            'generic' => 'Use the lowest hashing cost in the test environment, for example password_hash() with cost 4. '
+                . 'Never lower production settings.',
+        ], $fw),
+        'destructive_db_reset' => !empty($f['has_subprocesses'])
+            ? 'Tables are rebuilt or truncated, and child processes may need committed data: a rolled-back transaction '
+                . 'would hide it from them. Narrow the cleanup to the tables the test writes.'
+            : pick([
+                'laravel' => 'Tests rebuild or truncate tables by hand. RefreshDatabase migrates once and rolls back a transaction after each test.',
+                'symfony' => 'Tests rebuild or truncate tables. With dama/doctrine-test-bundle each test rolls back a transaction '
+                    . "instead, and Foundry's ResetDatabase resets the schema only once.",
+                'generic' => 'Tests rebuild or truncate tables. Roll back a transaction per test instead, where the code under test allows it.',
+            ], $fw),
+        'growing_managed_set' => 'Every flush() scans a growing set of managed entities. Flush in batches and clear() the '
+            . 'EntityManager between them, then check the test still verifies the same thing.',
+        'heavy_identity_map' => 'Repeated flush() calls rescan a large unit of work. Remove redundant flushes, or clear() '
+            . 'the entities the test no longer needs.',
+        'repeated_fixture_world' => 'Several cases build the same setup. ' . pick([
+            'laravel' => 'If they only read it, seed it once: with RefreshDatabase, protected bool $seed = true seeds during the one-time migration.',
+            'foundry' => 'If they only read it, build it once in a Foundry Story or in setUpBeforeClass().',
+            'generic' => 'If they only read it, build it once in setUpBeforeClass().',
+        ], $fw) . (!empty($f['has_subprocesses']) ? ' Child processes may need committed data.' : ''),
+        'over_booted_test' => 'These tests boot the application or reset the database, but run no SQL, request or process. ' . pick([
+            'laravel' => 'If they need no container, extend PHPUnit\Framework\TestCase instead of Tests\TestCase.',
+            'symfony' => 'If they need no container, extend PHPUnit\Framework\TestCase instead of KernelTestCase.',
+            'generic' => 'If they need no framework, extend PHPUnit\Framework\TestCase.',
+        ], $fw),
+        'kernel_reboot_churn' => pick([
+            'symfony' => 'The kernel boots several times per test. Call $client->disableReboot() when requests can share a kernel.',
+            'laravel' => 'The application is created several times per test. Avoid refreshApplication() or createApplication() inside a test.',
+            'generic' => 'The application boots several times per test. Reuse it within the test where requests allow.',
+        ], $fw),
+        'profiler_in_test' => profilerAdvice($f['collectors'] ?? []),
+        'gc_thrashing' => 'The cycle collector runs often for little gain. Look for large object graphs that stay alive '
+            . 'between cases (static caches, registries); do not disable GC.',
+        'memory_retention' => 'Memory grows across cases. Look for static caches and references that survive tearDown() '
+            . 'before suspecting a leak.',
+        'hotspot' => hotspotAdvice($f, $events),
+        default => '',
+    };
+}
+
+/** @param array<string, mixed> $f */
+function sleepAdvice(array $f): string
+{
+    $package = $f['packages'][0] ?? null;
+    $inside = $package !== null ? " inside $package" : '';
+    return match ($f['pattern']) {
+        'http_retry' => "A client library backs off between failing HTTP attempts$inside. Find the failing request "
+            . '(an unreachable host, missing credentials or a cloud metadata lookup) and configure or fake it for tests.',
+        'polling' => 'The case waits in a loop for something to happen. Wait on the condition itself, or shorten the '
+            . 'interval in tests; a fake clock can break the wait.',
+        default => $package !== null
+            ? "The sleep runs$inside. Find the option that makes it wait (a retry, timeout or back-off) and turn it down for tests."
+            : pick([
+                'laravel' => 'Call the delay through Illuminate\Support\Sleep and use Sleep::fake() in the test, so it does not wait.',
+                'symfony' => 'Sleep through an injected Symfony\Component\Clock\ClockInterface; with MockClock in tests, sleep() returns at once.',
+                'generic' => 'Make the delay injectable (a clock or a sleeper service) and skip it in tests.',
+            ], $f['framework']),
+    };
+}
+
+/** @param array<string, mixed> $f */
+function httpAdvice(array $f): string
+{
+    $packages = $f['packages'] ?? [];
+    $client = array_values(array_diff($packages, TRANSPORTS))[0] ?? ($packages ? 'guzzlehttp/guzzle' : null);
+    $retries = 2 * ($f['retry_sleep_ns'] ?? 0) >= $f['exposed_ns'] ? 'Mostly back-off between failing attempts: find why the requests fail first. ' : '';
+    return $retries . match ($client) {
+        'laravel/framework' => 'Fake the transport with Http::fake(), and call Http::preventStrayRequests() to catch the rest.',
+        'symfony/http-client' => 'Use MockHttpClient in the test environment (framework.http_client.mock_response_factory).',
+        'guzzlehttp/guzzle' => 'Give the client a Guzzle MockHandler in tests.',
+        null => 'The test makes live HTTP requests. Stub the transport in the test environment.',
+        default => "The requests start inside $client. Configure or replace that client for tests.",
+    };
+}
+
+/** @param array<string, mixed> $f */
+function readsAdvice(array $f): string
+{
+    if ($f['scope'] === 'factory') {
+        return 'Factories repeat the same SELECT. ' . pick([
+            'laravel' => 'Pass existing models with for() or recycle() instead of building or looking up each parent.',
+            'foundry' => 'Create shared objects once and pass them to the factories, or build them in a Story.',
+            'generic' => 'Build shared rows once and pass them in.',
+        ], $f['framework']);
+    }
+    $where = $f['scope'] === 'request' ? 'one request' : 'one test body';
+    return "Up to {$f['peak_select_count']} identical SELECTs in $where. " . pick([
+        'laravel' => 'Eager load the relation with with() or load(); Model::preventLazyLoading() in tests finds lazy loads.',
+        'doctrine' => 'Fetch the association with a join (JOIN FETCH, addSelect) instead of one query per item.',
+        'generic' => 'Load the items in one query instead of one per item.',
+    ], $f['framework']) . ($f['scope'] === 'body' ? ' A loop in the test itself can repeat them on purpose.' : '');
+}
+
+/** @param list<string> $collectors */
+function profilerAdvice(array $collectors): string
+{
+    $steps = [];
+    if (in_array('SymfonyProfiler', $collectors, true)) {
+        $steps[] = 'Set framework.profiler.collect: false under when@test; a test that reads the profiler can call $client->enableProfiler().';
+    }
+    if (array_intersect(['DoctrineDebug', 'DoctrineLogger'], $collectors)) {
+        $steps[] = 'Turn off DBAL logging and profiling for tests (doctrine.dbal.logging and profiling: false under when@test).';
+    }
+    if (in_array('LaravelQueryLog', $collectors, true)) {
+        $steps[] = 'The query log is on: leave DB::enableQueryLog() out of tests that do not read it.';
+    }
+    return 'Debug collection runs during tests. ' . implode(' ', $steps);
+}
+
+/**
+ * A located call without a diagnosis, or a layer no finding explains.
+ * @param array<string, mixed> $f
+ * @param array<string, mixed> $events
+ */
+function hotspotAdvice(array $f, array $events): string
+{
+    $layer = $f['layer'];
+    if (isset($f['top_files'])) {
+        $migrating = $events['DatabaseMigrations']['calls'] ?? 0;
+        $hint = match (true) {
+            $layer === 'database_reset' && $migrating > 0 => "$migrating case(s) use DatabaseMigrations, which runs every migration "
+                . 'before each test. RefreshDatabase migrates once per process and rolls back each test; '
+                . 'php artisan schema:dump also shortens migrations.',
+            $layer === 'database_reset' => 'Laravel resets the database here. Check how often migrations run; php artisan schema:dump shortens them.',
+            default => LAYER_HINTS[$layer] ?? FAMILY_HINTS[LAYER_FAMILIES[$layer] ?? ''] ?? 'Start with the top file and its slowest cases.',
+        };
+        return 'No specific cause found. ' . $hint;
+    }
+    $nested = 2 * ($f['nested_sleep_ns'] ?? 0) >= $f['exposed_ns'] ? 'Mostly sleep inside these calls: see the sleep finding. ' : '';
+    return $nested . match ($layer) {
+        'redis' => 'Prefer an isolated key prefix and targeted deletes over FLUSHDB or KEYS, and check round trips at the site.',
+        'crypto_kdf' => 'Keys are generated or derived at the site. Use precomputed test keys or cheaper parameters in tests.',
+        'mailer' => pick([
+            'laravel' => 'If delivery is not under test, call Mail::fake().',
+            'symfony' => 'If delivery is not under test, set MAILER_DSN=null://null in .env.test.',
+            'generic' => 'If delivery is not under test, use a null transport in tests.',
+        ], $f['framework']),
+        'blade' => 'Views compile and render here. Check whether the compiled view cache is cleared between tests.',
+        'bus' => 'Jobs run inline here. If their work is not under test, use Bus::fake() or Queue::fake().',
+        'filesystem_scan' => 'Directories are scanned here. Build the file list once per suite instead of per test.',
+        'process' => in_array('laravel/framework', $f['packages'] ?? [], true)
+            ? 'The case starts or waits for a command. If the command is not under test, use Process::fake().'
+            : 'The case starts or waits for a child process. Reuse a long-lived process, or replace the command in tests.',
+        default => 'Start with the site and the slowest example.',
+    };
+}

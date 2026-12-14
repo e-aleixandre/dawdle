@@ -65,7 +65,7 @@ static void outside_pop(ns t)
         /* The slowest outermost wait names its non-vendor caller. */
         if (g == Wait && elapsed > o->max_wait) {
             o->max_wait = elapsed;
-            memcpy(o->wait_site, o->pending_site, sizeof o->wait_site);
+            o->wait_site = o->pending_site;
         }
     }
 }
@@ -81,8 +81,8 @@ static void outside_enter(int g, zend_execute_data *e)
     if (o->depth == OUTSIDE_DEPTH)
         return;
     if (g == Wait && !o->time.active[Wait]) {
-        o->pending_site[0] = 0;
-        first_site(e, o->pending_site, sizeof o->pending_site);
+        o->pending_site = (struct site){0};
+        first_site(e, &o->pending_site);
     }
     o->stack[o->depth].frame = e;
     o->stack[o->depth].group = g;

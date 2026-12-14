@@ -9,7 +9,7 @@ Dawdle — Find what's dawdling in your test suite
 
   --format human|json   Print a summary (default) or only JSON to stdout
   --out PATH            Also save a new JSON file; never overwrite
-  --min-ms NUMBER       Minimum exposure per finding in ms (default 10)
+  --min-ms NUMBER       Minimum suite-wide exposure per finding in ms (default 10)
   --php PATH            PHP binary for Dawdle and the runner (default: $PHP_BINARY, then php)
   --build               Build or validate the native module, then exit
   --version             Print the version
@@ -19,22 +19,22 @@ Put Dawdle options before the PHP runner. --help and --version are global.
 JSON mode sends runner output to stderr. For workers use ParaTest, Pest or
 Artisan --parallel, or PHPUnit --process-isolation (also detected in its XML).
 Case times are summed across workers; runner time is the elapsed time of the
-outer command. Without valid cases Dawdle exits non-zero.
+outer command. Without valid cases, or if a test process stops early, Dawdle exits non-zero.
 
 Merge local CI shards (no compiler or native module needed):
   dawdle merge --out suite.json shard-1.json shard-2.json
-  --format human|json    Print a summary (default) or combined dawdle/1 JSON
+  --format human|json    Print a summary (default) or combined dawdle/2 JSON
   --out PATH             Also save a new JSON file; never overwrite
   --rebalance K          Estimate a split into K buckets (default: shard count)
 Straggler: longest runner vs mean. LPT by file is an estimate, not a guarantee.
 
-Compare two local dawdle/1 reports (no compiler or native module needed):
+Compare two local dawdle/2 reports (no compiler or native module needed):
   dawdle diff --format=json --fail-on-regression base.json head.json
-  --format human|json    Print a summary (default) or dawdle-diff/1 JSON
+  --format human|json    Print a summary (default) or dawdle-diff/2 JSON
   --out PATH             Also save a new JSON file; never overwrite
   --fail-on-regression   Exit 1 for a case time or SQL regression (errors: 2)
   --max-wall-pct N       Case time increase above N percent (default 15)
   --min-wall-delta-ms N  And at least N ms more (default 100)
   --max-sql-pct N        SQL ops increase above N percent (default 10)
   --min-sql-delta N      And at least N more SQL ops (default 20)
-From zero, only the absolute minimum applies. Signals are advisory.
+From zero, only the absolute minimum applies. Findings are advisory.

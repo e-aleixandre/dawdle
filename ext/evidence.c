@@ -13,7 +13,7 @@ struct sql_table probe_sql;
 struct scans probe_scans;
 struct factory_class probe_factories[MAX_FACTORIES];
 /* Cleared on a boundary's first call in each case, not when the case begins. */
-static char boundary_sites[BOUNDARIES][SITE_SIZE];
+static struct site boundary_sites[BOUNDARIES];
 
 #define ACTIVE(g) probe_case.time.active[g]
 
@@ -61,16 +61,60 @@ void evidence_reset(void)
     probe_evidence.memory.peak_start = zend_memory_peak_usage(0);
 }
 
-/* The nearest caller outside vendor and generated code, if site is still empty. */
-void first_site(zend_execute_data *e, char *site, size_t size)
+/* The Composer package of a vendor path: the two segments after its last
+ * "/vendor/". Returns the name's length, 0 if the path names no package. */
+static size_t vendor_package(const char *path, const char **name)
 {
+    const char *p = NULL;
+    for (const char *q = strstr(path, "/vendor/"); q; q = strstr(q + 1, "/vendor/"))
+        p = q + strlen("/vendor/");
+    const char *slash = p ? strchr(p, '/') : NULL;
+    const char *end = slash && slash > p ? strchr(slash + 1, '/') : NULL;
+    if (!end || end == slash + 1)
+        return 0;
+    *name = p;
+    return (size_t)(end - p);
+}
+
+/* Append a package once; a name that no longer fits is dropped, not cut. */
+static void add_package(char *list, const char *name, size_t n)
+{
+    for (const char *t = list; *t;) {
+        size_t len = strcspn(t, " ");
+        if (len == n && !strncmp(t, name, n))
+            return;
+        t += len + (t[len] == ' ');
+    }
+    size_t used = strlen(list);
+    if (used + (used > 0) + n >= PACKAGES_SIZE)
+        return;
+    if (used)
+        list[used++] = ' ';
+    memcpy(list + used, name, n);
+    list[used + n] = 0;
+}
+
+/* The nearest caller outside vendor and generated code, and the vendor
+ * packages on the way to it, unless the site is already set. A call made
+ * entirely inside vendor code keeps only its packages. */
+void first_site(zend_execute_data *e, struct site *site)
+{
+    if (site->where[0] || site->packages[0])
+        return;
     zend_execute_data *p = e->prev_execute_data;
-    for (int i = 0; !site[0] && p && i < 64; i++, p = p->prev_execute_data) {
+    for (int i = 0; p && i < 64; i++, p = p->prev_execute_data) {
         if (!p->func || p->func->type != ZEND_USER_FUNCTION || !p->opline)
             continue;
-        const char *path = ZSTR_VAL(p->func->op_array.filename);
-        if (!strstr(path, "/vendor/") && !strstr(path, "eval()") && !strstr(path, "/__CG__") && !strstr(path, "://"))
-            snprintf(site, size, "%s:%u", path, p->opline->lineno);
+        const char *path = ZSTR_VAL(p->func->op_array.filename), *name;
+        if (strstr(path, "eval()") || strstr(path, "/__CG__") || strstr(path, "://"))
+            continue;
+        if (!strstr(path, "/vendor/")) {
+            snprintf(site->where, sizeof site->where, "%s:%u", path, p->opline->lineno);
+            return;
+        }
+        size_t n = vendor_package(path, &name);
+        if (n)
+            add_package(site->packages, name, n);
     }
 }
 
@@ -107,8 +151,8 @@ static void app_read(zend_execute_data *e, struct reads *r, unsigned slot)
     /* Walk callers only once a template becomes a lead, not for each prepare. */
     if (hits >= REPEATED_READS && (hits == REPEATED_READS || r->slot != slot)) {
         r->slot = slot;
-        r->site[0] = 0;
-        first_site(e, r->site, sizeof r->site);
+        r->site = (struct site){0};
+        first_site(e, &r->site);
     }
 }
 
@@ -181,7 +225,7 @@ static int manual_reset(zend_execute_data *e, const char *q)
         ev->sql.ddl++;
     else
         return 0;
-    first_site(e, ev->sql.reset_site, sizeof ev->sql.reset_site);
+    first_site(e, &ev->sql.reset_site);
     return 1;
 }
 
@@ -226,7 +270,7 @@ static void sql_end(const struct case_frame *f, zend_execute_data *e)
     if (op >= STALL_NS) {
         ev->sql.stalls++;
         ev->sql.stalled += op;
-        first_site(e, ev->sql.stall_site, sizeof ev->sql.stall_site);
+        first_site(e, &ev->sql.stall_site);
     }
     if (f->destructive)
         ev->sql.reset_pdo += op;
@@ -337,9 +381,9 @@ void evidence_boundary(int g, zend_execute_data *e)
 {
     struct evidence *ev = &probe_evidence;
     if (!probe_case.time.calls[g]) {
-        char *site = boundary_sites[g - FIRST_BOUNDARY];
-        *site = 0;
-        first_site(e, site, SITE_SIZE);
+        struct site *site = &boundary_sites[g - FIRST_BOUNDARY];
+        *site = (struct site){0};
+        first_site(e, site);
     }
     if (g == Redis)
         ev->redis_sweeps += redis_sweep(e);
@@ -353,9 +397,9 @@ void evidence_boundary(int g, zend_execute_data *e)
     }
 }
 
-const char *evidence_boundary_site(int g)
+const struct site *evidence_boundary_site(int g)
 {
-    return boundary_sites[g - FIRST_BOUNDARY];
+    return &boundary_sites[g - FIRST_BOUNDARY];
 }
 
 /* Sleep wrappers and locks also live in vendor code, so only an HTTP client
@@ -377,7 +421,7 @@ static int http_client_frame(zend_execute_data *e)
 static void sleep_begin(zend_execute_data *e)
 {
     struct evidence *ev = &probe_evidence;
-    first_site(e, ev->sleep.site, sizeof ev->sleep.site);
+    first_site(e, &ev->sleep.site);
     int64_t ops = probe_case.time.calls[Execute] + probe_case.time.calls[Direct];
     if (probe_case.time.calls[Sleep] && ops != ev->sleep.sql_at_last)
         ev->sleep.sql_between = 1;
@@ -439,7 +483,7 @@ int evidence_enter(int g, zend_execute_data *e, struct case_frame *f)
             break;
         case LazyLoad:
         case DoctrineLazyLoad:
-            first_site(e, ev->lazy.site, sizeof ev->lazy.site);
+            first_site(e, &ev->lazy.site);
             break;
         case Factory:
         case Foundry:
@@ -451,7 +495,7 @@ int evidence_enter(int g, zend_execute_data *e, struct case_frame *f)
         case Spawn:
         case Wait:
         case Poll:
-            first_site(e, ev->process.site, sizeof ev->process.site);
+            first_site(e, &ev->process.site);
             break;
     }
     return g;
@@ -546,6 +590,6 @@ int evidence_hashing_group(zend_execute_data *e)
                 group = factory ? FactoryArgon : Argon;
         }
     }
-    first_site(e, factory ? probe_evidence.hashing.factory_site : probe_evidence.hashing.site, SITE_SIZE);
+    first_site(e, factory ? &probe_evidence.hashing.factory_site : &probe_evidence.hashing.site);
     return group;
 }

@@ -54,13 +54,17 @@ function fileMetrics(int $wall, int $sql, int $tests = 2): array
     return ['tests' => $tests, 'wall_ns' => $wall, 'sql_ops' => $sql];
 }
 
-function sig(string $file, string $method, int $ns, int $case = 1): array
+/** A finding seen in one case of tests/A.php unless $examples says otherwise. */
+function finding(string $kind, int $ns, array $where = [], ?array $examples = null, string $framework = 'generic'): array
 {
-    return ['file' => $file, 'method' => $method, 'case_index' => $case, 'exposed_ns' => $ns];
+    $examples ??= [['file' => 'tests/A.php', 'method' => 'testA', 'case_index' => 1, 'exposed_ns' => $ns]];
+    $files = count(array_unique(array_column($examples, 'file')));
+    return ['kind' => $kind] + $where + ['exposed_ns' => $ns, 'cases' => count($examples), 'files' => $files,
+        'framework' => $framework, 'advice' => 'Look at it.', 'examples' => $examples];
 }
 
-/** A valid dawdle/1 report; $totals and $top override defaults. */
-function report(array $totals = [], array $top = [], ?array $files = null, ?array $signals = null): array
+/** A valid dawdle/2 report; $totals and $top override defaults. */
+function report(array $totals = [], array $top = [], ?array $files = null, ?array $findings = null): array
 {
     $totals += [
         'tests' => 4, 'invalid_tests' => 0, 'wall_ns' => 1_000_000_000, 'clipped_tests' => 0,
@@ -68,12 +72,12 @@ function report(array $totals = [], array $top = [], ?array $files = null, ?arra
         'layers_ns' => ['body' => $totals['wall_ns'] ?? 1_000_000_000],
     ];
     return $top + [
-        'schema' => 'dawdle/1', 'php' => '8.3.6', 'runner_exit' => 0, 'runner_ns' => 2_000_000_000,
-        'min_ms' => 10.0, 'scope' => 'TestCase::run in the serial runner process',
-        'totals' => $totals, 'excluded' => [],
+        'schema' => 'dawdle/2', 'php' => '8.3.6', 'runner_exit' => 0, 'runner_ns' => 2_000_000_000,
+        'min_ms' => 10.0, 'scope' => 'TestCase::run in the serial runner process', 'partial' => false, 'incomplete_processes' => 0,
+        'frameworks' => [], 'totals' => $totals, 'excluded' => [],
         'slowest' => [['file' => 'tests/A.php', 'method' => 'testA', 'case_index' => 1, 'wall_ns' => 500_000_000]],
         'files' => $files ?? ['tests/A.php' => fileMetrics($totals['wall_ns'], $totals['sql_ops'], $totals['tests'])],
-        'signals' => $signals === [] ? new stdClass() : ($signals ?? ['sleep' => [sig('tests/A.php', 'testA', 20_000_000)]]),
+        'findings' => $findings ?? [finding('sleep', 20_000_000, ['pattern' => 'fixed', 'site' => 'tests/A.php:9'])],
     ];
 }
 

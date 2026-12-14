@@ -3,23 +3,33 @@ declare(strict_types=1);
 
 require __DIR__ . '/offline.php';
 
-/** Each file stands for one case. Times below are in seconds. */
+/** Each file stands for one case, all sleeping at one shared site. Times below are in seconds. */
 function shard(int $runner, array $durations): array
 {
-    $files = $slowest = $sleep = [];
+    $files = $slowest = $examples = [];
     foreach ($durations as $path => $seconds) {
         $ns = $seconds * 1_000_000_000;
         $files[$path] = fileMetrics($ns, 1, 1) + ['layers_ns' => ['sleep' => $ns], 'max_sleep_ns' => $ns];
         $case = ['file' => $path, 'method' => 'testOne', 'case_index' => count($files)];
         $slowest[] = $case + ['wall_ns' => $ns];
-        $sleep[] = $case + ['exposed_ns' => $ns, 'pattern' => 'fixed'];
+        $examples[] = $case + ['exposed_ns' => $ns, 'calls' => 1];
     }
     $wall = array_sum($durations) * 1_000_000_000;
     $n = count($files);
+    $sleep = ['cases' => $n, 'files' => $n, 'calls' => $n]
+        + finding('sleep', $wall, ['pattern' => 'fixed', 'site' => 'src/Wait.php:3', 'packages' => ['acme/retry']], array_slice($examples, 0, 3));
     return report(['tests' => $n, 'sql_ops' => $n, 'wall_ns' => $wall, 'layers_ns' => ['sleep' => $wall],
         'sleeps' => $n, 'max_sleep_ns' => max($durations) * 1_000_000_000,
         'events' => ['Sleep' => ['calls' => $n, 'inclusive_ns' => $wall]]],
-        ['runner_ns' => $runner * 1_000_000_000, 'slowest' => $slowest], $files, ['sleep' => $sleep]);
+        ['runner_ns' => $runner * 1_000_000_000, 'slowest' => $slowest], $files, [$sleep]);
+}
+
+/** Work outside cases in one process, all of it waiting on a child. */
+function outside(int $ns, string $site, array $packages): array
+{
+    return ['wall_ns' => $ns, 'before_first_ns' => $ns, 'between_ns' => 0, 'after_last_ns' => 0, 'layers_ns' => ['process' => $ns],
+        'events' => ['Wait' => ['calls' => 1, 'inclusive_ns' => $ns]], 'sql_ops' => 0, 'spawns' => 1, 'max_wait_ns' => $ns,
+        'max_wait_site' => $site, 'max_wait_packages' => $packages];
 }
 
 function merged(array $args): array
@@ -35,17 +45,20 @@ try {
     $c = shard(3, ['C.php' => 2]);
     $a['totals']['mem_retained_bytes'] = -5;
     $b['totals']['mem_retained_bytes'] = 1;
-    $b['signals']['sleep'][0]['annotation'] = $b['extra'] = 'private_canary';
+    $b['findings'][0]['annotation'] = $b['findings'][0]['examples'][0]['annotation'] = $b['extra'] = 'private_canary';
     $counters = ['calls' => 3, 'inclusive_ns' => 50_000_000, 'annotation' => 'private_canary'];
-    $b['signals']['factory_cascade'][] = sig('D.php', 'testOne', 50_000_000) + [
-        'by_class' => ['Fixture' => $counters + ['top_level' => 1, 'nested' => 2]],
-    ];
-    $b['signals']['database_reset'][] = sig('D.php', 'testOne', 50_000_000) + ['events' => ['Migrate' => $counters]];
+    $b['findings'][] = finding('factory_cascade', 50_000_000, ['factory' => 'Fixture'], [['file' => 'D.php', 'method' => 'testOne',
+        'case_index' => 1, 'exposed_ns' => 50_000_000, 'by_class' => ['Fixture' => $counters + ['top_level' => 1, 'nested' => 2]]]]);
+    // Hotspots on whole layers depend on the merged totals: recomputed, never added.
+    $a['findings'][] = ['kind' => 'hotspot', 'layer' => 'sleep', 'exposed_ns' => 19_000_000_000, 'files' => 3, 'framework' => 'generic',
+        'advice' => 'No specific cause found.', 'top_files' => [['file' => 'A.php', 'layer_ns' => 8_000_000_000, 'tests' => 1]]];
+    $a['outside'] = outside(2_000_000_000, 'tests/bootstrap.php:4', ['symfony/process']);
+    $b['outside'] = outside(3_000_000_000, 'tests/bootstrap.php:9', ['laravel/framework']);
     $paths = [write('slow job.json', $a), write('fast.json', $b), write('short.json', $c)];
     $doc = merged([...$paths, '--out=all.json']);
     $p = $doc['pipeline'];
     $t = $doc['totals'];
-    check($doc['schema'] === 'dawdle/1' && $doc['runner_exit'] === 0 && $doc['warnings'] === [], 'compatible merge');
+    check($doc['schema'] === 'dawdle/2' && $doc['runner_exit'] === 0 && $doc['warnings'] === [], 'compatible merge');
     check($doc['runner_ns'] === 20_000_000_000 && $p['critical_path_ns'] === $doc['runner_ns']
         && $p['sum_runner_ns'] === 30_000_000_000 && $p['units'] === 3, 'critical path vs summed runner');
     check($p['median_unit_ns'] === 7_000_000_000 && $p['mean_unit_ns'] === 10_000_000_000 && $p['imbalance_ratio'] === 2
@@ -61,10 +74,22 @@ try {
     $plan = merged(['--rebalance', '2', ...$paths])['pipeline']['lpt'];
     check(array_column($plan['buckets'], 'files') === [['A.php', 'D.php'], ['B.php', 'C.php']]
         && $plan['estimated_max_ns'] === 13_000_000_000, 'LPT, two balanced buckets');
-    check(array_column($doc['slowest'], 'case_index') === [1, 2, 4, 3, 5]
-        && array_column($doc['signals']['sleep'], 'case_index') === [1, 2, 4, 3, 5], 're-ranked identities');
-    check($doc['signals']['factory_cascade'][0]['by_class']['Fixture']['nested'] === 2
-        && $doc['signals']['database_reset'][0]['events']['Migrate']['calls'] === 3, 'preserve nested counters only');
+    check(array_column($doc['slowest'], 'case_index') === [1, 2, 4, 3, 5], 're-ranked identities');
+    // One site in every shard is one finding of the merged suite.
+    $sleep = array_values(array_filter($doc['findings'], static fn(array $f): bool => $f['kind'] === 'sleep'));
+    check(count($sleep) === 1 && $sleep[0]['site'] === 'src/Wait.php:3' && $sleep[0]['packages'] === ['acme/retry']
+        && $sleep[0]['cases'] === 5 && $sleep[0]['exposed_ns'] === 26_000_000_000 && $sleep[0]['calls'] === 5
+        && $sleep[0]['files'] === 5 && array_column($sleep[0]['examples'], 'case_index') === [1, 2, 4]
+        && array_column($sleep[0]['examples'], 'file') === ['A.php', 'B.php', 'D.php'], 'findings re-aggregate across shards');
+    check(str_contains($sleep[0]['advice'], 'acme/retry') && $doc['frameworks'] === [], 'advice written again');
+    $cascade = array_values(array_filter($doc['findings'], static fn(array $f): bool => $f['kind'] === 'factory_cascade'));
+    check($cascade[0]['examples'][0]['by_class']['Fixture']['nested'] === 2 && $cascade[0]['examples'][0]['case_index'] === 4
+        && $cascade[0]['factory'] === 'Fixture', 'preserve nested counters only');
+    check(!array_filter($doc['findings'], static fn(array $f): bool => isset($f['top_files'])), 'layer hotspots recomputed');
+    $o = $doc['outside'];
+    check($o['wall_ns'] === 5_000_000_000 && $o['layers_ns']['process'] === 5_000_000_000 && $o['spawns'] === 2
+        && $o['events']['Wait']['calls'] === 2 && $o['max_wait_ns'] === 3_000_000_000
+        && $o['max_wait_site'] === 'tests/bootstrap.php:9' && $o['max_wait_packages'] === ['laravel/framework'], 'outside summed');
     check(merged(['all.json', $paths[0]])['totals']['tests'] === 8, 'merged report round trips through merge');
     $json = file_get_contents("$dir/all.json");
     check(!str_contains($json, 'private_canary') && (fileperms("$dir/all.json") & 0077) === 0, 'private output');
@@ -83,27 +108,26 @@ try {
     $warn = [write('partial.json', $b), $paths[0], $paths[2]];
     $partial = merged($warn);
     check($partial['runner_exit'] === 17 && $partial['php'] === 'mixed' && $partial['min_ms'] === 3000
-        && count($partial['signals']['sleep']) === 4 && $partial['excluded'][0]['case_index'] === 2
+        && array_column($partial['findings'][0]['examples'], 'case_index') === [3, 4, 1] && $partial['excluded'][0]['case_index'] === 2
         && $partial['slowest'][0]['case_index'] === 3, 'partial data, exclusions and minimum exposure');
     [$rc, $out] = offline('merge', $warn);
     foreach (['PHP versions', 'runner_exit', 'invalid_tests', 'clipped_tests', 'min_ms'] as $label) {
         check($rc === 0 && str_contains($out, $label) && str_contains(implode(' ', $partial['warnings']), $label), "warning: $label");
     }
-    // Given ten stalls with high combined exposure but short individual calls,
-    // when the last shard raises the threshold, the qualifying lead must survive.
-    $low = shard(1, ['Slow.php' => 1]);
-    $low['min_ms'] = 250;
-    $low['signals'] = ['sql_lock_or_stall' => [sig('Slow.php', 'testOne', 500_000_000) + ['max_sql_op_ns' => 250_000_000]]];
-    $high = $low;
-    $high['min_ms'] = 251;
-    $high['signals']['sql_lock_or_stall'][0] = sig('Slow.php', 'testOne', 251_000_000) + ['max_sql_op_ns' => 251_000_000];
-    $stalls = merged([...array_fill(0, 10, write('low.json', $low)), write('high.json', $high)]);
-    check(array_column($stalls['signals']['sql_lock_or_stall'], 'case_index') === [11], 'single-op threshold before ranking');
+    // The highest threshold applies to the merged suite total: stalls below it in every shard add up above it.
+    $stall = static fn(float $min): array => ['min_ms' => $min, 'findings' => [['stalled_ops' => 1, 'max_sql_op_ns' => 300_000_000]
+        + finding('slow_sql', 300_000_000, ['site' => 'src/Repo.php:7'], [['file' => 'Slow.php', 'method' => 'testOne',
+            'case_index' => 1, 'exposed_ns' => 300_000_000]])]] + shard(1, ['Slow.php' => 1]);
+    $stalls = merged([...array_fill(0, 10, write('low.json', $stall(250))), write('high.json', $stall(1000))]);
+    $slow = array_values(array_filter($stalls['findings'], static fn(array $f): bool => $f['kind'] === 'slow_sql'));
+    check($stalls['min_ms'] === 1000 && count($slow) === 1 && $slow[0]['cases'] === 11 && $slow[0]['exposed_ns'] === 3_300_000_000
+        && $slow[0]['stalled_ops'] === 11 && $slow[0]['max_sql_op_ns'] === 300_000_000, 'threshold on the merged total');
 
     $many = merged(array_fill(0, 5, $paths[0]));
-    check(count($many['slowest']) === 10 && array_column($many['signals']['sleep'], 'case_index') === [1, 4, 7, 10, 13, 2, 5, 8, 11, 14], 'bounded, stable ties');
+    check(count($many['slowest']) === 10 && $many['findings'][0]['cases'] === 15
+        && array_column($many['findings'][0]['examples'], 'case_index') === [1, 4, 7], 'bounded, stable ties');
     $empty = report(['tests' => 0, 'invalid_tests' => 1, 'wall_ns' => 0, 'sql_ops' => 0, 'layers_ns' => new stdClass()],
-        ['files' => new stdClass(), 'runner_ns' => 0, 'slowest' => [], 'signals' => new stdClass()]);
+        ['files' => new stdClass(), 'runner_ns' => 0, 'slowest' => [], 'findings' => []]);
     $zero = write('zero.json', $empty);
     $emptyDoc = merged([$zero, $zero, '--out', 'empty.json']);
     check($emptyDoc['pipeline']['imbalance_ratio'] === null && $emptyDoc['totals']['invalid_tests'] === 2
@@ -118,11 +142,11 @@ try {
     check(file_get_contents("$dir/all.json") === $json, 'no overwrite');
     $unbalanced = $a;
     unset($unbalanced['files']['A.php']['layers_ns']);
-    foreach (['{', [], $unbalanced, with($a, ['signals', 'sleep', 0, 'collectors'], ['private_canary']),
-        with($b, ['signals', 'factory_cascade', 0, 'by_class', 'Fixture', 'nested'], 'private_canary'),
-        with($a, ['schema'], 'dawdle/2'), with($a, ['runner_ns'], -1), with($a, ['totals', 'wall_ns'], 5),
+    foreach (['{', [], $unbalanced, with($a, ['findings', 0, 'collectors'], [1]),
+        with($b, ['findings', 1, 'examples', 0, 'by_class', 'Fixture', 'nested'], 'private_canary'),
+        with($a, ['schema'], 'dawdle/1'), with($a, ['findings', 0, 'kind'], null), with($a, ['runner_ns'], -1), with($a, ['totals', 'wall_ns'], 5),
         with($a, ['files', 'A.php', 'layers_ns', 'sleep'], 0), with($a, ['totals', 'max_sleep_ns'], 'string'),
-        with($a, ['signals', 'sleep', 0, 'case_index'], 12)] as $invalid) {
+        with($a, ['findings', 0, 'examples', 0, 'case_index'], 12)] as $invalid) {
         [$rc, $out, $err] = offline('merge', ['--format=json', '--out', 'broken.json', $paths[0], write('bad.json', $invalid)]);
         check($rc === 2 && $out === '' && $err !== '' && !file_exists("$dir/broken.json"), 'invalid report fails closed');
     }

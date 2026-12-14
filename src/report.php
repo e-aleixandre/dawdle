@@ -5,21 +5,28 @@ namespace Dawdle;
 
 /**
  * Report builder. Reads process traces written by the extension and
- * builds the dawdle/1 report. Loaded by the CLI via require; it has no side effects.
+ * builds the dawdle/2 report. Loaded by the CLI via require; it has no side effects.
  */
 
-require __DIR__ . '/signals.php';
+require __DIR__ . '/findings.php';
+require __DIR__ . '/evidence.php';
 require __DIR__ . '/suite.php';
 
-const SCHEMA = 'dawdle/1';
+const SCHEMA = 'dawdle/2';
 
 /** Per-operation stall threshold, mirrored by STALL_NS in the native probe. */
 const STALL_NS = 250_000_000;
 
+/** Factory classes profiled per case, mirrored by MAX_FACTORIES. */
+const MAX_FACTORIES = 64;
+
+/** Identical SELECTs in one scope that make a lead, mirrored by REPEATED_READS. */
+const REPEATED_READS = 5;
+
 /** Shortest library sleep that can count as retry back-off, mirrored by RETRY_SLEEP_NS. */
 const RETRY_SLEEP_NS = 1_000_000;
 
-/** Each of these layers also has a case-local signal with a caller site. */
+/** Boundary layers whose calls are located by their caller site. */
 const BOUNDARIES = [
     'outbound_http' => ['OutboundHttp'], 'redis' => ['Redis'], 'crypto_kdf' => ['CryptoKdf'],
     'mailer' => ['Mailer'], 'blade' => ['Blade'], 'bus' => ['Bus'], 'filesystem_scan' => ['FilesystemScan'],
@@ -53,11 +60,11 @@ const BOOT_EVENTS = ['AppRefresh', 'AppBootstrap', 'AppBoot'];
 const PEAK_METRICS = ['peak_template_count' => 1, 'factory_peak_template_count' => 1, 'factory_peak_select_count' => 1, 'max_depth' => 1,
     'max_sleep_ns' => 1, 'max_sql_op_ns' => 1, 'max_wait_ns' => 1, 'peak_mem_bytes' => 1, 'peak_increase_bytes' => 1];
 
-/** Entries kept per signal kind in the report. */
-const MAX_PER_SIGNAL = 10;
+/** Slowest and excluded cases listed in the report. */
+const MAX_LISTED = 10;
 
-/** Signals shown by human(). */
-const HUMAN_SIGNALS = 3;
+/** Findings shown by human(). */
+const HUMAN_FINDINGS = 5;
 
 /** Outside work below this is never summarized in the terminal. */
 const OUTSIDE_MATERIAL_NS = 1_000_000_000;
@@ -148,6 +155,26 @@ function relative(string $path): string
 }
 
 /**
+ * A call site from its two trace fields: the application caller and the
+ * vendor packages it went through, innermost first. Unknown parts are absent.
+ * @return array{site?: string, packages?: list<string>}
+ */
+function location(string $where, string $packages): array
+{
+    $location = $where !== '' ? ['site' => relative($where)] : [];
+    if ($packages !== '') {
+        $names = explode(' ', $packages);
+        foreach ($names as $name) {
+            if (!preg_match('~^[^/\s]+/[^/\s]+$~D', $name)) {
+                throw new \RuntimeException('Malformed package name');
+            }
+        }
+        $location['packages'] = $names;
+    }
+    return $location;
+}
+
+/**
  * @param list<string> $fields
  * @return list<int> non-negative integers parsed from trace fields
  */
@@ -208,23 +235,25 @@ function eventTimes(array $groups): array
 /**
  * Work observed in one process outside TestCase::run. The phases split its
  * wall time by position, not by cause; the layers say what was observed.
- * @param array{int, int, int, int, int, string} $header
+ * @param array{int, int, int, int, int, string, string} $header
  * @param array<string, array{calls:int, exclusive:int, inclusive:int}> $groups
  * @return array<string, mixed>
  */
 function outsideMetrics(array $header, array $groups): array
 {
-    [$wall, $before, $after, $commands, $maxWait, $site] = $header;
+    [$wall, $before, $after, $commands, $maxWait, $site, $packages] = $header;
     $layers = layerTimes($groups);
     if (array_sum($layers) !== $wall || $before + $after > $wall || $maxWait > ($groups['Wait']['inclusive'] ?? 0)
-        || ($site !== '' && !$maxWait)) {
+        || (($site !== '' || $packages !== '') && !$maxWait)) {
         throw new \RuntimeException('Unbalanced outside timing');
     }
     $operations = ($groups['Execute']['calls'] ?? 0) + ($groups['Direct']['calls'] ?? 0);
+    $wait = location($site, $packages);
     return ['wall_ns' => $wall, 'before_first_ns' => $before, 'between_ns' => $wall - $before - $after,
         'after_last_ns' => $after, 'layers_ns' => $layers, 'events' => eventTimes($groups), 'sql_ops' => $operations,
         'spawns' => ($groups['Spawn']['calls'] ?? 0) + $commands, 'max_wait_ns' => $maxWait]
-        + ($site !== '' ? ['max_wait_site' => relative($site)] : []);
+        + (isset($wait['site']) ? ['max_wait_site' => $wait['site']] : [])
+        + (isset($wait['packages']) ? ['max_wait_packages' => $wait['packages']] : []);
 }
 
 /** Count timed calls, not just executions: prepare can block before execute.
@@ -236,10 +265,10 @@ function timedSqlCalls(int $operations, array $events): int
 }
 
 /**
- * @param array<string, int|string> $case
+ * @param array<string, mixed> $case
  * @param array<string, array{calls:int, exclusive:int, inclusive:int}> $groups
  * @param list<array{visits:int, revisited:int, ns:int}> $scans
- * @param array<string, int|string> $context
+ * @param array<string, mixed> $context
  * @return array<string, mixed>
  */
 function metrics(array $case, array $groups, array $scans, array $context): array
@@ -318,7 +347,7 @@ function add(array &$target, array $m): void
     }
 }
 
-/** Attach case-local evidence before aggregation. Keep class names only on bounded signal entries.
+/** Attach case-local evidence before aggregation. Keep class names only on bounded finding examples.
  * @param array<string, mixed> $m
  * @param array<string, array<string, mixed>> $leads
  * @param array{top_level:int, nested:int, max_depth:int, inclusive_ns:int, cascade_ns:int}|null $factory
@@ -333,7 +362,7 @@ function diagnostics(array &$m, array &$leads, ?array $factory, array $classes):
         }
         $leads['lazy_loading']['calls'] = $calls;
     }
-    $readTime = ($leads['body_repeated_reads']['exposed_ns'] ?? 0) + ($leads['request_repeated_reads']['exposed_ns'] ?? 0);
+    $readTime = ($leads['body_reads']['exposed_ns'] ?? 0) + ($leads['request_reads']['exposed_ns'] ?? 0);
     if (array_sum(array_column($leads, 'sql_ops')) + $m['factory_sql_ops'] > $m['sql_ops']
         || $readTime + $m['factory_pdo_ns'] > $m['layers_ns']['pdo']) {
         throw new \RuntimeException('Unbalanced scoped reads');
@@ -354,7 +383,10 @@ function diagnostics(array &$m, array &$leads, ?array $factory, array $classes):
         $m['factory_profile'] = $counts + $factory;
         // Two hidden calls: a chain of at least three, or repeated children.
         if ($nested >= 2) {
-            $leads['factory_cascade'] = $counts + ['max_depth' => $depth, 'exposed_ns' => $factory['cascade_ns'], 'by_class' => $classes];
+            $roots = array_filter($classes, static fn(array $c): bool => $c['top_level'] > 0);
+            uasort($roots, static fn(array $a, array $b): int => $b['inclusive_ns'] <=> $a['inclusive_ns']);
+            $leads['factory_cascade'] = ['factory' => (string) (array_key_first($roots) ?? '<unknown>')] + $counts
+                + ['max_depth' => $depth, 'exposed_ns' => $factory['cascade_ns'], 'by_class' => $classes];
         }
     }
     if ($m['clipped_tests']) {
@@ -364,22 +396,23 @@ function diagnostics(array &$m, array &$leads, ?array $factory, array $classes):
 }
 
 /**
- * @param list<string> $fields Site, nested sleep, then evidence specific to this boundary.
- * @return array<string, int|string>
+ * @param list<string> $fields Site, packages, nested sleep, then evidence specific to this boundary.
+ * @return array<string, mixed>
  */
 function boundaryLead(string $kind, int $calls, int $inclusive, int $wall, array $fields): array
 {
     $site = array_shift($fields);
+    $packages = array_shift($fields);
     $extras = ints($fields);
     $expected = ['redis' => 2, 'outbound_http' => 4][$kind] ?? 1;
-    if (!$calls || $site === null || count($extras) !== $expected) {
+    if (!$calls || $packages === null || count($extras) !== $expected) {
         throw new \RuntimeException('Malformed boundary evidence');
     }
     $sleep = array_shift($extras);
     if ($sleep > $inclusive) {
         throw new \RuntimeException('Unbalanced boundary sleep');
     }
-    $lead = ['calls' => $calls, 'first_site' => relative($site), 'nested_sleep_ns' => $sleep];
+    $lead = location((string) $site, $packages) + ['calls' => $calls, 'nested_sleep_ns' => $sleep];
     if ($kind === 'redis') {
         [$sweeps] = array_pad($extras, 1, 0);
         if ($sweeps > $calls) {
@@ -407,29 +440,27 @@ function boundaryLead(string $kind, int $calls, int $inclusive, int $wall, array
  * @param list<array<string, mixed>> $entries
  * @return list<array<string, mixed>>
  */
-function ranked(array $entries, string $by = 'exposed_ns'): array
+function ranked(array $entries, string $by, int $limit = MAX_LISTED): array
 {
     usort($entries, static fn(array $a, array $b): int => $b[$by] <=> $a[$by]);
-    return array_slice($entries, 0, MAX_PER_SIGNAL);
+    return array_slice($entries, 0, $limit);
 }
 
 /**
  * Records are complete lines, and each case ends with its own "." line. A
  * process that dies mid-write leaves at most one unterminated line and one
  * unfinished record; both are dropped, the completed cases are kept.
+ * A case ended by exit() completes the process early, so it is not complete.
  * @param resource $fp The reader owns this stream and closes it on every exit.
- * @param-out bool $ended Whether the trace reached its footer.
+ * @param-out bool $complete Whether the process reached its footer without stopping inside a case.
  * @param FixtureSeries|null $fixtures A series shared across processes; the caller finishes it.
- * @return array<string, mixed>
+ * @return array<string, mixed> Totals, files and case lists, with findings still unranked.
  */
-function readTrace($fp, float $minMs, ?bool &$ended = null, bool $allowEmpty = false, ?FixtureSeries $fixtures = null): array
+function readTrace($fp, ?bool &$complete = null, bool $allowEmpty = false, ?FixtureSeries $fixtures = null): array
 {
-    if (!is_finite($minMs) || $minMs < 0) {
-        fclose($fp);
-        throw new \InvalidArgumentException('min_ms must be a finite number >= 0');
-    }
-    $minNs = $minMs * 1e6;
-    $files = $total = $signals = $groups = $scans = $slowest = $excluded = $leads = [];
+    $files = $total = $groups = $scans = $slowest = $excluded = $leads = [];
+    $findings = new Findings();
+    $aborted = false;
     $case = $context = $factory = $outside = $outsideHeader = null;
     $classes = [];
     $memory = new MemorySeries();
@@ -454,16 +485,18 @@ function readTrace($fp, float $minMs, ?bool &$ended = null, bool $allowEmpty = f
                     if ($case === null && $n === 3 && in_array($row[0], ['fiber', 'depth', 'stack', 'aborted', 'process_isolation'], true)) {
                         [$reason, $path, $method] = $row;
                         ++$index;
-                        if (++$invalid <= MAX_PER_SIGNAL) {
+                        $aborted = $aborted || $reason === 'aborted';
+                        if (++$invalid <= MAX_LISTED) {
                             $excluded[] = ['case_index' => $index, 'file' => relative($path), 'method' => $method, 'reason' => $reason];
                         }
                         continue 2;
                     }
                     break;
                 case 'T':
-                    if ($case === null && $n === 11 && in_array($row[1], ['0', '1'], true)) {
+                    if ($case === null && $n === 12 && in_array($row[1], ['0', '1'], true)) {
                         [$wall, $clipped, $sql, $duplicate, $peak, $setup, $http] = ints(array_slice($row, 0, 7));
-                        [$file, $class, $method, $sleepSite] = array_slice($row, 7);
+                        [$file, $class, $method] = array_slice($row, 7, 3);
+                        $sleepSite = location($row[10], $row[11]);
                         $case = compact('wall', 'clipped', 'sql', 'duplicate', 'peak', 'setup', 'http', 'file', 'class', 'method', 'sleepSite');
                         $groups = $scans = $leads = $classes = [];
                         $factory = null;
@@ -472,18 +505,18 @@ function readTrace($fp, float $minMs, ?bool &$ended = null, bool $allowEmpty = f
                     }
                     break;
                 case 'X':
-                    if ($case !== null && $context === null && $n === 7 && in_array($row[0], ['0', '1'], true)) {
+                    if ($case !== null && $context === null && $n === 9 && in_array($row[0], ['0', '1'], true)) {
                         [$pest, $factoryOps, $factoryPeak, $selectPeak, $factoryPdo] = ints(array_slice($row, 0, 5));
-                        [$hashSite, $factoryHashSite] = array_slice($row, 5);
+                        [$hashSite, $factoryHashSite] = [location($row[5], $row[6]), location($row[7], $row[8])];
                         $context = compact('pest', 'factoryOps', 'factoryPeak', 'selectPeak', 'factoryPdo', 'hashSite', 'factoryHashSite');
                         continue 2;
                     }
                     break;
                 case 'M':
-                    if ($context !== null && $n === 9 && !isset($context['memoryStart']) && in_array($row[6], ['0', '1'], true)) {
+                    if ($context !== null && $n === 10 && !isset($context['memoryStart']) && in_array($row[6], ['0', '1'], true)) {
                         [$memoryStart, $memoryEnd, $peakStart, $peakEnd, $collected, $maxSleep, $interleaved, $commands] = ints(array_slice($row, 0, 8));
                         $context += compact('memoryStart', 'memoryEnd', 'peakStart', 'peakEnd', 'collected', 'maxSleep', 'interleaved', 'commands');
-                        $context['processSite'] = $row[8];
+                        $context['processSite'] = location($row[8], $row[9]);
                         continue 2;
                     }
                     break;
@@ -495,34 +528,32 @@ function readTrace($fp, float $minMs, ?bool &$ended = null, bool $allowEmpty = f
                     }
                     break;
                 case 'D':
-                    if ($context !== null && $n === 8 && !isset($context['maxOp'])) {
+                    if ($context !== null && $n === 10 && !isset($context['maxOp'])) {
                         [$maxOp, $stalls, $stalled, $ddl, $truncates, $resetPdo] = ints(array_slice($row, 0, 6));
                         if (($maxOp >= STALL_NS) !== ($stalls > 0) || $stalled < $stalls * STALL_NS
                             || $stalled > $maxOp * $stalls || ($stalls && $stalled < $maxOp)) {
                             throw new \RuntimeException('Inconsistent SQL stall timings');
                         }
-                        [$stallSite, $resetSite] = array_slice($row, 6);
+                        [$stallSite, $resetSite] = [location($row[6], $row[7]), location($row[8], $row[9])];
                         $context += compact('maxOp', 'stalls', 'stalled', 'ddl', 'truncates', 'resetPdo', 'stallSite', 'resetSite');
                         continue 2;
                     }
                     break;
                 case 'R':
-                    if ($case !== null && $context !== null && $n === 5 && in_array($row[0], ['request', 'body'], true)) {
-                        $scope = $row[0];
-                        $kind = $scope . '_repeated_reads';
+                    if ($case !== null && $context !== null && $n === 6 && in_array($row[0], ['request', 'body'], true)) {
+                        $kind = $row[0] . '_reads';
                         [$peak, $ops, $pdo] = ints(array_slice($row, 1, 3));
-                        if (isset($leads[$kind]) || $peak < 5 || $peak > $case['peak']) {
+                        if (isset($leads[$kind]) || $peak < REPEATED_READS || $peak > $case['peak']) {
                             throw new \RuntimeException('Invalid scoped reads');
                         }
-                        $leads[$kind] = ['scope' => $scope, 'peak_select_count' => $peak, 'sql_ops' => $ops,
-                            'exposed_ns' => $pdo, 'first_site' => relative($row[4])];
+                        $leads[$kind] = location($row[4], $row[5]) + ['peak_select_count' => $peak, 'sql_ops' => $ops, 'exposed_ns' => $pdo];
                         continue 2;
                     }
                     break;
                 case 'L':
-                    if ($context !== null && $n === 2 && !isset($leads['lazy_loading'])) {
+                    if ($context !== null && $n === 3 && !isset($leads['lazy_loading'])) {
                         [$lazy] = ints([$row[0]]);
-                        $leads['lazy_loading'] = ['exposed_ns' => $lazy, 'first_site' => relative($row[1])];
+                        $leads['lazy_loading'] = location($row[1], $row[2]) + ['exposed_ns' => $lazy];
                         continue 2;
                     }
                     break;
@@ -535,7 +566,7 @@ function readTrace($fp, float $minMs, ?bool &$ended = null, bool $allowEmpty = f
                     }
                     break;
                 case 'C':
-                    if ($context !== null && $factory !== null && $factory['nested'] && $n === 4 && count($classes) < 64
+                    if ($context !== null && $factory !== null && $factory['nested'] && $n === 4 && count($classes) < MAX_FACTORIES
                         && $row[0] !== '' && !isset($classes[$row[0]])) {
                         [$top, $nested, $time] = ints(array_slice($row, 1));
                         if ($time > $factory['inclusive_ns'] || !$top && !$nested) {
@@ -574,15 +605,15 @@ function readTrace($fp, float $minMs, ?bool &$ended = null, bool $allowEmpty = f
                     }
                     break;
                 case 'O':
-                    if ($case === null && $outside === null && $outsideHeader === null && $n === 6) {
-                        $outsideHeader = [...ints(array_slice($row, 0, 5)), $row[5]];
+                    if ($case === null && $outside === null && $outsideHeader === null && $n === 7) {
+                        $outsideHeader = [...ints(array_slice($row, 0, 5)), $row[5], $row[6]];
                         $groups = [];
                         continue 2;
                     }
                     break;
                 case '.':
                     if ($outsideHeader !== null && $n === 0) {
-                        /** @var array{int, int, int, int, int, string} $outsideHeader */
+                        /** @var array{int, int, int, int, int, string, string} $outsideHeader */
                         $outside = outsideMetrics($outsideHeader, $groups);
                         $outsideHeader = null;
                         continue 2;
@@ -609,7 +640,7 @@ function readTrace($fp, float $minMs, ?bool &$ended = null, bool $allowEmpty = f
             $file = relative($case['file']);
             $identity = ['file' => $file, 'method' => $case['method'], 'case_index' => $index];
             $slowest[] = $identity + ['wall_ns' => $case['wall']];
-            if (count($slowest) >= 2 * MAX_PER_SIGNAL) {
+            if (count($slowest) >= 2 * MAX_LISTED) {
                 $slowest = ranked($slowest, 'wall_ns');
             }
             $files[$file] ??= [];
@@ -617,20 +648,20 @@ function readTrace($fp, float $minMs, ?bool &$ended = null, bool $allowEmpty = f
             add($total, $m);
             $context['sleepSite'] = $case['sleepSite'];
             if (isset($context['maxOp']) || $m['layers_ns']['profiler']) {
-                databaseSignals($m, $context, $leads);
+                databaseLeads($m, $context, $leads);
             }
-            suiteSignals($m, $scans, $leads);
+            suiteLeads($m, $scans, $leads);
             if (isset($context['setupOps'])) {
                 $fixtures->observe($identity, $case['class'], $m, $context);
             }
-            $memory->observe($identity, $m, $leads, $minNs);
-            caseSignals($signals, $identity, $m, $groups, $context, $leads, $minNs);
+            $memory->observe($identity, $m, $leads);
+            caseFindings($findings, $identity, $m, $groups, $context, $leads);
             $case = $context = null;
         }
     } finally {
         fclose($fp);
     }
-    $ended = $done;
+    $complete = $done && !$aborted;
     if (!$index) {
         if ($allowEmpty) {
             return [];
@@ -640,21 +671,12 @@ function readTrace($fp, float $minMs, ?bool &$ended = null, bool $allowEmpty = f
     // Even an entirely excluded selection must explain what happened.
     $total['invalid_tests'] = $invalid;
     $total += ['tests' => 0, 'wall_ns' => 0, 'layers_ns' => [], 'clipped_tests' => 0, 'db_without_pdo_tests' => 0];
-    $memory->finish($signals, $minNs);
+    $memory->finish($findings);
     if (!$shared) {
-        $fixtures->finish($signals, $minNs);
+        $fixtures->finish($findings);
     }
-    foreach ($signals as $kind => $entries) {
-        $signals[$kind] = ranked($entries);
-    }
-    uasort($files, static fn(array $a, array $b): int => $b['wall_ns'] <=> $a['wall_ns']);
-
-    return [
-        'schema' => SCHEMA, 'php' => PHP_VERSION, 'min_ms' => $minMs,
-        'scope' => 'TestCase::run in the serial runner process',
-        'slowest' => ranked($slowest, 'wall_ns'), 'excluded' => $excluded,
-        'totals' => $total, 'files' => $files, 'signals' => $signals,
-    ] + ($outside !== null ? ['outside' => $outside] : []);
+    return ['totals' => $total, 'files' => $files, 'slowest' => ranked($slowest, 'wall_ns'), 'excluded' => $excluded,
+        'findings' => $findings] + ($outside !== null ? ['outside' => $outside] : []);
 }
 
 /** Show work outside cases only when it is a material share of the observed time.
@@ -704,7 +726,7 @@ function human(array $doc): void
                 'process_isolation' => 'separate process; add --process-isolation after the runner to profile it',
                 'fiber' => 'Fiber switch; only serial calls can be timed',
                 'depth' => 'more than 2048 nested observed calls',
-                'aborted' => 'runner stopped before case completion',
+                'aborted' => 'exit() or a fatal error ended the process inside this case',
                 default => 'unbalanced call stack',
             };
             printf("  #%d %s::%s (%s)\n", $x['case_index'], $x['file'], $x['method'], $reason);
@@ -734,32 +756,58 @@ function human(array $doc): void
     foreach (array_slice($doc['slowest'], 0, 3) as $x) {
         printf("  %8.3f s  %s::%s (#%d)\n", $x['wall_ns'] / 1e9, $x['file'], $x['method'], $x['case_index']);
     }
+    humanFindings($doc['findings'], $time, $doc['min_ms']);
+}
 
-    $top = [];
-    foreach ($doc['signals'] as $kind => $entries) {
-        if ($entries) {
-            $top[] = [$kind, $entries[0]];
-        }
-    }
-    if (!$top) {
-        printf("No signal above %s ms.\n", rtrim(rtrim(number_format($doc['min_ms'], 3, '.', ''), '0'), '.') ?: '0');
+/** The heaviest findings, plus the heaviest N+1 candidate: repeated reads matter even when they are fast.
+ * @param list<array<string, mixed>> $findings
+ */
+function humanFindings(array $findings, int $time, float $minMs): void
+{
+    if (!$findings) {
+        printf("No finding above %s ms across the suite.\n", rtrim(rtrim(number_format($minMs, 3, '.', ''), '0'), '.') ?: '0');
         return;
     }
-    usort($top, static fn(array $x, array $y): int => $y[1]['exposed_ns'] <=> $x[1]['exposed_ns']);
-    echo "Investigate (overlapping exposure, not savings):\n";
-    foreach (array_slice($top, 0, HUMAN_SIGNALS) as [$kind, $x]) {
-        $site = $x['first_site'] ?? $x['first_nonfactory_hash_site'] ?? null;
-        $counts = '';
-        if (isset(BOUNDARIES[$kind])) {
-            $label = $x['calls'] === 1 ? 'call' : 'calls';
-            $sweeps = $kind === 'redis' ? ", {$x['flush_or_keys_ops']} flush/keys" : '';
-            $retries = $kind === 'outbound_http' && $x['retry_sleeps'] ? ", {$x['retry_sleeps']} retry sleep(s)" : '';
-            $counts = " ({$x['calls']} $label$sweeps$retries)";
+    $shown = array_slice($findings, 0, HUMAN_FINDINGS);
+    foreach (array_slice($findings, HUMAN_FINDINGS) as $f) {
+        if ($f['kind'] === 'repeated_reads' && $f['peak_select_count'] >= REPEATED_READ_COUNT) {
+            $shown[] = $f;
+            break;
         }
-        printf("  %s %.3f s%s  %s::%s%s\n    %s\n", $kind, $x['exposed_ns'] / 1e9, $counts, $x['file'], $x['method'],
-            $site !== null ? " ($site)" : '', tip($kind, $x));
     }
-    if (count($top) > HUMAN_SIGNALS) {
-        printf("  +%d more signal kind(s) in the JSON report.\n", count($top) - HUMAN_SIGNALS);
+    echo "Investigate (time at stake across the suite; findings overlap, not savings):\n";
+    foreach ($shown as $f) {
+        $label = $f['kind'] . (isset($f['layer']) ? " {$f['layer']}" : '') . (isset($f['pattern']) ? " ({$f['pattern']})" : '')
+            . (isset($f['scope']) ? " ({$f['scope']})" : '');
+        $spread = isset($f['cases']) ? sprintf('%d %s', $f['cases'], $f['cases'] === 1 ? 'case' : 'cases') : '';
+        $spread .= ($spread !== '' ? ' in ' : '') . sprintf('%d %s', $f['files'], $f['files'] === 1 ? 'file' : 'files');
+        printf("  %-26s %9.3f s %5.1f%%  %s\n", $label, $f['exposed_ns'] / 1e9, 100 * $f['exposed_ns'] / max(1, $time), $spread);
+        printf("    %s\n    %s\n", findingPlace($f), $f['advice']);
     }
+    if (count($findings) > count($shown)) {
+        printf("  +%d more finding(s) in the JSON report.\n", count($findings) - count($shown));
+    }
+}
+
+/** Where to look: the call site and packages, the file, or the first example.
+ * @param array<string, mixed> $f
+ */
+function findingPlace(array $f): string
+{
+    if (isset($f['top_files'])) {
+        $top = $f['top_files'][0];
+        return sprintf('top file %s (%.3f s across its %d case(s))', $top['file'], $top['layer_ns'] / 1e9, $top['tests']);
+    }
+    $packages = $f['packages'] ?? [];
+    $via = count($packages) > 1 ? ' (via ' . end($packages) . ')' : '';
+    $place = match (true) {
+        isset($f['site']) && $packages !== [] => "at {$f['site']} in {$packages[0]}$via",
+        isset($f['site']) => "at {$f['site']}",
+        $packages !== [] => "in {$packages[0]}$via",
+        isset($f['factory']) => "factory {$f['factory']}",
+        isset($f['file']) => "in {$f['file']}",
+        default => '',
+    };
+    $x = $f['examples'][0];
+    return ($place !== '' ? "$place; " : '') . "e.g. {$x['file']}::{$x['method']} (#{$x['case_index']})";
 }

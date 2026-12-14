@@ -3,6 +3,8 @@ declare(strict_types=1);
 
 // Offline acceptance tests for `bin/dawdle diff`. Run with `php -n tests/diff.php`.
 require __DIR__ . '/offline.php';
+require dirname(__DIR__) . '/src/findings.php';
+require dirname(__DIR__) . '/src/diff.php';
 
 function dawdle(array $args, array $env = [], ?string $cwd = null): array
 {
@@ -14,7 +16,7 @@ function jdiff(array|string $base, array|string $head, array $args = []): array
 {
     [$code, $out, $err] = dawdle([...$args, '--format=json', write('base.json', $base), write('head.json', $head)]);
     $j = json_decode($out, true);
-    check(is_array($j), "Not JSON (exit $code): $out $err");
+    check(is_array($j), "Not JSON (exit $code): $out $err ");
     return [$j, $code];
 }
 
@@ -38,49 +40,61 @@ function verdict(int $bw, int $hw, int $bs, int $hs, array $args = []): array
     return $j['regressions'];
 }
 
-function sigstatus(array $base, array $head): array
+/** Changes between two sets of findings, keyed by kind and site. */
+function changes(array $base, array $head): array
 {
-    $fixture = static function (array $signals): array {
-        foreach ($signals['sleep'] as $i => $entry) {
-            $signals['sleep'][$i]['case_index'] = $i + 1;
-        }
-        $signals['gc'][0]['case_index'] = 2;
-        return report(['tests' => 10], ['min_ms' => 0, 'slowest' => []], ['a.php' => fileMetrics(1_000_000_000, 100, 10)], $signals);
-    };
-    [$j] = jdiff($fixture($base), $fixture($head));
+    $doc = static fn(array $findings): array => report(['tests' => 10], ['min_ms' => 0, 'slowest' => []],
+        ['a.php' => fileMetrics(1_000_000_000, 100, 10)], $findings);
+    [$j] = jdiff($doc($base), $doc($head));
     $r = [];
-    foreach ($j['signals'] as $s) {
-        $r["{$s['kind']}|{$s['file']}|{$s['method']}"] = $s;
+    foreach ($j['findings'] as $f) {
+        $r[$f['kind'] . '|' . ($f['layer'] ?? '') . '|' . ($f['site'] ?? '') . implode(' ', $f['packages'] ?? [])] = $f;
     }
     return $r;
 }
 
-// Keep the cases and totals identical. Only the additive signal kinds are
-// absent from the baseline, so even sub-millisecond exposures must appear.
+/** A sleep finding at a.php:$line over $cases cases. */
+function at(int $line, int $ns, int $cases = 1, array $where = []): array
+{
+    $examples = [];
+    for ($i = 1; $i <= min($cases, 3); $i++) {
+        $examples[] = ['file' => 'a.php', 'method' => "test$line", 'case_index' => $i, 'exposed_ns' => intdiv($ns, $cases)];
+    }
+    return ['cases' => $cases] + finding('sleep', $ns, ['pattern' => 'fixed', 'site' => "a.php:$line"] + $where, $examples);
+}
+
+// Keep the cases and totals identical. Only the given findings are absent from
+// the baseline, so even sub-millisecond exposures must appear as new.
 function compareIntegrationReport(string $head, array $kinds): void
 {
     global $dir;
     $base = json_decode(file_get_contents($head), flags: JSON_THROW_ON_ERROR);
-    $expected = [];
-    foreach ($kinds as $kind) {
-        check(!empty($base->signals->$kind), "Missing $kind in $head");
-        foreach ($base->signals->$kind as $entry) {
-            $expected["$kind $entry->file::$entry->method"] = $entry->exposed_ns;
+    $label = static fn(stdClass $f): string => $f->kind . (isset($f->layer) ? " $f->layer" : '');
+    $identity = static fn(stdClass $f): string => json_encode(Dawdle\findingIdentity($f), JSON_THROW_ON_ERROR);
+    $expected = $kept = $removed = [];
+    foreach ($base->findings as $f) {
+        if (in_array($label($f), $kinds, true) && !isset($f->top_files)) {
+            $expected[$identity($f)] = $f->exposed_ns;
+            $removed[] = $label($f);
+        } else {
+            $kept[] = $f;
         }
-        unset($base->signals->$kind);
     }
+    $missing = array_diff($kinds, $removed);
+    check(!$missing, 'Missing ' . implode(', ', $missing) . " in $head");
+    $base->findings = $kept;
     $path = write('before.json', json_encode($base, JSON_THROW_ON_ERROR));
     $out = "$dir/" . basename($head);
     [$code, $human, $err] = dawdle(['--fail-on-regression', '--out', $out, $path, $head]);
     check($code === 0, "diff failed on $head: $err");
     $diff = json_decode(file_get_contents($out), flags: JSON_THROW_ON_ERROR);
-    check($diff->schema === 'dawdle-diff/1' && !$diff->warnings && !$diff->regressions
-        && count($diff->signals) === count($expected), "Unexpected changes for $head");
-    foreach ($diff->signals as $index => $change) {
-        $key = "$change->kind $change->file::$change->method";
+    check($diff->schema === 'dawdle-diff/2' && !$diff->warnings && !$diff->regressions
+        && count($diff->findings) === count($expected), "Unexpected changes for $head");
+    foreach ($diff->findings as $index => $change) {
+        $key = $identity($change);
         check($change->status === 'new' && $change->exposed_ns->delta === ($expected[$key] ?? null), $key);
         if ($index < 5) {
-            check(str_contains($human, "new $change->kind ") && str_contains($human, "$change->file::$change->method"), $key);
+            check(str_contains($human, "new {$label($change)} "), $key);
         }
         unset($expected[$key]);
     }
@@ -89,14 +103,14 @@ function compareIntegrationReport(string $head, array $kinds): void
 $ms = 1_000_000;
 try {
     if (isset($argv[1])) {
-        compareIntegrationReport("$argv[1]/DoctrineReadsTest.json", ['body_repeated_reads', 'lazy_loading']);
-        compareIntegrationReport("$argv[1]/LaravelReadsTest.json", ['request_repeated_reads', 'lazy_loading']);
+        compareIntegrationReport("$argv[1]/DoctrineReadsTest.json", ['repeated_reads', 'lazy_loading']);
+        compareIntegrationReport("$argv[1]/LaravelReadsTest.json", ['repeated_reads', 'lazy_loading']);
         compareIntegrationReport("$argv[1]/FoundryCascadeTest.json", ['factory_cascade']);
         compareIntegrationReport("$argv[1]/LaravelCascadeTest.json", ['factory_cascade']);
-        compareIntegrationReport("$argv[1]/InfrastructureTest.json", ['crypto_kdf', 'filesystem_scan']);
-        compareIntegrationReport("$argv[1]/TransportTest.json", ['outbound_http', 'redis']);
-        compareIntegrationReport("$argv[1]/SideEffectsTest.json", ['mailer', 'blade', 'bus']);
-        echo "OK: diff of ORM, factory and infrastructure signals from real reports\n";
+        compareIntegrationReport("$argv[1]/InfrastructureTest.json", ['hotspot crypto_kdf', 'hotspot filesystem_scan']);
+        compareIntegrationReport("$argv[1]/TransportTest.json", ['outbound_http', 'hotspot redis']);
+        compareIntegrationReport("$argv[1]/SideEffectsTest.json", ['hotspot mailer', 'hotspot blade', 'hotspot bus']);
+        echo "OK: diff of ORM, factory and infrastructure findings from real reports\n";
     }
     // Offline launcher, help, argument errors.
     [$c, $o] = dawdle(['--help']);
@@ -112,12 +126,12 @@ try {
 
     // Same report: no change, comparable, schema shape.
     [$j, $c] = jdiff(report(), report(), ['--fail-on-regression']);
-    check($c === 0 && $j['schema'] === 'dawdle-diff/1' && $j['warnings'] === [] && $j['regressions'] === [], 'identical');
+    check($c === 0 && $j['schema'] === 'dawdle-diff/2' && $j['warnings'] === [] && $j['regressions'] === [], 'identical');
     foreach (['wall_ns', 'runner_ns', 'sql_ops', 'factory_sql_ops', 'sleeps', 'gc_calls', 'kernel_inits'] as $k) {
         $m = metric($j, 'totals', $k);
         check($m['delta'] === 0 && ($m['pct'] === 0 || $m['pct'] === 0.0), "totals.$k");
     }
-    check($j['signals'] === [], 'no signals when identical');
+    check($j['findings'] === [], 'no findings when identical');
     check(array_keys($j['files']) !== [] && $j['files']['tests/A.php']['status'] === 'matched', 'files matched');
 
     // Real improvement, regression and noise with default thresholds.
@@ -229,43 +243,51 @@ try {
         check(str_contains($o, $label), "human summary missing $label");
     }
 
-    // Signals: peak per kind/file/method, >=10 ms and >=20% absolute change.
-    $s = sigstatus(
-        ['sleep' => [sig('a.php', 'gone', 30 * $ms), sig('a.php', 'up', 20 * $ms), sig('a.php', 'down', 40 * $ms),
-            sig('a.php', 'small', 20 * $ms), sig('a.php', 'lowpct', 100 * $ms), sig('a.php', 'justpct', 50 * $ms),
-            sig('a.php', 'justms', 20 * $ms), sig('a.php', 'peak', 12 * $ms, 1), sig('a.php', 'peak', 40 * $ms, 2),
-            sig('a.php', 'under', 100 * $ms)], 'gc' => [sig('a.php', 'up', 20 * $ms)]],
-        ['sleep' => [sig('a.php', 'new', 15 * $ms), sig('a.php', 'up', 30 * $ms), sig('a.php', 'down', 30 * $ms),
-            sig('a.php', 'small', 25 * $ms), sig('a.php', 'lowpct', 110 * $ms), sig('a.php', 'justpct', 60 * $ms),
-            sig('a.php', 'justms', 30 * $ms - 1), sig('a.php', 'peak', 41 * $ms, 1), sig('a.php', 'peak', 5 * $ms, 3),
-            sig('a.php', 'under', 119_999_999)], 'gc' => [sig('a.php', 'up', 20 * $ms)]],
+    // Findings match by kind and location; a match changes with >=10 ms and >=20% of the base.
+    $c = changes(
+        [at(1, 30 * $ms), at(2, 20 * $ms, 2), at(3, 40 * $ms), at(4, 20 * $ms), at(5, 100 * $ms), at(6, 50 * $ms),
+            at(7, 20 * $ms), at(8, 100 * $ms), finding('hotspot', 20 * $ms, ['layer' => 'redis', 'site' => 'a.php:9'], at(9, 20 * $ms)['examples'])],
+        [at(10, 15 * $ms), at(2, 30 * $ms, 3), at(3, 30 * $ms), at(4, 25 * $ms), at(5, 110 * $ms), at(6, 60 * $ms),
+            at(7, 30 * $ms - 1), at(8, 119_999_999), finding('hotspot', 50 * $ms, ['layer' => 'mailer', 'site' => 'a.php:9'], at(9, 50 * $ms)['examples'])],
     );
-    $want = ['sleep|a.php|gone' => 'resolved', 'sleep|a.php|new' => 'new', 'sleep|a.php|up' => 'increased',
-        'sleep|a.php|down' => 'decreased', 'sleep|a.php|justpct' => 'increased'];
-    check(count($s) === count($want), 'signal set: ' . implode(',', array_keys($s)));
+    $want = ['sleep||a.php:1' => 'resolved', 'sleep||a.php:10' => 'new', 'sleep||a.php:2' => 'increased',
+        'sleep||a.php:3' => 'decreased', 'sleep||a.php:6' => 'increased', 'hotspot|redis|a.php:9' => 'resolved',
+        'hotspot|mailer|a.php:9' => 'new'];
+    check(count($c) === count($want), 'finding set: ' . implode(',', array_keys($c)));
     foreach ($want as $k => $status) {
-        check($s[$k]['status'] === $status, "signal $k");
+        check($c[$k]['status'] === $status, "finding $k");
     }
-    $m = $s['sleep|a.php|new']['exposed_ns'];
-    check($m['base'] === 0 && $m['head'] === 15 * $ms && $m['delta'] === 15 * $ms && $m['pct'] === null, 'new signal metric');
-    $m = $s['sleep|a.php|gone']['exposed_ns'];
-    check($m['head'] === 0 && $m['delta'] === -30 * $ms && abs($m['pct'] + 100) < 1e-9, 'resolved signal metric');
-    $m = $s['sleep|a.php|up']['exposed_ns'];
-    check($m['delta'] === 10 * $ms && abs($m['pct'] - 50) < 1e-9, 'increased signal metric (10 ms inclusive)');
-    check($s['sleep|a.php|down']['exposed_ns']['delta'] === -10 * $ms, 'decreased signal metric');
-    check(isset($s['sleep|a.php|up']['kind'], $s['sleep|a.php|up']['file'], $s['sleep|a.php|up']['method']), 'signal identity fields');
-    [$j, $c] = jdiff(report(), report([], [], null, ['sleep' => [sig('tests/A.php', 'testA', 900 * $ms)], 'gc' => [sig('tests/A.php', 'testA', 50 * $ms)]]), ['--fail-on-regression']);
-    check($c === 0 && $j['regressions'] === [] && count($j['signals']) === 2, 'signals are not gated and kinds stay separate');
+    $m = $c['sleep||a.php:10']['exposed_ns'];
+    check($m['base'] === 0 && $m['head'] === 15 * $ms && $m['delta'] === 15 * $ms && $m['pct'] === null, 'new finding metric');
+    $m = $c['sleep||a.php:1']['exposed_ns'];
+    check($m['head'] === 0 && $m['delta'] === -30 * $ms && abs($m['pct'] + 100) < 1e-9, 'resolved finding metric');
+    $m = $c['sleep||a.php:2'];
+    check($m['exposed_ns']['delta'] === 10 * $ms && abs($m['exposed_ns']['pct'] - 50) < 1e-9
+        && $m['cases'] === ['base' => 2, 'head' => 3, 'delta' => 1, 'pct' => 50], 'increased finding metric (10 ms inclusive)');
+    check($c['sleep||a.php:3']['exposed_ns']['delta'] === -10 * $ms, 'decreased finding metric');
+    check($m['kind'] === 'sleep' && $m['pattern'] === 'fixed' && !isset($m['examples'], $m['advice']), 'finding identity fields');
+    // Whole suites are compared, not top lists: many unchanged sites in a new order are no change.
+    $many = array_map(static fn(int $line): array => at($line, (20 + $line) * $ms), range(1, 12));
+    check(changes($many, array_reverse($many)) === [], 'no truncation artefact');
+    $packages = changes([at(1, 20 * $ms, 1, ['packages' => ['acme/a']])], [at(1, 20 * $ms, 1, ['packages' => ['acme/b']])]);
+    check($packages['sleep||a.php:1acme/a']['status'] === 'resolved' && $packages['sleep||a.php:1acme/b']['status'] === 'new',
+        'packages are part of the location');
+    [$j, $c] = jdiff(report(), report([], [], null, [finding('sleep', 900 * $ms), finding('gc_thrashing', 50 * $ms)]), ['--fail-on-regression']);
+    check($c === 0 && $j['regressions'] === [] && count($j['findings']) === 3, 'findings are not gated and kinds stay separate');
+    [$c, $o] = dawdle([write('b.json', report()), write('h.json', report([], [], null, [finding('sleep', 40 * $ms, ['pattern' => 'fixed', 'site' => 'a.php:3'])]))]);
+    check(str_contains($o, 'Finding changes') && str_contains($o, 'new sleep  +40.000 ms (n/a), cases 0 -> 1  a.php:3')
+        && str_contains($o, 'resolved sleep  -20.000 ms'), 'human finding changes');
     [$j] = jdiff(report([], [], null, []), report([], [], null, []));
-    check($j['signals'] === [], 'empty signals');
+    check($j['findings'] === [], 'empty findings');
 
     // Unknown additive fields are tolerated; all-excluded reports are valid.
-    $extra = with(with(report(['lazy_loading_calls' => 3]), ['new_top'], ['x' => 1]), ['signals', 'brand_new_kind'], [sig('tests/A.php', 'testA', 20 * $ms)]);
+    $extra = with(with(report(['lazy_loading_calls' => 3]), ['new_top'], ['x' => 1]), ['findings', 1], finding('brand_new_kind', 20 * $ms,
+        ['new_location' => 'x']) + ['new_count' => 2]);
     [$j, $c] = jdiff(report(), $extra);
-    check($c === 0 && $j['schema'] === 'dawdle-diff/1', 'additive fields');
+    check($c === 0 && $j['schema'] === 'dawdle-diff/2', 'additive fields');
     $empty = report([], ['excluded' => [['case_index' => 1, 'file' => 'tests/A.php', 'method' => 'testA', 'reason' => 'fiber']], 'slowest' => []]);
     $empty['files'] = new stdClass();
-    $empty['signals'] = new stdClass();
+    $empty['findings'] = [];
     $empty['totals'] = ['tests' => 0, 'invalid_tests' => 1, 'clipped_tests' => 0, 'wall_ns' => 0, 'layers_ns' => new stdClass()];
     $emptyJson = json_encode($empty);
     [$j, $c] = jdiff($emptyJson, report(), ['--fail-on-regression']);
@@ -280,11 +302,16 @@ try {
     // Invalid input: exit 2, nothing on stdout, a diagnostic on stderr, never a partial result.
     $bad = ['not json' => '{nope', 'empty file' => '', 'trailing garbage' => json_encode(report()) . ' x',
         'array root' => '[]', 'scalar root' => '1', 'null root' => 'null'];
-    $bad['excluded with signals'] = with($empty, ['signals'], report()['signals']);
+    $bad['excluded with findings'] = with($empty, ['findings'], report()['findings']);
+    $bad['too many examples'] = with(report(), ['findings', 0, 'examples'], array_map(static fn(int $i): array =>
+        ['file' => 'tests/A.php', 'method' => 'testA', 'case_index' => $i, 'exposed_ns' => 1], [1, 2, 3, 4]));
+    $bad['hotspot of an unknown file'] = with(report(), ['findings', 0], ['kind' => 'hotspot', 'layer' => 'other', 'exposed_ns' => 5,
+        'files' => 1, 'framework' => 'generic', 'top_files' => [['file' => 'absent.php', 'layer_ns' => 5, 'tests' => 1]]]);
     foreach ([
         'scope' => [false, null], 'excluded' => [42, [[]]], 'slowest' => ['bad', [[]]],
         'slowest:0:wall_ns' => [-1], 'slowest:0:case_index' => [0, 5],
-        'schema' => [null, 1, 'dawdle/2'], 'php' => [null, 8, ''],
+        'schema' => [null, 1, 'dawdle/1'], 'php' => [null, 8, ''], 'frameworks' => [null, 'laravel'],
+        'partial' => [true, null], 'incomplete_processes' => [1, -1, null],
         'runner_ns' => ['x', -5], 'runner_exit' => ['0', 0.5], 'min_ms' => ['10', -1],
         'totals' => [null, [1]], 'totals:wall_ns' => ['5', 1.5, -1, true, null],
         'totals:tests' => ['4', 3], 'totals:invalid_tests' => [-1], 'totals:clipped_tests' => [0.5, 5],
@@ -292,10 +319,12 @@ try {
         'totals:layers_ns' => [5, []], 'totals:layers_ns:body' => ['x', -1, 1.5, 42],
         'files' => [3, [fileMetrics(1, 1)]], 'files:tests/A.php' => [3],
         'files:tests/A.php:wall_ns' => [null, '1', -1], 'files:tests/A.php:sql_ops' => [null, 1.5],
-        'files:tests/A.php:tests' => ['x', -2], 'signals' => ['x', []],
-        'signals:sleep' => ['x', ['a' => sig('a', 'b', 1)]], 'signals:sleep:0' => ['x'],
-        'signals:sleep:0:file' => [null, 1, 'absent.php'], 'signals:sleep:0:method' => [null, 1],
-        'signals:sleep:0:case_index' => [null, 0, '1', 5], 'signals:sleep:0:exposed_ns' => [null, '5', -5, 1.5],
+        'files:tests/A.php:tests' => ['x', -2], 'findings' => ['x', null, ['a' => finding('sleep', 1)]], 'findings:0' => ['x'],
+        'findings:0:kind' => [null, 1], 'findings:0:framework' => [null, 1], 'findings:0:exposed_ns' => [null, '5', -5, 1.5, 0],
+        'findings:0:cases' => [null, -1], 'findings:0:files' => [null, '1'], 'findings:0:site' => [1, [], [1]],
+        'findings:0:examples' => [null, 'x'], 'findings:0:examples:0:file' => [null, 1, 'absent.php'],
+        'findings:0:examples:0:method' => [null, 1], 'findings:0:examples:0:case_index' => [null, 0, '1', 5],
+        'findings:0:examples:0:exposed_ns' => [null, '5', -5, 1.5],
     ] as $field => $values) {
         $path = explode(':', $field);
         foreach ($values as $i => $value) {
@@ -330,9 +359,9 @@ try {
     $bf = write('base.json', report());
     $hf = write('head.json', report(['wall_ns' => 1_300_000_000]));
     [$c, $o] = dawdle(['--out', 'human.json', $bf, $hf]);
-    check($c === 0 && str_contains($o, 'Dawdle diff') && json_decode(file_get_contents("$dir/human.json"))->schema === 'dawdle-diff/1', 'human with --out');
+    check($c === 0 && str_contains($o, 'Dawdle diff') && json_decode(file_get_contents("$dir/human.json"))->schema === 'dawdle-diff/2', 'human with --out');
     [$c, $o] = dawdle(['--format=json', '--out', "$dir/res ult.json", $bf, $hf]);
-    check($c === 0 && $o === file_get_contents("$dir/res ult.json") && json_decode($o, true)['schema'] === 'dawdle-diff/1', '--out equals stdout');
+    check($c === 0 && $o === file_get_contents("$dir/res ult.json") && json_decode($o, true)['schema'] === 'dawdle-diff/2', '--out equals stdout');
     $before = file_get_contents("$dir/res ult.json");
     [$c, $o, $e] = dawdle(['--format=json', '--out', "$dir/res ult.json", $hf, $bf]);
     check($c === 2 && $e !== '' && file_get_contents("$dir/res ult.json") === $before, 'existing --out is kept');

@@ -50,42 +50,55 @@ function comparisonWarnings(stdClass $base, stdClass $head): array
         $warnings[] = "PHP version differs: $a[php] -> $b[php].";
     }
     if ((float) $a['min_ms'] !== (float) $b['min_ms']) {
-        $warnings[] = "min_ms: $a[min_ms] -> $b[min_ms] (different signal thresholds).";
+        $warnings[] = "min_ms: $a[min_ms] -> $b[min_ms] (different finding thresholds).";
     }
     return $warnings;
 }
 
+/** A finding's identity across reports: its kind and location, never its weight.
+ * @return array<string, mixed>
+ */
+function findingIdentity(stdClass $finding): array
+{
+    return ['kind' => $finding->kind] + array_intersect_key((array) $finding, array_flip(LOCATION));
+}
+
 /**
- * Case indices shift between runs. Dataset values are deliberately absent;
- * compare peaks for the same method rather than pairing unrelated invocations.
+ * Findings are suite totals, not truncated lists, so a finding missing on one
+ * side was below that report's min_ms or not observed at all. Matches need a
+ * change of at least 10 ms and 20% of the base to count.
+ * @param list<stdClass> $base
+ * @param list<stdClass> $head
  * @return list<array<string, mixed>>
  */
-function signalChanges(stdClass $base, stdClass $head): array
+function findingChanges(array $base, array $head): array
 {
-    $peaks = [];
-    foreach (['base' => $base, 'head' => $head] as $side => $signals) {
-        foreach ((array) $signals as $kind => $entries) {
-            foreach ($entries as $entry) {
-                $key = json_encode([$kind, $entry->file, $entry->method], JSON_THROW_ON_ERROR);
-                $peaks[$key] ??= ['kind' => (string) $kind, 'file' => $entry->file, 'method' => $entry->method];
-                $peaks[$key][$side] = max($peaks[$key][$side] ?? 0, $entry->exposed_ns);
-            }
+    $pairs = [];
+    foreach (['base' => $base, 'head' => $head] as $side => $findings) {
+        foreach ($findings as $f) {
+            $identity = findingIdentity($f);
+            $key = json_encode($identity, JSON_THROW_ON_ERROR);
+            $pairs[$key] ??= $identity;
+            $pairs[$key][$side] = [$f->exposed_ns, $f->cases ?? null];
         }
     }
     $changes = [];
-    foreach ($peaks as $peak) {
-        $time = change($peak['base'] ?? 0, $peak['head'] ?? 0);
-        if (!isset($peak['base'])) {
+    foreach ($pairs as $pair) {
+        [$before, $beforeCases] = $pair['base'] ?? [0, null];
+        [$after, $afterCases] = $pair['head'] ?? [0, null];
+        $time = change($before, $after);
+        if (!isset($pair['base'])) {
             $status = 'new';
-        } elseif (!isset($peak['head'])) {
+        } elseif (!isset($pair['head'])) {
             $status = 'resolved';
         } elseif (abs($time['delta']) < 10_000_000 || abs($time['delta']) * 5 < $time['base']) {
             continue;
         } else {
             $status = $time['delta'] > 0 ? 'increased' : 'decreased';
         }
-        unset($peak['base'], $peak['head']);
-        $changes[] = $peak + ['status' => $status, 'exposed_ns' => $time];
+        unset($pair['base'], $pair['head']);
+        $cases = $beforeCases === null && $afterCases === null ? [] : ['cases' => change($beforeCases ?? 0, $afterCases ?? 0)];
+        $changes[] = $pair + ['status' => $status, 'exposed_ns' => $time] + $cases;
     }
     usort($changes, static fn(array $a, array $b): int => abs($b['exposed_ns']['delta']) <=> abs($a['exposed_ns']['delta']));
     return $changes;
@@ -101,7 +114,7 @@ function compareReports(stdClass $base, stdClass $head, array $thresholds): arra
     foreach (['wall_ns', ...ACTIVITY_COUNTERS] as $key) {
         $totals[$key] = change($base->totals->$key, $head->totals->$key);
     }
-    // Reports before 0.2.1 and merged shards carry no outside block.
+    // A run without observed work outside cases carries no outside block.
     $outside = [$base->outside->wall_ns ?? null, $head->outside->wall_ns ?? null];
     if (counter($outside[0]) && counter($outside[1])) {
         $totals['outside_ns'] = change(...$outside);
@@ -130,9 +143,9 @@ function compareReports(stdClass $base, stdClass $head, array $thresholds): arra
         ];
     }
     return [
-        'schema' => 'dawdle-diff/1', 'base' => runInfo($base), 'head' => runInfo($head),
+        'schema' => 'dawdle-diff/2', 'base' => runInfo($base), 'head' => runInfo($head),
         'warnings' => comparisonWarnings($base, $head), 'thresholds' => $thresholds, 'regressions' => $regressions,
         'totals' => $totals, 'layers_ns' => (object) $layers, 'files' => (object) $files,
-        'signals' => signalChanges($base->signals, $head->signals),
+        'findings' => findingChanges($base->findings, $head->findings),
     ];
 }

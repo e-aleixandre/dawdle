@@ -17,7 +17,7 @@ final class MemorySeries
      * @param array<string, mixed> $m
      * @param array<string, array<string, mixed>> $leads
      */
-    public function observe(array $identity, array $m, array &$leads, float $minNs): void
+    public function observe(array $identity, array $m, array &$leads): void
     {
         if ($identity['case_index'] === 1 || isset($m['events']['Compile']) || ($m['events']['Autoload']['calls'] ?? 0) >= 50) {
             return;
@@ -34,21 +34,22 @@ final class MemorySeries
             $series['largest'] = $bytes;
             $series['witness'] = $identity;
         }
-        if ($bytes >= self::CASE_BYTES && $m['wall_ns'] >= $minNs) {
+        if ($bytes >= self::CASE_BYTES) {
             $series['reported'] = true;
-            $leads['memory_retention'] = ['scope' => 'case', 'exposed_ns' => $m['wall_ns'], 'retained_bytes' => $bytes,
+            $leads['memory_retention'] = ['file' => $file, 'retained_over' => 'case', 'exposed_ns' => $m['wall_ns'], 'retained_bytes' => $bytes,
                 'peak_mem_bytes' => $m['peak_mem_bytes']];
         }
     }
 
-    /** @param array<string, list<array<string, mixed>>> $signals */
-    public function finish(array &$signals, float $minNs): void
+    /** Files whose cases each grew too little to qualify, but together did. The largest contributor is the example. */
+    public function finish(Findings $findings): void
     {
-        foreach ($this->files as $series) {
+        foreach ($this->files as $file => $series) {
             if (!isset($series['reported']) && $series['retained_bytes'] >= self::FILE_BYTES) {
                 $identity = $series['witness'];
-                unset($series['witness'], $series['largest']);
-                recordSignal($signals, 'memory_retention', $identity + ['scope' => 'file'] + $series, $minNs);
+                $cases = $series['cases'];
+                unset($series['witness'], $series['largest'], $series['cases']);
+                $findings->observe('memory_retention', ['file' => $file], 'generic', $identity, ['retained_over' => 'file'] + $series, $cases);
             }
         }
     }
@@ -76,7 +77,7 @@ final class FixtureSeries
 
     /** @param array{file:string, method:string, case_index:int} $identity
      * @param array<string, mixed> $m
-     * @param array<string, int|string> $context
+     * @param array<string, mixed> $context
      */
     public function observe(array $identity, string $class, array $m, array $context): void
     {
@@ -93,7 +94,9 @@ final class FixtureSeries
                 return;
             }
             $identity['case_index'] += $this->offset;
-            $patterns[$pattern] = $identity + ['shared_cases' => 0, 'processes' => 0, 'exposed_ns' => 0, 'phase' => 'setup',
+            $framework = stack('factories', $m['events']);
+            $patterns[$pattern] = $identity + ['framework' => $framework === 'generic' ? stack('app', $m['events']) : $framework,
+                'shared_cases' => 0, 'processes' => 0, 'exposed_ns' => 0, 'phase' => 'setup',
                 'setup_sql_ops' => $m['setup_sql_ops'], 'setup_flushes' => $m['setup_flushes'], 'has_subprocesses' => false];
         }
         $entry = &$patterns[$pattern];
@@ -108,13 +111,16 @@ final class FixtureSeries
         }
     }
 
-    /** @param array<string, list<array<string, mixed>>> $signals */
-    public function finish(array &$signals, float $minNs): void
+    /** One finding per file; each repeated setup shape adds its cases, the first case of each shape is an example. */
+    public function finish(Findings $findings): void
     {
-        foreach ($this->files as $patterns) {
+        foreach ($this->files as $file => $patterns) {
             foreach ($patterns as $entry) {
                 if ($entry['shared_cases'] >= 3) {
-                    recordSignal($signals, 'repeated_fixture_world', $entry, $minNs);
+                    $identity = ['file' => $file, 'method' => $entry['method'], 'case_index' => $entry['case_index']];
+                    $evidence = array_diff_key($entry, $identity + ['framework' => true]);
+                    $findings->observe('repeated_fixture_world', ['file' => $file], $entry['framework'], $identity, $evidence,
+                        $entry['shared_cases']);
                 }
             }
         }
@@ -150,7 +156,7 @@ function heavyMap(array $scans): ?array
  * @param list<array{visits:int, revisited:int, ns:int}> $scans
  * @param array<string, array<string, mixed>> $leads
  */
-function suiteSignals(array $m, array $scans, array &$leads): void
+function suiteLeads(array $m, array $scans, array &$leads): void
 {
     if ($m['clipped_tests']) {
         return;

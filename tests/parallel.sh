@@ -16,7 +16,7 @@ profile() {
         $t = $j->totals;
         $found = array_map(fn ($c) => "$c->file::$c->method", $j->slowest);
         sort($found);
-        exit($j->schema === "dawdle/1" && $j->workers === 2 && is_string($j->scope) && $j->scope !== ""
+        exit($j->schema === "dawdle/2" && $j->workers === 2 && is_string($j->scope) && $j->scope !== ""
             && $j->runner_exit === (int) $argv[2] && $j->runner_ns > 0
             && $t->tests === count($found) && !$t->invalid_tests && !$t->clipped_tests
             && implode("|", $found) === $argv[3]

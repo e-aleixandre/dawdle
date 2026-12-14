@@ -65,6 +65,7 @@ extern const char *const group_names[GROUP_COUNT];
  * library sleeps between transport calls are back-off, not pump waits. */
 #define RETRY_SLEEP_NS 1000000
 #define SITE_SIZE 1024
+#define PACKAGES_SIZE 256
 
 static inline int is_pdo(int g)
 {
@@ -103,11 +104,18 @@ struct test_case {
     char file[1024], label[512], method[256];
 };
 
+/* Where a call came from: the nearest application caller (file:line) and the
+ * Composer packages it went through to get there, innermost first. Set once. */
+struct site {
+    char where[SITE_SIZE];
+    char packages[PACKAGES_SIZE];
+};
+
 /* Repeated SELECTs within one scope: the body, or one HTTP request. */
 struct reads {
     unsigned ops, peak, slot;
     ns pdo;
-    char site[SITE_SIZE];
+    struct site site;
 };
 
 /* In-process equality tags of SQL templates. Never SQL text or exported hashes. */
@@ -152,16 +160,16 @@ struct evidence {
         ns max;
         int64_t sql_at_last;
         unsigned sql_between;
-        char site[SITE_SIZE];
+        struct site site;
     } sleep;
     struct {
         unsigned commands;
-        char site[SITE_SIZE];
+        struct site site;
     } process;
     struct {
         unsigned ddl, truncates, stalls;
         ns reset_pdo, max_op, stalled;
-        char reset_site[SITE_SIZE], stall_site[SITE_SIZE];
+        struct site reset_site, stall_site;
     } sql;
     struct {
         unsigned ops, flushes, builds, loads;
@@ -174,7 +182,7 @@ struct evidence {
         ns inclusive, cascade_ns;
     } factory;
     struct {
-        char site[SITE_SIZE], factory_site[SITE_SIZE];
+        struct site site, factory_site;
     } hashing;
     struct {
         unsigned request_id;
@@ -182,7 +190,7 @@ struct evidence {
     } reads;
     struct {
         ns time;
-        char site[SITE_SIZE];
+        struct site site;
     } lazy;
     ns boundary_sleep[BOUNDARIES];
     unsigned redis_sweeps;
@@ -206,7 +214,7 @@ struct outside {
     int seen_case;
     struct accounts time;
     ns prior, wall, before_first, last_end, max_wait;
-    char wait_site[SITE_SIZE], pending_site[SITE_SIZE];
+    struct site wait_site, pending_site;
 };
 
 extern struct test_case probe_case;
@@ -241,8 +249,8 @@ void evidence_tick(int group, ns elapsed);
 void evidence_leave(const struct case_frame *f, zend_execute_data *e, ns elapsed);
 int evidence_scan_visit(zend_execute_data *e);
 int evidence_hashing_group(zend_execute_data *e);
-const char *evidence_boundary_site(int group);
-void first_site(zend_execute_data *e, char *site, size_t size);
+const struct site *evidence_boundary_site(int group);
+void first_site(zend_execute_data *e, struct site *site);
 zval *declared_property(zend_execute_data *e, const char *name);
 
 /* Trace records (records.c). */

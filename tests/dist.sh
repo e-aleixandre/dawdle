@@ -105,7 +105,7 @@ vendor/bin/dawdle --format json --min-ms 0 --out "$tmp/report with spaces.json" 
     cat "$tmp/run.err" "$tmp/run.out" >&2; fail 'profiled run failed'; }
 grep -q 'PHPUnit' "$tmp/run.err" || fail 'runner output missing'
 cmp "$tmp/run.out" "$tmp/report with spaces.json" || fail 'stdout and --out differ'
-php -r '$j=json_decode(file_get_contents($argv[1]), flags: JSON_THROW_ON_ERROR); exit($j->schema==="dawdle/1" && $j->totals->tests===1 && !$j->runner_exit ? 0 : 1);' "$tmp/report with spaces.json" \
+php -r '$j=json_decode(file_get_contents($argv[1]), flags: JSON_THROW_ON_ERROR); exit($j->schema==="dawdle/2" && $j->totals->tests===1 && !$j->runner_exit ? 0 : 1);' "$tmp/report with spaces.json" \
     || fail 'invalid report'
 
 cd "$root"

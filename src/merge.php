@@ -58,7 +58,7 @@ function criticalPath(array $units): array
  */
 function mergeReports(array $paths, int $buckets): array
 {
-    $aggregate = new Aggregate(mixedThresholds: true);
+    $aggregate = new Aggregate();
     $units = $warnings = [];
     $exit = $incomplete = 0;
     // Bound each summand so sums remain integers, including on malformed input.
@@ -90,7 +90,7 @@ function mergeReports(array $paths, int $buckets): array
     $thresholds = array_map(static fn(array $unit): float => $unit['min_ms'], $units);
     $min = max($thresholds);
     if (min($thresholds) < $min) {
-        $warnings[] = 'Different min_ms thresholds; keeping signals at the highest threshold only.';
+        $warnings[] = 'Different min_ms thresholds; keeping findings at the highest threshold only.';
     }
     $summary = $aggregate->summary($min * 1e6);
     $pipeline = criticalPath($units);

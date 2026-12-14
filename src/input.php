@@ -15,17 +15,17 @@ function counter(mixed $value): bool
     return is_int($value) && $value >= 0;
 }
 
-/** Excluded cases advance the index but never contribute metrics or signals. */
+/** Excluded cases advance the index but never contribute metrics or findings. */
 function validateCaseLists(stdClass $doc, string $error): void
 {
     $observed = $doc->totals->tests + $doc->totals->invalid_tests;
     $excluded = [];
-    $lists = ['excluded' => $doc->excluded, 'slowest' => $doc->slowest];
-    foreach ((array) $doc->signals as $kind => $entries) {
-        $lists["signals.$kind"] = $entries;
+    $lists = ['excluded' => [$doc->excluded, MAX_LISTED], 'slowest' => [$doc->slowest, MAX_LISTED]];
+    foreach ($doc->findings as $i => $finding) {
+        $lists["findings.$i"] = [$finding->examples ?? [], FINDING_EXAMPLES];
     }
-    foreach ($lists as $list => $entries) {
-        if (!is_array($entries) || count($entries) > MAX_PER_SIGNAL) {
+    foreach ($lists as $list => [$entries, $limit]) {
+        if (!is_array($entries) || count($entries) > $limit) {
             throw new RuntimeException("$error bounded case lists.");
         }
         $seen = [];
@@ -44,9 +44,34 @@ function validateCaseLists(stdClass $doc, string $error): void
                 continue;
             }
             $metric = $list === 'slowest' ? 'wall_ns' : 'exposed_ns';
-            if (!isset($doc->files->{$entry->file}) || count($seen) > $doc->totals->tests
-                || !counter($entry->$metric ?? null) || ($metric === 'exposed_ns' && !$entry->$metric)) {
+            if (!isset($doc->files->{$entry->file}) || count($seen) > $doc->totals->tests || !counter($entry->$metric ?? null)) {
                 throw new RuntimeException("$error valid case files and timings.");
+            }
+        }
+    }
+}
+
+/** Findings name what they locate with strings or lists of strings, and weigh it with counters. */
+function validateFindings(stdClass $doc, string $error): void
+{
+    if (!array_is_list($doc->findings)) {
+        throw new RuntimeException("$error a findings list.");
+    }
+    foreach ($doc->findings as $f) {
+        if (!$f instanceof stdClass || !is_string($f->kind ?? null) || !is_string($f->framework ?? null)
+            || !counter($f->exposed_ns ?? null) || !$f->exposed_ns || !counter($f->files ?? null)
+            || (isset($f->top_files) ? !is_array($f->top_files) : !counter($f->cases ?? null) || !is_array($f->examples ?? null))) {
+            throw new RuntimeException("$error findings with kind, weight and examples.");
+        }
+        foreach (array_intersect_key((array) $f, array_flip(LOCATION)) as $value) {
+            if (!is_string($value) && !(is_array($value) && $value && array_filter($value, 'is_string') === $value)) {
+                throw new RuntimeException("$error finding locations.");
+            }
+        }
+        foreach ($f->top_files ?? [] as $top) {
+            if (!is_string($top->file ?? null) || !isset($doc->files->{$top->file}) || !counter($top->layer_ns ?? null)
+                || !counter($top->tests ?? null)) {
+                throw new RuntimeException("$error hotspot files.");
             }
         }
     }
@@ -67,7 +92,7 @@ function validateLayers(stdClass $metrics, string $error): void
     }
 }
 
-/** Validate the report without imposing a closed list of layer or signal names. */
+/** Validate the report without imposing a closed list of layer or finding kinds. */
 function readReport(string $path, string $side): stdClass
 {
     if (str_contains($path, '://') || !is_file($path) || ($json = @file_get_contents($path)) === false) {
@@ -86,13 +111,10 @@ function readReport(string $path, string $side): stdClass
         || (!is_int($doc->min_ms ?? null) && !is_float($doc->min_ms ?? null))
         || !is_finite($doc->min_ms) || $doc->min_ms < 0
         || !($doc->totals ?? null) instanceof stdClass || !($doc->files ?? null) instanceof stdClass
-        || !($doc->signals ?? null) instanceof stdClass) {
-        throw new RuntimeException("$error with runner metadata, totals, files and signals.");
+        || !is_array($doc->findings ?? null) || !is_array($doc->frameworks ?? null)) {
+        throw new RuntimeException("$error with runner metadata, totals, files and findings.");
     }
-    // Reports from before partial reports were introduced are complete.
-    $doc->incomplete_processes ??= 0;
-    $doc->partial ??= false;
-    if (!counter($doc->incomplete_processes) || $doc->partial !== ($doc->incomplete_processes > 0)) {
+    if (!counter($doc->incomplete_processes ?? null) || ($doc->partial ?? null) !== ($doc->incomplete_processes > 0)) {
         throw new RuntimeException("$error with consistent partial and incomplete_processes.");
     }
     $t = $doc->totals;
@@ -121,6 +143,7 @@ function readReport(string $path, string $side): stdClass
             throw new RuntimeException("$error file $key summing to totals.$key.");
         }
     }
+    validateFindings($doc, $error);
     validateCaseLists($doc, $error);
     return $doc;
 }

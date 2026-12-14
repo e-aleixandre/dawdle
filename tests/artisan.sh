@@ -26,7 +26,7 @@ check() {
         $j = json_decode(file_get_contents($argv[1]), flags: JSON_THROW_ON_ERROR);
         $t = $j->totals;
         // One trace from the runner child: no helper, Artisan parent or grandchild wrote one.
-        exit($j->schema === "dawdle/1" && $j->runner_exit === (int) $argv[2] && !isset($j->workers) && !$j->partial
+        exit($j->schema === "dawdle/2" && $j->runner_exit === (int) $argv[2] && !isset($j->workers) && !$j->partial
             && $t->tests === (int) $argv[3] && !$t->invalid_tests && !$t->clipped_tests
             && $t->wall_ns > 0 && array_sum((array) $t->layers_ns) === $t->wall_ns
             && ($argv[4] === "pest" ? $t->pest_tests === $t->tests : $j->slowest[0]->method === $argv[4])
@@ -42,7 +42,7 @@ parallel() {
         $t = $j->totals;
         $found = array_column($j->slowest, "method");
         sort($found);
-        exit($j->schema === "dawdle/1" && $j->workers === (int) $argv[4] && is_string($j->scope)
+        exit($j->schema === "dawdle/2" && $j->workers === (int) $argv[4] && is_string($j->scope)
             && $j->runner_exit === (int) $argv[2] && $j->runner_ns > 0
             && $t->tests === count($found) && !$t->invalid_tests && !$t->clipped_tests
             && implode("|", $found) === $argv[3]

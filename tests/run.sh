@@ -17,7 +17,7 @@ for suite in orm modern; do
 done
 php -n tests/analyzer.php
 php -n tests/context.php
-php -n tests/signals.php
+php -n tests/findings.php
 php -n tests/runner.php
 first=$(bin/dawdle --build)
 test -f "$first"
@@ -118,9 +118,10 @@ vendor/bin/dawdle --format=json --min-ms 0 vendor/bin/phpunit --process-isolatio
     --bootstrap vendor/autoload.php ../../integration/IsolatedFixtureTest.php >"$tmp/fixtures.json"
 php -n -r '
     $j = json_decode(file_get_contents($argv[1]), true, flags: JSON_THROW_ON_ERROR);
-    $w = $j["signals"]["repeated_fixture_world"] ?? [];
-    exit($j["workers"] === 6 && count($w) === 1 && $w[0]["method"] === "testSameA" && $w[0]["shared_cases"] === 3
-        && $w[0]["processes"] === 3 && $w[0]["setup_sql_ops"] === 4 ? 0 : 1);' "$tmp/fixtures.json"
+    $w = array_values(array_filter($j["findings"], fn($f) => $f["kind"] === "repeated_fixture_world"));
+    $x = $w[0]["examples"][0] ?? [];
+    exit($j["workers"] === 6 && count($w) === 1 && $w[0]["cases"] === 3 && str_ends_with($w[0]["file"], "IsolatedFixtureTest.php")
+        && $x["method"] === "testSameA" && $x["shared_cases"] === 3 && $x["processes"] === 3 && $x["setup_sql_ops"] === 4 ? 0 : 1);' "$tmp/fixtures.json"
 
 # A command in the bootstrap runs before the first case and names its caller, not its arguments.
 vendor/bin/dawdle --out "$tmp/outside.json" vendor/bin/phpunit --no-configuration \

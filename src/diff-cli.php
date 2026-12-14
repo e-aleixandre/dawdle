@@ -126,14 +126,17 @@ function humanDiff(array $diff): void
             }
         }
     }
-    if ($diff['signals']) {
-        echo "Signal changes (top 10 per kind only, not savings):\n";
-        foreach (array_slice($diff['signals'], 0, 5) as $s) {
-            printf("  %s %s  %s  %s::%s\n", $s['status'], reportLabel($s['kind']), diffDelta($s['exposed_ns'], true),
-                reportLabel($s['file']), reportLabel($s['method']));
+    if ($diff['findings']) {
+        echo "Finding changes (suite totals, not savings):\n";
+        foreach (array_slice($diff['findings'], 0, 5) as $f) {
+            $kind = $f['kind'] . (isset($f['layer']) ? " {$f['layer']}" : '');
+            $where = $f['site'] ?? $f['file'] ?? $f['factory'] ?? $f['packages'][0] ?? '';
+            $cases = isset($f['cases']) ? sprintf(', cases %d -> %d', $f['cases']['base'], $f['cases']['head']) : '';
+            printf("  %s %s  %s%s  %s\n", $f['status'], reportLabel($kind), diffDelta($f['exposed_ns'], true), $cases,
+                reportLabel($where));
         }
-        if (count($diff['signals']) > 5) {
-            printf("  +%d more in JSON.\n", count($diff['signals']) - 5);
+        if (count($diff['findings']) > 5) {
+            printf("  +%d more in JSON.\n", count($diff['findings']) - 5);
         }
     }
     echo "Verify timing changes with repeated runs of the same tests without the profiler.\n";

@@ -55,7 +55,6 @@ function emitReport(array $doc, string $format, ?string $out): void
     if ($format !== 'json' && $out === null) {
         return;
     }
-    $doc['signals'] = (object) $doc['signals'];
     $doc['files'] = (object) $doc['files'];
     $doc['totals']['layers_ns'] = (object) $doc['totals']['layers_ns'];
     if (isset($doc['outside'])) {

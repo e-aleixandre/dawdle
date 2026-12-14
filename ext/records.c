@@ -7,6 +7,13 @@
 #include "trace.h"
 #include "Zend/zend_alloc.h"
 
+/* A site is two fields: the application caller and its vendor packages. */
+static void site_fields(const struct site *s)
+{
+    trace_text(s->where);
+    trace_text(s->packages);
+}
+
 static void reads_row(const char *scope, const struct reads *r)
 {
     if (r->peak < REPEATED_READS)
@@ -16,7 +23,7 @@ static void reads_row(const char *scope, const struct reads *r)
     trace_number(r->peak);
     trace_number(r->ops);
     trace_number((uint64_t)r->pdo);
-    trace_text(r->site);
+    site_fields(&r->site);
     trace_end_line();
 }
 
@@ -32,7 +39,7 @@ static void measurement_rows(void)
     trace_number((uint64_t)ev->sleep.max);
     trace_number(ev->sleep.sql_between);
     trace_number(ev->process.commands);
-    trace_text(ev->process.site);
+    site_fields(&ev->process.site);
     trace_end_line();
     if (ev->setup.ops || ev->setup.flushes || ev->setup.builds || ev->setup.loads) {
         trace_tag('A');
@@ -51,8 +58,8 @@ static void measurement_rows(void)
         trace_number(ev->sql.ddl);
         trace_number(ev->sql.truncates);
         trace_number((uint64_t)ev->sql.reset_pdo);
-        trace_text(ev->sql.stall_site);
-        trace_text(ev->sql.reset_site);
+        site_fields(&ev->sql.stall_site);
+        site_fields(&ev->sql.reset_site);
         trace_end_line();
     }
 }
@@ -65,7 +72,7 @@ static void profile_rows(void)
     if (ev->lazy.time) {
         trace_tag('L');
         trace_number((uint64_t)ev->lazy.time);
-        trace_text(ev->lazy.site);
+        site_fields(&ev->lazy.site);
         trace_end_line();
     }
     if (!ev->factory.top)
@@ -102,7 +109,7 @@ static void group_row(int g, const struct accounts *a)
 static void boundary_fields(int g)
 {
     const struct evidence *ev = &probe_evidence;
-    trace_text(evidence_boundary_site(g));
+    site_fields(evidence_boundary_site(g));
     trace_number((uint64_t)ev->boundary_sleep[g - FIRST_BOUNDARY]);
     if (g == Redis)
         trace_number(ev->redis_sweeps);
@@ -130,7 +137,7 @@ void record_case(ns elapsed)
     trace_text(c->file);
     trace_text(c->label);
     trace_text(c->method);
-    trace_text(ev->sleep.site);
+    site_fields(&ev->sleep.site);
     trace_end_line();
     trace_tag('X');
     trace_number((uint64_t)ev->pest);
@@ -138,8 +145,8 @@ void record_case(ns elapsed)
     trace_number(ev->factory.peak);
     trace_number(ev->factory.select_peak);
     trace_number((uint64_t)ev->factory.pdo);
-    trace_text(ev->hashing.site);
-    trace_text(ev->hashing.factory_site);
+    site_fields(&ev->hashing.site);
+    site_fields(&ev->hashing.factory_site);
     trace_end_line();
     measurement_rows();
     profile_rows();
@@ -186,7 +193,7 @@ void record_outside(ns now)
     trace_number((uint64_t)(o->seen_case ? now - o->last_end : 0));
     trace_number(o->commands);
     trace_number((uint64_t)o->max_wait);
-    trace_text(o->wait_site);
+    site_fields(&o->wait_site);
     trace_end_line();
     for (int g = 0; g < GROUP_COUNT; g++) {
         if (o->time.calls[g] || o->time.exclusive[g]) {

@@ -1,0 +1,136 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Dawdle;
+
+/**
+ * Library back-off between transport attempts is a retry, unless the case also
+ * runs or polls a child process: a concurrency test waiting for readiness.
+ * Multi-cURL select waits are part of the transfer, not a child.
+ * @param array<string, mixed> $m
+ * @param array<string, array{calls:int, exclusive:int, inclusive:int}> $groups
+ * @param array<string, mixed> $context
+ * @param array<string, mixed>|null $http
+ */
+function sleepPattern(array $m, array $groups, array $context, ?array $http): string
+{
+    $children = $m['spawns'] || isset($groups['Wait'])
+        || ($groups['Poll']['exclusive'] ?? 0) > ($http['multi_wait_ns'] ?? 0);
+    if (!$children && $http && $http['retry_sleep_ns'] && 2 * $http['retry_sleep_ns'] >= $m['layers_ns']['sleep']) {
+        return 'http_retry';
+    }
+    $polling = $m['sleeps'] >= 3 || $context['interleaved'] || isset($groups['Wait']) || isset($groups['Poll']) || $m['spawns'];
+    return $polling ? 'polling' : 'fixed';
+}
+
+/** Split a lead into where it happened and what was measured.
+ * @param array<string, mixed> $lead
+ * @return array{array<string, mixed>, array<string, mixed>}
+ */
+function located(array $lead): array
+{
+    $where = array_intersect_key($lead, array_flip(LOCATION));
+    return [$where, array_diff_key($lead, $where)];
+}
+
+/**
+ * Feed one valid case into the suite findings. Every case with evidence
+ * contributes, however small: the threshold applies to the suite total.
+ * @param array{file:string, method:string, case_index:int} $identity
+ * @param array<string, mixed> $m
+ * @param array<string, array{calls:int, exclusive:int, inclusive:int}> $groups
+ * @param array<string, mixed> $context
+ * @param array<string, array<string, mixed>> $leads Evidence collected while reading the case.
+ */
+function caseFindings(Findings $findings, array $identity, array $m, array $groups, array $context, array $leads): void
+{
+    $events = $m['events'];
+    $layers = $m['layers_ns'];
+    $emit = static function (string $kind, array $where, string $framework, array $evidence) use ($findings, $identity): void {
+        if ($evidence['exposed_ns'] > 0) {
+            $findings->observe($kind, $where, $framework, $identity, $evidence);
+        }
+    };
+    if ($layers['sleep']) {
+        $pattern = sleepPattern($m, $groups, $context, $leads['outbound_http'] ?? null);
+        $emit('sleep', ['pattern' => $pattern] + $context['sleepSite'], stack('app', $events), ['exposed_ns' => $layers['sleep'],
+            'calls' => $m['sleeps'], 'max_sleep_ns' => $m['max_sleep_ns'], 'spawns_in_case' => $m['spawns']]);
+    }
+    if ($layers['process']) {
+        $emit('hotspot', ['layer' => 'process'] + $context['processSite'], 'generic',
+            ['exposed_ns' => $layers['process'], 'spawns' => $m['spawns']]);
+    }
+    foreach (array_intersect_key($leads, BOUNDARIES) as $layer => $lead) {
+        [$where, $evidence] = located($lead);
+        if ($layer === 'outbound_http') {
+            $emit('outbound_http', $where, 'generic', $evidence);
+        } else {
+            $emit('hotspot', ['layer' => $layer] + $where, stack('app', $events), $evidence);
+        }
+    }
+    $hasher = stack('hasher', $events);
+    $emit('password_hashing', ['scope' => 'app'] + $context['hashSite'], $hasher,
+        ['exposed_ns' => $layers['hasher'] - $m['factory_hash_ns']]);
+    $emit('password_hashing', ['scope' => 'factory'] + $context['factoryHashSite'], $hasher, ['exposed_ns' => $m['factory_hash_ns']]);
+    if ($m['gc_calls']) {
+        $calls = $m['gc_calls'];
+        $collected = $m['gc_collected'];
+        if ($calls >= 10 || ($calls >= 3 && $collected < 100 * $calls)) {
+            $emit('gc_thrashing', [], 'generic', ['exposed_ns' => $layers['gc'], 'gc_calls' => $calls, 'gc_collected' => $collected,
+                'collected_per_call' => round($collected / $calls, 2), 'peak_mem_bytes' => $m['peak_mem_bytes']]);
+        }
+    }
+    $orm = stack('orm', $events);
+    foreach (['request_reads' => 'request', 'body_reads' => 'body'] as $lead => $scope) {
+        if (isset($leads[$lead])) {
+            [$where, $evidence] = located($leads[$lead]);
+            $emit('repeated_reads', ['scope' => $scope] + $where, $orm, $evidence);
+        }
+    }
+    if (!$m['clipped_tests'] && $m['factory_peak_select_count'] >= REPEATED_READS) {
+        $emit('repeated_reads', ['scope' => 'factory'], stack('factories', $events), ['exposed_ns' => $m['factory_pdo_ns'],
+            'peak_select_count' => $m['factory_peak_select_count'], 'sql_ops' => $m['factory_sql_ops']]);
+    }
+    $emit('growing_managed_set', ['file' => $identity['file']], 'doctrine',
+        ['exposed_ns' => $m['growth_ns'], 'scans' => $m['scans'], 'visits' => $m['visits']]);
+    $frameworks = ['lazy_loading' => isset($events['LazyLoad']) ? 'laravel' : 'doctrine', 'factory_cascade' => stack('factories', $events),
+        'slow_sql' => 'generic', 'destructive_db_reset' => stack('reset', $events), 'profiler_in_test' => 'generic',
+        'heavy_identity_map' => 'doctrine', 'kernel_reboot_churn' => stack('app', $events), 'over_booted_test' => stack('app', $events),
+        'memory_retention' => 'generic'];
+    foreach (array_intersect_key($leads, $frameworks) as $kind => $lead) {
+        [$where, $evidence] = located($lead);
+        if ($kind === 'heavy_identity_map') {
+            // Like a growing set, a heavy unit of work belongs to the file whose cases share it.
+            $where['file'] = $identity['file'];
+        }
+        $emit($kind, $where, $frameworks[$kind], $evidence);
+    }
+}
+
+/** @param array<string, mixed> $m
+ * @param array<string, mixed> $context
+ * @param array<string, array<string, mixed>> $leads
+ */
+function databaseLeads(array $m, array $context, array &$leads): void
+{
+    // Profiler time alone also leads here, without a database row and its sites.
+    /** @var array<string, mixed> $stall */
+    $stall = $context['stallSite'] ?? [];
+    /** @var array<string, mixed> $reset */
+    $reset = $context['resetSite'] ?? [];
+    $stalled = $m['stalled_sql_ns'];
+    if ($m['stalled_sql_ops'] && $stalled >= .5 * $m['layers_ns']['pdo']) {
+        $leads['slow_sql'] = $stall + ['exposed_ns' => $stalled, 'max_sql_op_ns' => $m['max_sql_op_ns'],
+            'stalled_ops' => $m['stalled_sql_ops'], 'total_sql_ops' => timedSqlCalls($m['sql_ops'], $m['events'])];
+    }
+    if ($m['reset_pdo_ns']) {
+        $leads['destructive_db_reset'] = $reset + ['exposed_ns' => $m['reset_pdo_ns'], 'ddl_ops' => $m['ddl_ops'],
+            'truncate_ops' => $m['truncate_ops'], 'has_subprocesses' => $m['spawns'] > 0 || isset($m['events']['Wait'])];
+    }
+    if ($m['layers_ns']['profiler']) {
+        $events = array_intersect_key($m['events'], array_flip(LAYERS['profiler']));
+        $leads['profiler_in_test'] = ['collectors' => array_keys($events), 'exposed_ns' => $m['layers_ns']['profiler'],
+            'calls' => array_sum(array_column($events, 'calls'))];
+    }
+}

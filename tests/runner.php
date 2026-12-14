@@ -55,16 +55,18 @@ try {
     rmdir($dir);
 }
 
-// Outside blocks sum across processes; the slowest wait keeps its own site, or none.
+// Outside blocks sum across processes; the slowest wait keeps its own site and packages, or none.
 $report = static fn(int $wait, ?string $site): array => ['totals' => ['tests' => 1, 'invalid_tests' => 0, 'wall_ns' => 1,
-    'layers_ns' => ['other' => 1], 'clipped_tests' => 0, 'db_without_pdo_tests' => 0], 'files' => [], 'signals' => [],
+    'layers_ns' => ['other' => 1], 'clipped_tests' => 0, 'db_without_pdo_tests' => 0], 'files' => [], 'findings' => new Dawdle\Findings(),
     'slowest' => [], 'excluded' => [], 'outside' => ['wall_ns' => $wait, 'max_wait_ns' => $wait]
-    + ($site !== null ? ['max_wait_site' => $site] : [])];
+    + ($site !== null ? ['max_wait_site' => $site, 'max_wait_packages' => ['symfony/process']] : [])];
 $aggregate = new Dawdle\Aggregate();
 $aggregate->append($report(5, 'a.php:1'));
 $aggregate->append($report(3, 'b.php:1'));
-$outside = $aggregate->summary()['outside'];
-expect($outside['wall_ns'] === 8 && $outside['max_wait_ns'] === 5 && $outside['max_wait_site'] === 'a.php:1', 'outside sum');
+$outside = $aggregate->summary(0)['outside'];
+expect($outside['wall_ns'] === 8 && $outside['max_wait_ns'] === 5 && $outside['max_wait_site'] === 'a.php:1'
+    && $outside['max_wait_packages'] === ['symfony/process'], 'outside sum');
 $aggregate->append($report(9, null));
-expect(!isset($aggregate->summary()['outside']['max_wait_site']), 'site belongs to the slowest wait');
+$outside = $aggregate->summary(0)['outside'];
+expect(!isset($outside['max_wait_site']) && !isset($outside['max_wait_packages']), 'site belongs to the slowest wait');
 echo "OK: runner configuration and outside aggregation\n";

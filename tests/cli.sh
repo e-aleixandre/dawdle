@@ -30,7 +30,7 @@ grep -q 'compiler' "$out/stderr"
 expect 0 "$cli" --format json --min-ms=0.1 --out "$out/result with spaces.json" -- vendor/bin/phpunit --no-configuration --filter testExitStatus "$fixture"
 cmp "$out/stdout" "$out/result with spaces.json"
 grep -q 'PHPUnit' "$out/stderr"
-php -r '$j=json_decode(file_get_contents($argv[1]), flags: JSON_THROW_ON_ERROR); exit($j->schema==="dawdle/1" && $j->min_ms===0.1 && is_object($j->signals) && $j->totals->tests===1 && !$j->runner_exit ? 0 : 1);' "$out/stdout"
+php -r '$j=json_decode(file_get_contents($argv[1]), flags: JSON_THROW_ON_ERROR); exit($j->schema==="dawdle/2" && $j->min_ms===0.1 && is_array($j->findings) && !isset($j->signals) && is_array($j->frameworks) && $j->totals->tests===1 && !$j->runner_exit ? 0 : 1);' "$out/stdout"
 cp "$out/stdout" "$out/reference"
 expect 2 "$cli" --out "$out/result with spaces.json" vendor/bin/phpunit "$fixture"
 cmp "$out/reference" "$out/result with spaces.json"
@@ -41,14 +41,15 @@ cp "$out/stdout" "$out/failed.json"
 expect 0 env DAWDLE_SO="$out/missing.so" "$cli" diff --format=json "$out/reference" "$out/failed.json"
 php -n -r '
     $j = json_decode(file_get_contents($argv[1]), flags: JSON_THROW_ON_ERROR);
-    exit($j->schema === "dawdle-diff/1" && $j->base->runner_exit === 0 && $j->head->runner_exit === 1
+    exit($j->schema === "dawdle-diff/2" && $j->base->runner_exit === 0 && $j->head->runner_exit === 1
         && str_contains(implode(" ", $j->warnings), "runner_exit") && count((array) $j->files) === 1 ? 0 : 1);
 ' "$out/stdout"
-# Invalid metadata and impossible signal references must not produce findings.
+# Invalid metadata and impossible case references must not produce findings.
 php -n -r '
     $j = json_decode(file_get_contents($argv[1]), flags: JSON_THROW_ON_ERROR);
     $s = $j->slowest[0];
-    $j->signals->sleep = [["file" => $s->file, "method" => $s->method, "case_index" => 2, "exposed_ns" => 1]];
+    $j->findings = [["kind" => "sleep", "exposed_ns" => 1, "cases" => 1, "files" => 1, "framework" => "generic",
+        "examples" => [["file" => $s->file, "method" => $s->method, "case_index" => 2, "exposed_ns" => 1]]]];
     file_put_contents($argv[2], json_encode($j));
 ' "$out/reference" "$out/impossible.json"
 expect 2 "$cli" diff --format=json "$out/reference" "$out/impossible.json"
@@ -105,7 +106,8 @@ php -n -r '
     $ids = array_column($r["slowest"], "case_index");
     sort($ids);
     exit($r["workers"] === 4 && $r["runner_exit"] === 0 && !$r["partial"] && $t["tests"] === 8 && !$t["invalid_tests"]
-        && $ids === range(1, 8) && count($r["signals"]["sleep"]) === 4 && $t["sleeps"] === 4
+        && $ids === range(1, 8) && array_sum(array_column(array_filter($r["findings"], fn($f) => $f["kind"] === "sleep"), "cases")) === 4
+        && $t["sleeps"] === 4
         && count($r["files"]) === 1 && reset($r["files"])["tests"] === 8
         && array_sum($t["layers_ns"]) === $t["wall_ns"] ? 0 : 1);' "$out/stdout"
 cp "$out/stdout" "$out/workers.json"
