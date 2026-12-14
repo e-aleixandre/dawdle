@@ -82,16 +82,19 @@ final class Aggregate
         return $entries;
     }
 
-    /** Both levels of the report. The suite totals and the findings come first and
-     * the per-file metrics last, so a reader that stops early still has the summary.
+    /** Both levels of the report. The suite totals, the time outside cases, the
+     * excluded cases and the findings come first and the per-file metrics last,
+     * so a reader that stops early still has the summary and what it leaves out.
+     * @param ?string $project The profiled project's directory; null in a merge.
      * @return array<string, mixed>
      */
-    public function summary(float $minNs): array
+    public function summary(float $minNs, ?string $project = null): array
     {
         uasort($this->files, static fn(array $a, array $b): int => $b['wall_ns'] <=> $a['wall_ns']);
         $outside = $this->outside ? ['outside' => $this->outside + $this->wait] : [];
         return ['frameworks' => frameworks($this->totals['events'] ?? [], $this->outside['events'] ?? []),
-            'totals' => $this->totals, 'findings' => $this->findings->report($minNs, $this->totals, $this->files)]
-            + $outside + ['slowest' => $this->slowest, 'excluded' => $this->excluded, 'files' => $this->files];
+            'totals' => $this->totals] + $outside + ['excluded' => $this->excluded,
+            'findings' => $this->findings->report($minNs, $this->totals, $this->files, $project),
+            'slowest' => $this->slowest, 'files' => $this->files];
     }
 }

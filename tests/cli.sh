@@ -161,6 +161,11 @@ grep -Fxq "BIN:$alt" "$out/stdout"
 root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 expect 2 "$alt" -n "$root/src/cli.php" --php "$real" "$out/which.php"
 grep -q 'must be the PHP that runs Dawdle' "$out/stderr"
+# The PHP chosen for Dawdle also runs its subcommands, which take no runner.
+expect 0 "$cli" --php "$alt" diff --format=json "$out/reference" "$out/reference"
+grep -q '"schema": "dawdle-diff/2"' "$out/stdout"
+expect 0 "$cli" --php="$alt" merge --format=json "$out/reference" "$out/reference"
+grep -q '"schema": "dawdle/2"' "$out/stdout"
 echo 'OK: alternate PHP binary, environment, precedence and cache'
 expect 2 "$cli" --php "$out/mark.php" "$out/which.php"
 expect 2 "$cli" --php "$out/missing-php" "$out/which.php"
@@ -176,6 +181,19 @@ printf 'invalid module' >"$cached"
 expect 0 env XDG_CACHE_HOME="$heal" "$cli" --build
 test "$(cat "$out/stdout")" = "$cached"
 php -n -d "extension=$cached" -r 'exit(phpversion("dawdle") === "0.3.0" ? 0 : 1);'
+
+# A project checked out below a vendor directory, such as a package under development, keeps its own call sites.
+project=$PWD
+nested=$out/vendor/acme/app
+mkdir -p "$nested"
+printf '%s\n' '<?php' 'final class NestedSiteTest extends PHPUnit\Framework\TestCase' '{' '    public function testSleeps(): void' '    {' \
+    '        usleep(20000);' '        self::assertTrue(true);' '    }' '}' >"$nested/NestedSiteTest.php"
+(cd "$nested" && "$project/$cli" --format=json --min-ms 0 "$project/vendor/bin/phpunit" --no-configuration \
+    --bootstrap "$project/vendor/autoload.php" NestedSiteTest.php) >"$out/nested.json" 2>"$out/stderr" || { cat "$out/stderr" >&2; exit 1; }
+php -n -r '
+    $j = json_decode(file_get_contents($argv[1]), true, flags: JSON_THROW_ON_ERROR);
+    $sleeps = array_values(array_filter($j["findings"], fn($f) => $f["kind"] === "sleep"));
+    exit(count($sleeps) === 1 && ($sleeps[0]["site"] ?? "") === "NestedSiteTest.php:6" ? 0 : 1);' "$out/nested.json"
 
 # Xdebug/pcov warning only appears when such an extension is really active.
 expect 23 "$cli" "$out/error.php"

@@ -349,6 +349,7 @@ static const struct rule methods[] = {
     {"Illuminate\\Database\\Console\\Migrations\\FreshCommand", "handle", 0, MigrateFresh},
     {"Illuminate\\Database\\Console\\Migrations\\MigrateCommand", "handle", 0, Migrate},
     {"Illuminate\\Database\\Console\\Migrations\\RollbackCommand", "handle", 0, Rollback},
+    {"Illuminate\\Database\\Schema\\", "load", SCOPE_PREFIX, SchemaLoad},
     {"Illuminate\\Database\\Connection", "run", 0, Connection},
     {"Illuminate\\Database\\Connection", "event", 0, QUERY_EVENT},
     {"Illuminate\\Database\\Connection", "logQuery", 0, COLLECTOR},

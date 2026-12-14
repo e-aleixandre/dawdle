@@ -24,7 +24,7 @@ typedef int64_t ns;
     X(Sleep) X(Poll) X(Spawn) X(Wait) X(GC) X(AppRefresh) \
     X(AppBootstrap) X(AppBoot) X(ConfigReload) X(RouteReload) X(LazyRefresh) X(RefreshDatabase) \
     X(DatabaseMigrations) X(DatabaseTransactions) \
-    X(MigrateFresh) X(Migrate) X(Rollback) X(Connection) X(EloquentModel) X(EloquentBuilder) \
+    X(MigrateFresh) X(Migrate) X(Rollback) X(SchemaLoad) X(Connection) X(EloquentModel) X(EloquentBuilder) \
     X(LazyLoad) X(Factory) X(FactoryItem) X(LaravelHash) X(Bcrypt) X(Argon) \
     X(PasswordHash) X(PasswordVerify) X(FactoryBcrypt) X(FactoryArgon) X(FactoryHash) X(MockCreate) \
     X(MockExpect) X(MockVerify) X(MockCheck) X(ProphecyCreate) X(ProphecyExpect) X(ProphecyVerify) \
@@ -276,6 +276,7 @@ void probe_park_case(void);
 void probe_count_command(void);
 
 /* Evidence (evidence.c), called by the accounting for each case frame. */
+void evidence_start(void);
 void evidence_reset(void);
 int evidence_enter(int group, zend_execute_data *e, struct case_frame *f);
 void evidence_boundary(int group, zend_execute_data *e);

@@ -232,7 +232,7 @@ function profile(array $runner, string $module, string $scratch, bool $json, flo
     }
     $rc = waitRunner($child);
     $elapsed = hrtime(true) - $started;
-    $report = readSpool("$scratch/spool", $min, serial: !$workers);
+    $report = readSpool("$scratch/spool", $min, serial: !$workers, project: getcwd() ?: null);
     // The outcome of the run belongs with the envelope, ahead of the findings.
     return ['schema' => $report['schema'], 'php' => $report['php'], 'runner_exit' => $rc, 'runner_ns' => $elapsed] + $report;
 }

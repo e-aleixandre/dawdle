@@ -92,5 +92,6 @@ report.
   below its own `min_ms`, so a cause that was just below the threshold in every
   shard is missing even if its sum would pass. Use the same `--min-ms` (or zero) on every shard
   when you merge.
-- The terminal summary ends with the same `Investigate` list as a single run. A
+- The terminal summary shows the merged `outside` block when it is material, as for a single run, and
+  ends with the same `Investigate` list as a single run. A
   `repeated_reads` with ten or more identical SELECTs keeps its always-reported rule.

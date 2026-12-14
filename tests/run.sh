@@ -58,7 +58,7 @@ echo 'OK: compiler, reusable private cache, phpize, spool validation'
 integration() {
     case $1 in
         orm) tests='PrepareTest RuntimeTest RetentionTest RecoveryTest DepthTest ObservationTest AdapterTest ToolsTest KernelTest ComponentsTest DoctrineSuiteTest DoctrineDiagnosticsTest DoctrineReadsTest FoundryCascadeTest FlushCascadeTest CallSiteTest SqlFloodTest RepeatedReadTimeTest' ;;
-        modern) tests='HookTest IsolationTest EcosystemTest LazyDatabaseTest MigrationsTest TruncationTest LaravelSuiteTest LaravelBootTest LaravelCachedConfigTest LaravelCachedBootTest LaravelDiagnosticsTest CakeOrmTest PestFileTest LaravelReadsTest LaravelCascadeTest InfrastructureTest TransportTest VendorPathTest SideEffectsTest IsolatedFixtureTest' ;;
+        modern) tests='HookTest IsolationTest EcosystemTest LazyDatabaseTest MigrationsTest SchemaDumpTest TruncationTest LaravelSuiteTest LaravelBootTest LaravelCachedConfigTest LaravelCachedBootTest LaravelDiagnosticsTest CakeOrmTest PestFileTest LaravelReadsTest LaravelCascadeTest InfrastructureTest TransportTest VendorPathTest SideEffectsTest IsolatedFixtureTest' ;;
     esac
     for test in $tests; do
         runner=vendor/bin/phpunit
@@ -72,7 +72,7 @@ integration() {
         grep -q '^Dawdle |' "$out/$test.log"
         grep -q '^Slowest tests:' "$out/$test.log"
         if [ "$test" = RecoveryTest ]; then
-            grep -q 'partial report; 1 invalid' "$out/$test.log"
+            grep -q '^WARNING: 1 invalid case(s) excluded' "$out/$test.log"
             grep -q 'testFiber (Fiber switch' "$out/$test.log"
         fi
         if [ "$test" = IsolationTest ]; then

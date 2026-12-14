@@ -441,8 +441,8 @@ $both = $boot(['ConfigReload' => [3, 1_000_000], 'RouteReload' => [3, 2_000_000]
 $routes = $boot(['RouteReload' => [3, 2_000_000]]);
 $cached = $boot([]);
 expect(str_contains($both, 'loads config and routes from files again at later boots (0.003 s)')
-    && str_contains($both, 'WithCachedConfig and WithCachedRoutes testing traits load them'), 'Laravel reloads config and routes');
-expect(str_contains($routes, 'loads routes from files again') && str_contains($routes, 'the WithCachedRoutes testing trait loads it')
+    && str_contains($both, 'WithCachedConfig and WithCachedRoutes testing traits load config and routes'), 'Laravel reloads config and routes');
+expect(str_contains($routes, 'loads routes from files again') && str_contains($routes, 'the WithCachedRoutes testing trait loads routes')
     && !str_contains($routes, 'WithCachedConfig'), 'only the missing cache');
 expect(!str_contains($cached, 'WithCached') && str_contains($cached, 'service providers do in register() and boot()'),
     'no caching trait once config and routes are cached');
@@ -492,8 +492,87 @@ echo "OK: safe recipes\n";
 
 // The summary leads and the per-file metrics close the report, for readers that stop early.
 $keys = array_keys(report(sample(['Sleep' => [1, 1000]])));
-expect($keys === ['frameworks', 'totals', 'findings', 'slowest', 'excluded', 'files'], 'findings right after totals');
+expect($keys === ['frameworks', 'totals', 'excluded', 'findings', 'slowest', 'files'], 'excluded and findings right after totals');
 echo "OK: report order\n";
+
+// What findings explain of a layer: each finding's own time, shared by its layers, never more than a layer holds.
+$world = ['kind' => 'repeated_fixture_world', 'exposed_ns' => 320_000_000_000, 'nested_sleep_ns' => 315_000_000_000];
+$layers = ['sleep' => 315_000_000_000, 'pdo' => 40_000_000_000, 'eloquent' => 10_000_000_000, 'setup' => 0, 'other' => 5_000_000_000];
+expect(Dawdle\explained([$world], $layers) === ['pdo' => 4_000_000_000, 'eloquent' => 1_000_000_000],
+    'a setup that mostly sleeps explains only its own time');
+$totals = ['wall_ns' => array_sum($layers), 'layers_ns' => $layers];
+$files = ['tests/A.php' => ['layers_ns' => $layers, 'tests' => 1]];
+expect(array_column(Dawdle\hotspots($totals, $files, Dawdle\explained([$world], $layers), 0.0), 'layer') === ['sleep', 'pdo'],
+    'the sleep inside a setup does not hide the pdo layer');
+$shared = ['kind' => 'repeated_fixture_world', 'exposed_ns' => 6_000_000_000];
+expect(Dawdle\explained([$shared], ['setup' => 1_000_000_000, 'factory' => 2_000_000_000, 'pdo' => 3_000_000_000, 'eloquent' => 0])
+    === ['setup' => 1_000_000_000, 'factory' => 2_000_000_000, 'pdo' => 3_000_000_000], 'a setup on several layers counts once');
+// A setup's time is shared by its own file's layers, not diluted by other files' test bodies.
+$world = ['kind' => 'repeated_fixture_world', 'file' => 'tests/A.php', 'exposed_ns' => 30_000_000_000];
+$suite = ['factory' => 12_000_000_000, 'eloquent' => 8_000_000_000, 'pdo' => 50_000_000_000];
+$byFile = ['tests/A.php' => ['layers_ns' => ['factory' => 12_000_000_000, 'eloquent' => 8_000_000_000, 'pdo' => 10_000_000_000]],
+    'tests/B.php' => ['layers_ns' => ['pdo' => 40_000_000_000]]];
+expect(Dawdle\explained([$world], $suite, $byFile) === ['factory' => 12_000_000_000, 'eloquent' => 8_000_000_000, 'pdo' => 10_000_000_000],
+    "a setup explains its own file's layers");
+$stall = ['kind' => 'slow_sql', 'exposed_ns' => 3_000_000_000];
+$reads = ['kind' => 'repeated_reads', 'exposed_ns' => 3_000_000_000];
+$pdo = ['pdo' => 4_000_000_000, 'other' => 36_000_000_000];
+$explained = Dawdle\explained([$stall, $reads], $pdo);
+$hotspot = ['kind' => 'hotspot', 'layer' => 'pdo', 'exposed_ns' => 4_000_000_000, 'top_files' => []];
+expect($explained === ['pdo' => 4_000_000_000] && Dawdle\weight($hotspot, $explained) === 0,
+    'overlapping findings explain a layer at most once');
+echo "OK: explained layer time\n";
+
+// Recipes that depend on what the run observed.
+$resetFinding = static fn(int $ddl, int $truncates, int $ns): string => Dawdle\advice(['kind' => 'destructive_db_reset',
+    'scope' => 'setup', 'framework' => 'doctrine', 'exposed_ns' => $ns, 'ddl_ops' => $ddl, 'truncate_ops' => $truncates], []);
+$truncating = $resetFinding(0, 100, 1_000_000_000);
+expect(str_contains($truncating, 'DELETE') && str_contains($truncating, 'fsync'), 'slow truncation: cheaper on small tables, check durability');
+expect(!str_contains($resetFinding(0, 100, 100_000_000), 'fsync'), 'control: fast truncation');
+$schema = $resetFinding(10, 90, 1_000_000_000);
+expect(!str_contains($schema, 'DELETE') && str_contains($schema, 'fsync'), 'schema changes are not a DELETE');
+$resetHotspot = static fn(array $events, int $ns): string => Dawdle\advice(['kind' => 'hotspot', 'layer' => 'database_reset',
+    'framework' => 'generic', 'exposed_ns' => $ns, 'top_files' => []], $events);
+$migrating = ['MigrateFresh' => ['calls' => 2, 'inclusive_ns' => 6_000_000_000]];
+expect(str_contains($resetHotspot($migrating, 6_000_000_000), 'schema:dump') && str_contains($resetHotspot($migrating, 6_000_000_000), 'fsync')
+    && !str_contains($resetHotspot($migrating, 1_000_000_000), 'fsync'), 'a long reset may be the server writing');
+$dumped = $resetHotspot($migrating + ['SchemaLoad' => ['calls' => 2, 'inclusive_ns' => 5_000_000_000]], 1_000_000_000);
+expect(!str_contains($dumped, 'schema:dump') && str_contains($dumped, 'migrate:fresh'), 'a loaded schema dump is not advised again');
+$gc = static fn(array $events): string => Dawdle\advice(['kind' => 'hotspot', 'layer' => 'gc', 'framework' => 'generic',
+    'exposed_ns' => 1, 'top_files' => []], $events + ['GC' => ['calls' => 10, 'inclusive_ns' => 1]]);
+expect(str_contains($gc(['InitContainer' => ['calls' => 5, 'inclusive_ns' => 1]]), 'ensureKernelShutdown()')
+    && !str_contains($gc(['InitContainer' => ['calls' => 4, 'inclusive_ns' => 1]]), 'ensureKernelShutdown()'), 'collections after kernel shutdowns');
+expect(str_contains(Dawdle\advice(['kind' => 'slow_sql', 'framework' => 'generic', 'exposed_ns' => 1], []), 'slow file alone first'),
+    'a slow statement may depend on earlier tests');
+$boot = static fn(int $reload, ?string $project = null): string => Dawdle\advice(['kind' => 'hotspot', 'layer' => 'laravel_app',
+    'framework' => 'laravel', 'exposed_ns' => 1_000_000_000, 'top_files' => []],
+    ['ConfigReload' => ['calls' => 9, 'inclusive_ns' => $reload]], $project);
+expect(str_starts_with($boot(200_000_000), 'No specific cause found. Laravel creates and boots the application for every test. It loads config')
+    && str_contains($boot(200_000_000), 'WithCachedConfig'), 'a material reload leads with the caching trait');
+expect(str_contains($boot(90_000_000), 'boots the application for every test. Start with what service providers do')
+    && str_contains($boot(90_000_000), 'WithCachedConfig'), 'a small reload leads with the service providers');
+$share = static fn(int $reload, int $layer): string => Dawdle\advice(['kind' => 'hotspot', 'layer' => 'laravel_app',
+    'framework' => 'laravel', 'exposed_ns' => $layer, 'top_files' => []], ['ConfigReload' => ['calls' => 9, 'inclusive_ns' => $reload]]);
+expect(str_contains($share(120_000_000, 1_000_000_000), 'test. Start with what service providers do')
+    && str_contains($share(90_000_000, 200_000_000), 'test. Start with what service providers do')
+    && str_contains($share(120_000_000, 200_000_000), 'test. It loads config'), 'a reload leads only past both thresholds');
+$old = sys_get_temp_dir() . '/dawdle-laravel-' . getmypid();
+$testing = "$old/vendor/laravel/framework/src/Illuminate/Foundation/Testing";
+mkdir($testing, 0700, true);
+try {
+    expect(!str_contains($boot(200_000_000, $old), 'WithCachedConfig') && str_contains($boot(200_000_000, $old), 'It loads config')
+        && str_contains($boot(200_000_000, $old), 'Start with what service providers do'), 'no trait this Laravel lacks');
+    touch("$testing/WithCachedConfig.php");
+    expect(str_contains($boot(200_000_000, $old), '(0.200 s). The WithCachedConfig testing trait loads config once per process.'),
+        'an installed trait needs no hedge');
+} finally {
+    unlink("$testing/WithCachedConfig.php");
+    for ($d = $testing; $d !== $old; $d = dirname($d)) {
+        rmdir($d);
+    }
+    rmdir($old);
+}
+echo "OK: recipes from what the run observed\n";
 
 // Worker traces: one file seen by two processes is one file, its cases add up.
 $workerSpool = sys_get_temp_dir() . '/dawdle-workers-' . getmypid();

@@ -198,16 +198,22 @@ function run(array $args): int
         echo 'Dawdle ', VERSION, "\n";
         return 0;
     }
-    if ($args[0] === 'merge' || $args[0] === 'diff') {
+    // bin/dawdle has already started this controller with the PHP that --php names.
+    $command = match (true) {
+        str_starts_with($args[0], '--php=') => array_slice($args, 1),
+        $args[0] === '--php' => array_slice($args, 2),
+        default => $args,
+    };
+    if (in_array($command[0] ?? null, ['merge', 'diff'], true)) {
         require __DIR__ . '/input.php';
-        if ($args[0] === 'merge') {
+        if ($command[0] === 'merge') {
             require __DIR__ . '/merge.php';
             require __DIR__ . '/merge-cli.php';
-            return runMerge(array_slice($args, 1));
+            return runMerge(array_slice($command, 1));
         }
         require __DIR__ . '/diff.php';
         require __DIR__ . '/diff-cli.php';
-        return runDiff(array_slice($args, 1));
+        return runDiff(array_slice($command, 1));
     }
     $opts = options($args);
     if ((PHP_OS_FAMILY !== 'Linux' && !(isMac() && php_uname('m') === 'arm64'))

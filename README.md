@@ -60,8 +60,10 @@ Keep all data local.
 
 Require schema dawdle/2 and runner_exit 0.
 Check partial, totals.invalid_tests and
-totals.clipped_tests. findings come right
-after totals, ranked by suite time: read
+totals.clipped_tests. After totals come
+outside (when present: time outside test
+cases, such as bootstrap) and excluded,
+then findings, ranked by suite time: read
 the first ten (jq '.findings[:10]'
 dawdle.json, or the top of the file). Each
 has a kind, a site, exposed_ns summed over

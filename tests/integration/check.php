@@ -62,10 +62,11 @@ function validate(string $name, string $raw, int $tests): array
         "$name: findings and frameworks must be lists");
     ensure(array_key_exists('min_ms', $r) && is_numeric($r['min_ms']), "$name: min_ms is missing");
     ensure(($r['runner_exit'] ?? null) === 0 && $r['partial'] === false, "$name: runner exit status");
-    // A reader that stops early still gets the outcome, the totals and the findings, line by line.
+    // A reader that stops early still gets the outcome, the totals, what they leave out and the findings, line by line.
     $keys = array_keys($r);
+    $summary = [...(isset($r['outside']) ? ['outside'] : []), 'excluded', 'findings'];
     ensure(array_slice($keys, 0, 4) === ['schema', 'php', 'runner_exit', 'runner_ns'] && end($keys) === 'files'
-        && array_search('findings', $keys, true) === array_search('totals', $keys, true) + 1
+        && array_slice($keys, array_search('totals', $keys, true) + 1, count($summary)) === $summary
         && substr_count($raw, "\n") > 100, "$name: report order and layout");
     ensure(!str_contains($raw, 'canary') && !str_contains($raw, 'eval()'), "$name: sensitive or generated data in the report");
 
@@ -87,7 +88,8 @@ function validate(string $name, string $raw, int $tests): array
         );
     }
     // Findings rank by the time each adds to the others: hotspots by what no finding explains.
-    $explained = Dawdle\explained(array_values(array_filter($r['findings'], static fn(array $f): bool => !isset($f['top_files']))));
+    $explained = Dawdle\explained(array_values(array_filter($r['findings'], static fn(array $f): bool => !isset($f['top_files']))),
+        $r['totals']['layers_ns'], $r['files']);
     $previous = PHP_INT_MAX;
     foreach ($r['findings'] as $f) {
         ensure(!in_array($f['kind'], LAYER_ONLY, true), "$name: layer-only finding {$f['kind']}");
@@ -564,6 +566,20 @@ $checks = [
         ensure($t['sql_ops'] > 0 && calls($t, 'Spawn') > 0 && $t['layers_ns']['pdo'] === 0 && $t['layers_ns']['process'] === 0
             && $t['layers_ns']['database_reset'] >= 20_000_000 && !found($r, 'hotspot', 'process') && !found($r, 'slow_sql'),
             'reset work is charged to the reset');
+    },
+
+    // Laravel loads a schema dump before migrating; the reset owns it, and schema:dump is not advised again.
+    'SchemaDumpTest' => static function (string $raw, string $name): void {
+        $r = validate($name, $raw, 1);
+        $t = $r['totals'];
+        exact($t, ['Migrate' => 1, 'SchemaLoad' => 1], $name);
+        // The dump's statements run inside the migration, so all of the load is reset time.
+        ensure($t['events']['SchemaLoad']['inclusive_ns'] > 0
+            && $t['layers_ns']['database_reset'] >= $t['events']['SchemaLoad']['inclusive_ns']
+            && !found($r, 'destructive_db_reset'), "$name: the dump is the reset's own work");
+        foreach ($r['findings'] as $f) {
+            ensure(!str_contains($f['advice'], 'schema:dump'), "$name: schema:dump advised although the dump loads");
+        }
     },
 
     'TruncationTest' => static function (string $raw, string $name): void {

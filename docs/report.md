@@ -23,6 +23,8 @@ To aggregate CI shards into another `dawdle/2` report, use [`dawdle merge`](merg
   "incomplete_processes": 0,
   "frameworks": ["laravel"],
   "totals": { "tests": 120, "invalid_tests": 0, "wall_ns": 30000000000, "...": "other metrics" },
+  "outside": { "wall_ns": 1200000000, "...": "work outside the cases" },
+  "excluded": [],
   "findings": [
     {
       "kind": "password_hashing", "scope": "factory", "site": "database/factories/UserFactory.php:31",
@@ -34,12 +36,11 @@ To aggregate CI shards into another `dawdle/2` report, use [`dawdle merge`](merg
     }
   ],
   "slowest": [{ "file": "tests/FooTest.php", "method": "testFoo", "case_index": 1, "wall_ns": 900000000 }],
-  "excluded": [],
   "files": { "tests/FooTest.php": { "...": "metrics of that file" } }
 }
 ```
 
-The run's outcome, `totals` and `findings` come first and `files` comes last, so a reader that only takes the beginning of a large report (`jq '.findings[:10]'`, or the first lines) still gets the summary. Key order is a convenience, not part of the contract.
+The run's outcome, `totals`, `outside` (when present), `excluded` and `findings` come first and `files` comes last, so a reader that only takes the beginning of a large report (`jq '.findings[:10]'`, or the first lines) still gets the summary and sees what case time leaves out. Key order is a convenience, not part of the contract.
 
 - `runner_exit` is the test command's status. `runner_ns` measures the entire command, including bootstrap and teardown, not the module build.
 - `min_ms`: inclusive minimum **suite-wide exposure per finding** (default 10). Zero includes any positive exposure. `findings` and `files` are lists/objects even when empty. See [Findings](#findings).
@@ -65,7 +66,7 @@ The run's outcome, `totals` and `findings` come first and `files` comes last, so
     `hasher`, `sleep`, `process`, `gc`, `profiler`, `factory`, `mockery`, `setup`, `body`, `teardown`, `request`, `other`, ...).
     Layers sum exactly to `wall_ns`. Layer time is not repeated as a finding unless something specific explains it or no finding does (see `hotspot`).
     Directory scans that a framework makes on its own while it boots (Laravel's bootstrap and boot, including the console or HTTP kernel's own bootstrap, a Symfony kernel boot or container build), with only vendor code between the scan and the boot, count in that boot's layer (`laravel_app`, `kernel`), not in `filesystem_scan`: a scan from application code inside the boot, such as a service provider, keeps its own `filesystem_scan` site.
-    The SQL statements and child processes that a Laravel reset runs (`RefreshDatabase`, `DatabaseMigrations`, `DatabaseTruncation`, `migrate:fresh`, `migrate`, `migrate:rollback`) count in `database_reset`, not in `pdo` or `process`: they are the reset's own work, such as migrations or a schema dump loaded with the database client.
+    The SQL statements and child processes that a Laravel reset runs (`RefreshDatabase`, `DatabaseMigrations`, `DatabaseTruncation`, `migrate:fresh`, `migrate`, `migrate:rollback`) count in `database_reset`, not in `pdo` or `process`: they are the reset's own work, such as migrations or a schema dump loaded with the database client. Loading the dump itself (`SchemaLoad`) is also `database_reset`.
   - `events`: per event `calls` and `inclusive_ns`. Inclusive times overlap and
     must not be added together. Some events count what boots repeat: `ConfigReload`
     and `RouteReload` are Laravel's `LoadConfiguration::loadConfigurationFiles` and
@@ -73,7 +74,9 @@ The run's outcome, `totals` and `findings` come first and `files` comes last, so
     first one of the process that loaded them (config and routes not cached), and
     `BuildContainer` is a Symfony `Kernel::buildContainer`, one per container the
     kernel builds instead of loading it from its cache (`Compile` keeps
-    `ContainerBuilder::compile` and `Kernel::dumpContainer`).
+    `ContainerBuilder::compile` and `Kernel::dumpContainer`). `SchemaLoad` is
+    Laravel loading a schema dump (`load` of a class in `Illuminate\Database\Schema\`)
+    while it migrates; with it, advice no longer suggests `php artisan schema:dump`.
   - SQL: `sql_ops`, `sql_template_calls`, `sql_distinct_per_case_sum`,
     `sql_repeats`, `peak_template_count`, `max_sql_op_ns`, `stalled_sql_ops`,
     `stalled_sql_ns`, `ddl_ops`, `truncate_ops`, `reset_pdo_ns`. Only counts
@@ -182,7 +185,8 @@ and drops the waiting parent.
   during a handoff is never counted. [`dawdle merge`](merge.md) sums it
   across shards in the same way.
 - The terminal shows the phases and the three largest layers when `outside`
-  is at least 1 s and 10% of observed time (outside plus cases).
+  is at least 1 s and 10% of observed time (outside plus cases); so does the
+  summary of `dawdle merge`.
 
 ## Findings
 
@@ -257,7 +261,7 @@ Notes by kind:
 A `hotspot` names where time went when no diagnosis explains it. Two forms:
 
 - **A located call.** Boundary calls (`redis`, `crypto_kdf`, `mailer`, `blade`, `bus`, `filesystem_scan`) and child process waits and spawns (`process`) are grouped by `layer`, `site` and `packages`. Exposure is the inclusive time of the calls, so it can include time that also appears under `sleep` or `outbound_http` (`nested_sleep_ns`; see [Infrastructure boundaries](#infrastructure-boundaries)). Evidence: `calls` and `nested_sleep_ns` on the finding; `flush_or_keys_ops` (`redis`) or `spawns` (`process`) in the examples. Like any finding, they appear only when their suite-wide total passes `--min-ms`; the `site` is absent when no application frame was found.
-- **A layer.** A layer (`layer`, no `site`) becomes a hotspot when all hold: it takes at least **10% of case time**; it reaches `--min-ms`; and the findings that belong to that layer explain **less than half** of it. A kind counts against every layer it can explain, whatever the framework: `sleep` (`sleep`), `outbound_http` (`outbound_http`), `slow_sql`, `repeated_reads` and `destructive_db_reset` (`pdo`), `lazy_loading` (`eloquent`, `orm`), `factory_cascade` (`factory`, `foundry`), `password_hashing` (`hasher`), `growing_managed_set` and `heavy_identity_map` (`managed`, `scan_other`), `over_booted_test` (`laravel_app`, `kernel`, `database_reset`), `kernel_reboot_churn` (`laravel_app`, `kernel`), `profiler_in_test` (`profiler`) and `gc_thrashing` (`gc`). A Foundry cascade, a growing managed set or a Laravel reboot churn therefore leaves no "no cause found" hotspot beside it. `exposed_ns` is the layer's total, `files` the files with time in it, and `top_files` the three with most (`file`, `layer_ns`, `tests`). `advice` starts with **"No specific cause found."** followed by where to start for that layer, from what the run shows: for `laravel_app`, the `WithCachedConfig` or `WithCachedRoutes` trait only for what `ConfigReload` or `RouteReload` saw loading again, otherwise the service providers; for `kernel`, `cache:warmup` only when the kernel built its container once (a cold cache), and what invalidates the cache when it built it more often (`BuildContainer`). The layer hotspot is recomputed when [reports are merged](merge.md).
+- **A layer.** A layer (`layer`, no `site`) becomes a hotspot when all hold: it takes at least **10% of case time**; it reaches `--min-ms`; and the findings that belong to that layer explain **less than half** of it. A finding explains its own time (without its `nested_sleep_ns` and `nested_scan_ns`), shared among the layers it can explain by their time in the finding's `file`, or in the suite, and no layer is explained beyond its own time, since findings overlap. A kind can explain these layers, whatever the framework: `sleep` (`sleep`), `outbound_http` (`outbound_http`), `slow_sql`, `repeated_reads` and `destructive_db_reset` (`pdo`), `lazy_loading` (`eloquent`, `orm`), `factory_cascade` (`factory`, `foundry`), `password_hashing` (`hasher`), `growing_managed_set` and `heavy_identity_map` (`managed`, `scan_other`), `over_booted_test` (`laravel_app`, `kernel`, `database_reset`), `kernel_reboot_churn` (`laravel_app`, `kernel`), `profiler_in_test` (`profiler`) and `gc_thrashing` (`gc`). A Foundry cascade, a growing managed set or a Laravel reboot churn therefore leaves no "no cause found" hotspot beside it. `exposed_ns` is the layer's total, `files` the files with time in it, and `top_files` the three with most (`file`, `layer_ns`, `tests`). `advice` starts with **"No specific cause found."** followed by where to start for that layer, from what the run shows: for `laravel_app`, the `WithCachedConfig` or `WithCachedRoutes` trait only for what `ConfigReload` or `RouteReload` saw loading again, and first only when those reloads take at least 15% of the layer and 100 ms (otherwise the service providers come first; a trait the project's installed Laravel lacks is not named); for `database_reset`, `php artisan schema:dump` unless `SchemaLoad` shows a dump already loads, and from 5 s a check of the database server's write durability (`fsync`); for `gc`, kernel shutdowns between tests when Symfony starts a kernel at least once for every two collections; for `kernel`, `cache:warmup` only when the kernel built its container once (a cold cache), and what invalidates the cache when it built it more often (`BuildContainer`). The layer hotspot is recomputed when [reports are merged](merge.md).
 
 A located hotspot counts as an explanation for its layer, so a heavy `redis` site does not also produce a layer hotspot of the same size.
 
@@ -273,6 +277,8 @@ A located hotspot counts as an explanation for its layer, so a heavy `redis` sit
 | `repeated_fixture_world` | `$seed = true` with `RefreshDatabase` | build once so `dama/doctrine-test-bundle` keeps it (Foundry Story in `global_state`, or the test bootstrap), never `setUpBeforeClass()` under DAMA (Doctrine alone: `setUpBeforeClass()`) | `setUpBeforeClass()` |
 | `destructive_db_reset` (`setup`, `CREATE`/`ALTER`/`DROP`) | create the schema once and roll back only data (`RefreshDatabase`) | create the schema once and roll back only data; under `dama/doctrine-test-bundle`, on MySQL and MariaDB the statements also commit its transaction | create the schema once and roll back only data |
 | `destructive_db_reset` (`setup`, `TRUNCATE` only) | `RefreshDatabase` | with a Symfony kernel: `dama/doctrine-test-bundle` instead of the truncation; Foundry `ResetDatabase`. Doctrine alone: create the schema once, `beginTransaction()` in `setUp()` and `rollBack()` in `tearDown()` | roll back a transaction per test |
+
+Whatever the framework, `destructive_db_reset` with `TRUNCATE` only adds that `TRUNCATE` rebuilds even an empty table on MySQL, MariaDB and PostgreSQL, so `DELETE` or skipping empty tables is cheaper on small ones; and when its statements average 10 ms or more, that their cost can depend on the database server's `fsync` and durability settings.
 | `sleep` (fixed, no library) | `Sleep::fake()` (also when the sleep runs inside `laravel/framework`) | `MockClock` through `ClockInterface` (also inside `symfony/clock`) | inject a clock or sleeper |
 | `outbound_http` | `Http::fake()` | `MockHttpClient` | Guzzle `MockHandler`, or stub the transport |
 | `profiler_in_test` | do not enable the query log | `framework.profiler.collect: false`; DBAL logging off; profiling off only after checking that no test reads the `db` collector | |

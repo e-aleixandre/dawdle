@@ -82,9 +82,10 @@ final class Findings
      * that no finding explains, ranked by the time each adds to the others.
      * @param array<string, mixed> $totals
      * @param array<string, array<string, mixed>> $files
+     * @param ?string $project The profiled project's directory, whose installed packages advice can check; null in a merge.
      * @return list<array<string, mixed>>
      */
-    public function report(float $minNs, array $totals, array $files): array
+    public function report(float $minNs, array $totals, array $files, ?string $project = null): array
     {
         $found = [];
         foreach ($this->groups as $g) {
@@ -95,12 +96,12 @@ final class Findings
                 $found[] = $g;
             }
         }
-        $explained = explained($found);
+        $explained = explained($found, $totals['layers_ns'], $files);
         $found = [...$found, ...hotspots($totals, $files, $explained, $minNs)];
         usort($found, static fn(array $a, array $b): int
             => [weight($b, $explained), $b['cases'] ?? 0] <=> [weight($a, $explained), $a['cases'] ?? 0]);
         foreach ($found as &$f) {
-            $f['advice'] = advice($f, $totals['events'] ?? []);
+            $f['advice'] = advice($f, $totals['events'] ?? [], $project);
         }
         unset($f);
         return array_map(order(...), $found);
@@ -193,34 +194,51 @@ function keysInOrder(array $values, array $keys): array
     return $picked;
 }
 
-/** The time of each layer that located findings account for.
+/**
+ * The time of each layer that located findings account for. A finding counts
+ * its own time, shared among its layers by their time in the finding's file,
+ * or in the suite: findings do not record how their time splits over several
+ * layers. Findings can overlap, so no layer is explained beyond its own time.
  * @param list<array<string, mixed>> $found
+ * @param array<string, int> $layers Exclusive time per layer in the suite.
+ * @param array<string, array<string, mixed>> $files
  * @return array<string, int>
  */
-function explained(array $found): array
+function explained(array $found, array $layers, array $files = []): array
 {
     $explained = [];
     foreach ($found as $f) {
-        foreach (isset($f['layer']) ? [$f['layer']] : FINDING_LAYERS[$f['kind']] ?? [] as $layer) {
-            $explained[$layer] = ($explained[$layer] ?? 0) + $f['exposed_ns'];
+        $own = array_flip(isset($f['layer']) ? [$f['layer']] : FINDING_LAYERS[$f['kind']] ?? []);
+        $where = array_intersect_key($files[$f['file'] ?? '']['layers_ns'] ?? $layers, $own);
+        $times = array_filter($where, static fn(int $ns): bool => $ns > 0);
+        $total = array_sum($times);
+        $time = max(0, ownTime($f));
+        foreach ($times as $layer => $ns) {
+            $explained[$layer] = min($layers[$layer] ?? 0, ($explained[$layer] ?? 0) + (int) round($time * ($ns / $total)));
         }
     }
     return $explained;
 }
 
 /**
+ * A located finding's time without the sleep and Doctrine flush scans inside
+ * it, which the sleep finding and the managed-set findings or layers report.
+ * @param array<string, mixed> $f
+ */
+function ownTime(array $f): int
+{
+    return $f['exposed_ns'] - ($f['nested_sleep_ns'] ?? 0) - ($f['nested_scan_ns'] ?? 0);
+}
+
+/**
  * The time a finding adds to the others, which decides its rank: a layer
- * hotspot only weighs what no finding explains, and a finding weighs
- * without the sleep and Doctrine flush scans inside it, which the sleep
- * finding and the managed-set findings or layer report.
+ * hotspot only weighs what no finding explains, and a located finding its own time.
  * @param array<string, mixed> $f
  * @param array<string, int> $explained
  */
 function weight(array $f, array $explained): int
 {
-    return isset($f['top_files'])
-        ? $f['exposed_ns'] - ($explained[$f['layer']] ?? 0)
-        : $f['exposed_ns'] - ($f['nested_sleep_ns'] ?? 0) - ($f['nested_scan_ns'] ?? 0);
+    return isset($f['top_files']) ? $f['exposed_ns'] - ($explained[$f['layer']] ?? 0) : ownTime($f);
 }
 
 /**

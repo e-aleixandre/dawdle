@@ -8,7 +8,7 @@ namespace Dawdle;
 const FRAMEWORK_EVENTS = [
     'laravel' => ['AppRefresh', 'AppBootstrap', 'AppBoot', 'ConfigReload', 'RouteReload', 'EloquentModel', 'EloquentBuilder',
         'LazyLoad', 'Factory', 'FactoryItem', 'LaravelHash', 'LazyRefresh', 'RefreshDatabase', 'DatabaseMigrations', 'DatabaseTruncation',
-        'DatabaseTransactions', 'MigrateFresh', 'Migrate', 'Rollback', 'Connection', 'QueryEvent', 'LaravelQueryLog', 'Blade', 'Bus'],
+        'DatabaseTransactions', 'MigrateFresh', 'Migrate', 'Rollback', 'SchemaLoad', 'Connection', 'QueryEvent', 'LaravelQueryLog', 'Blade', 'Bus'],
     'symfony' => ['Kernel', 'InitContainer', 'Compile', 'BuildContainer', 'Hasher', 'Validator', 'Serializer', 'Messenger', 'SymfonyProfiler'],
     'doctrine' => ['Managed', 'Scan', 'Insert', 'Recompute', 'Write', 'Flush', 'Clear', 'Read', 'Hydrate', 'Metadata', 'DBAL',
         'DoctrineLazyLoad', 'DoctrineDebug', 'DoctrineLogger', 'DataFixtures'],
@@ -56,6 +56,19 @@ const LAYER_HINTS = [
     'twig' => 'Templates compile and render here. Check that the Twig cache survives between tests.',
 ];
 
+/** A reset statement this slow on average depends on the database server more than on the tests. */
+const SLOW_RESET_STATEMENT_NS = 10_000_000;
+
+/** Database reset time at stake from which the server's write durability is worth checking first. */
+const DURABLE_RESET_NS = 5_000_000_000;
+
+/** Config and route reloads lead the Laravel boot advice from this share of the boot layer and this time. */
+const MATERIAL_RELOAD_SHARE = .15;
+const MATERIAL_RELOAD_NS = 100_000_000;
+
+const DURABILITY = "This cost can depend heavily on the database server's fsync and durability settings: compare with the "
+    . 'database on tmpfs, or with real CI times, before changing the tests.';
+
 /** Layers that share a hint. */
 const LAYER_FAMILIES = [
     'pdo' => 'sql', 'dbal' => 'sql', 'connection' => 'sql', 'orm' => 'sql', 'eloquent' => 'sql', 'cake_orm' => 'sql', 'cake_db' => 'sql',
@@ -95,15 +108,17 @@ function pick(array $texts, string $framework): string
 /** The next step for a finding, specific to the framework its cases use.
  * @param array<string, mixed> $f
  * @param array<string, mixed> $events Events of the whole run.
+ * @param ?string $project The profiled project's directory; null when its packages are unknown, as in a merge.
  */
-function advice(array $f, array $events): string
+function advice(array $f, array $events, ?string $project = null): string
 {
     $fw = $f['framework'];
     return match ($f['kind']) {
         'sleep' => sleepAdvice($f),
         'outbound_http' => httpAdvice($f),
-        'slow_sql' => 'One SQL call took at least 250 ms. Run EXPLAIN on the statement at the site, and check locks and '
-            . 'busy timeouts; slowness alone does not prove a lock.',
+        'slow_sql' => 'One SQL call took at least 250 ms. Run the slow file alone first to rule out state or table-statistics '
+            . 'changes from earlier tests, then run EXPLAIN on the statement at the site, and check locks and busy timeouts; '
+            . 'slowness alone does not prove a lock.',
         'repeated_reads' => readsAdvice($f),
         'lazy_loading' => pick([
             'laravel' => 'Relations load one at a time. Eager load them with with() or load(); Model::preventLazyLoading() in tests finds the rest.',
@@ -120,7 +135,7 @@ function advice(array $f, array $events): string
             'generic' => 'Use the lowest hashing cost in the test environment, for example password_hash() with cost 4. '
                 . 'Never lower production settings.',
         ], $fw),
-        'destructive_db_reset' => resetAdvice($f),
+        'destructive_db_reset' => resetAdvice($f) . resetCost($f),
         'growing_managed_set' => 'Every flush() scans a growing set of managed entities. Flush in batches and clear() the '
             . 'EntityManager between them, then check the test still verifies the same thing.',
         'heavy_identity_map' => 'Repeated flush() calls rescan a large unit of work. Remove redundant flushes, or clear() '
@@ -144,7 +159,7 @@ function advice(array $f, array $events): string
             . 'between cases (static caches, registries); do not disable GC.',
         'memory_retention' => 'Memory grows across cases. Look for static caches and references that survive tearDown() '
             . 'before suspecting a leak.',
-        'hotspot' => hotspotAdvice($f, $events),
+        'hotspot' => hotspotAdvice($f, $events, $project),
         default => '',
     };
 }
@@ -229,6 +244,26 @@ function resetAdvice(array $f): string
             . '(beginTransaction() in setUp(), rollBack() in tearDown()) where the code under test allows it.',
         'generic' => 'Tests truncate tables. Roll back a transaction per test instead, where the code under test allows it.',
     ], $f['framework']);
+}
+
+/**
+ * What the reset statements themselves cost: TRUNCATE rebuilds a table whatever
+ * it holds, and slow statements on average point at the server's durability.
+ * @param array<string, mixed> $f
+ */
+function resetCost(array $f): string
+{
+    $ddl = $f['ddl_ops'] ?? 0;
+    $truncates = $f['truncate_ops'] ?? 0;
+    $cost = '';
+    if ($ddl === 0 && $truncates > 0) {
+        $cost .= ' On MySQL, MariaDB and PostgreSQL, TRUNCATE rebuilds a table even when it is empty: on small tables, '
+            . 'DELETE, or skipping the tables that are already empty, is much cheaper.';
+    }
+    if ($ddl + $truncates > 0 && $f['exposed_ns'] / ($ddl + $truncates) >= SLOW_RESET_STATEMENT_NS) {
+        $cost .= ' ' . DURABILITY;
+    }
+    return $cost;
 }
 
 /** @param array<string, mixed> $f */
@@ -345,51 +380,78 @@ function containerHint(int $builds, int $ns): string
 
 /**
  * Laravel boot: config and routes that load from their files again after a
- * process's first boot are the part a per-process cache removes.
+ * process's first boot are the part a per-process cache removes. The caching
+ * traits lead only when that part is a material share of the boot.
  * @param array<string, mixed> $events
+ * @param ?string $project The profiled project's directory, to leave out traits its Laravel lacks.
  */
-function laravelBootHint(array $events): string
+function laravelBootHint(array $events, int $bootNs, ?string $project): string
 {
+    $boot = 'Laravel creates and boots the application for every test.';
+    $providers = 'Start with what service providers do in register() and boot().';
+    $rest = 'Tests that need no container can extend PHPUnit\Framework\TestCase.';
     $reloads = array_filter(['config' => 'ConfigReload', 'routes' => 'RouteReload'],
         static fn(string $event): bool => ($events[$event]['calls'] ?? 0) > 0);
-    $rest = 'Tests that need no container can extend PHPUnit\Framework\TestCase.';
     if (!$reloads) {
-        return 'Laravel creates and boots the application for every test. Start with what service providers do in register() '
-            . "and boot(). $rest";
+        return "$boot $providers $rest";
     }
     $ns = array_sum(array_map(static fn(string $event): int => $events[$event]['inclusive_ns'], $reloads));
-    $what = implode(' and ', array_keys($reloads));
-    $traits = implode(' and ', array_intersect_key(['config' => 'WithCachedConfig', 'routes' => 'WithCachedRoutes'], $reloads));
-    $loads = count($reloads) === 1 ? "has it, the $traits testing trait loads it" : "has them, the $traits testing traits load them";
-    return sprintf('Laravel creates and boots the application for every test, and loads %s from files again at later boots '
-        . '(%.3f s). If your Laravel version %s once per process; also check what service providers do on boot. %s',
-        $what, $ns / 1e9, $loads, $rest);
+    $reload = sprintf('It loads %s from files again at later boots (%.3f s).', implode(' and ', array_keys($reloads)), $ns / 1e9);
+    $traits = array_intersect_key(['config' => 'WithCachedConfig', 'routes' => 'WithCachedRoutes'], $reloads);
+    $laravel = $project !== null ? "$project/vendor/laravel/framework" : null;
+    $installed = $laravel !== null && is_dir($laravel);
+    if ($installed) {
+        $traits = array_filter($traits, static fn(string $trait): bool
+            => is_file("$laravel/src/Illuminate/Foundation/Testing/$trait.php"));
+    }
+    if ($traits) {
+        $one = count($traits) === 1;
+        $tip = sprintf('the %s testing %s %s once per process.', implode(' and ', $traits), $one ? 'trait loads' : 'traits load',
+            implode(' and ', array_keys($traits)));
+        $reload .= $installed ? ' ' . ucfirst($tip) : sprintf(' If your Laravel version has %s, %s', $one ? 'it' : 'them', $tip);
+    }
+    if ($traits && $ns >= MATERIAL_RELOAD_SHARE * $bootNs && $ns >= MATERIAL_RELOAD_NS) {
+        return "$boot $reload Also check what service providers do in register() and boot(). $rest";
+    }
+    return "$boot $providers $reload $rest";
 }
 
 /**
  * A located call without a diagnosis, or a layer no finding explains.
  * @param array<string, mixed> $f
  * @param array<string, mixed> $events
+ * @param ?string $project The profiled project's directory; null when unknown.
  */
-function hotspotAdvice(array $f, array $events): string
+function hotspotAdvice(array $f, array $events, ?string $project = null): string
 {
     $layer = $f['layer'];
     if (isset($f['top_files'])) {
         $migrating = $events['DatabaseMigrations']['calls'] ?? 0;
         $fresh = $events['MigrateFresh']['calls'] ?? 0;
+        // Laravel already loads a schema dump when it migrates: schema:dump has nothing left to shorten.
+        $dumped = ($events['SchemaLoad']['calls'] ?? 0) > 0;
         $compiling = ($events['Compile']['inclusive_ns'] ?? 0) + ($events['BuildContainer']['inclusive_ns'] ?? 0);
+        $collections = $events['GC']['calls'] ?? 0;
+        $kernels = $events['InitContainer']['calls'] ?? $events['Kernel']['calls'] ?? 0;
         $hint = match (true) {
             $layer === 'database_reset' && $migrating > 0 => "$migrating case(s) use DatabaseMigrations, which runs every migration "
-                . 'before each test. RefreshDatabase migrates once per process and rolls back each test; '
-                . 'php artisan schema:dump also shortens migrations.',
+                . 'before each test. RefreshDatabase migrates once per process and rolls back each test'
+                . ($dumped ? '.' : '; php artisan schema:dump also shortens migrations.'),
             $layer === 'database_reset' && $fresh > 0 => "Laravel rebuilt the database $fresh time(s) with migrate:fresh, which "
                 . 'drops every table and migrates again. Once per process or worker is expected: check what makes one '
-                . 'rebuild more often; php artisan schema:dump shortens each rebuild.',
-            $layer === 'database_reset' => 'Laravel resets the database here. Check how often migrations run; php artisan schema:dump shortens them.',
+                . 'rebuild more often' . ($dumped ? '.' : '; php artisan schema:dump shortens each rebuild.'),
+            $layer === 'database_reset' => 'Laravel resets the database here. Check how often migrations run'
+                . ($dumped ? '.' : '; php artisan schema:dump shortens them.'),
             $layer === 'kernel' && $compiling > 0 => containerHint($events['BuildContainer']['calls'] ?? 0, $compiling),
-            $layer === 'laravel_app' => laravelBootHint($events),
+            $layer === 'laravel_app' => laravelBootHint($events, $f['exposed_ns'], $project),
+            $layer === 'gc' && $collections > 0 && 2 * $kernels >= $collections => 'Symfony starts a kernel at least once for '
+                . 'every two cycle collections: many of them can follow a kernel shutdown (ensureKernelShutdown() between '
+                . 'tests), which releases a whole container. Boot the kernel only in tests that need it; do not disable GC.',
             default => LAYER_HINTS[$layer] ?? FAMILY_HINTS[LAYER_FAMILIES[$layer] ?? ''] ?? 'Start with the top file and its slowest cases.',
         };
+        if ($layer === 'database_reset' && $f['exposed_ns'] >= DURABLE_RESET_NS) {
+            $hint .= ' ' . DURABILITY;
+        }
         return 'No specific cause found. ' . $hint;
     }
     return nestedSleep($f, 'these calls') . match ($layer) {

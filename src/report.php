@@ -44,7 +44,7 @@ const LAYERS = [
     'hasher' => ['Hasher', 'LaravelHash', 'Bcrypt', 'Argon', 'PasswordHash', 'PasswordVerify', 'FactoryBcrypt', 'FactoryArgon', 'FactoryHash'],
     'twig' => ['Twig'], 'framework' => ['Serializer', 'Validator', 'Messenger'],
     'laravel_app' => ['AppRefresh', 'AppBootstrap', 'AppBoot', 'ConfigReload', 'RouteReload'],
-    'database_reset' => ['LazyRefresh', 'RefreshDatabase', 'DatabaseMigrations', 'DatabaseTruncation', 'DatabaseTransactions', 'MigrateFresh', 'Migrate', 'Rollback'],
+    'database_reset' => ['LazyRefresh', 'RefreshDatabase', 'DatabaseMigrations', 'DatabaseTruncation', 'DatabaseTransactions', 'MigrateFresh', 'Migrate', 'Rollback', 'SchemaLoad'],
     'eloquent' => ['EloquentModel', 'EloquentBuilder', 'LazyLoad'], 'connection' => ['Connection', 'QueryEvent'],
     'factory' => ['Factory', 'FactoryItem'], 'faker' => ['Faker'],
     'mockery' => ['MockCreate', 'MockExpect', 'MockVerify', 'MockCheck'], 'prophecy' => ['ProphecyCreate', 'ProphecyExpect', 'ProphecyVerify'],
@@ -726,7 +726,7 @@ function human(array $doc): void
             $doc['incomplete_processes']);
     }
     if ($a['invalid_tests']) {
-        printf("WARNING: partial report; %d invalid case(s) excluded.\n", $a['invalid_tests']);
+        printf("WARNING: %d invalid case(s) excluded.\n", $a['invalid_tests']);
         foreach ($doc['excluded'] as $x) {
             $reason = match ($x['reason']) {
                 'process_isolation' => 'separate process; add --process-isolation after the runner to profile it',

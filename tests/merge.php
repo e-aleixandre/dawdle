@@ -99,6 +99,11 @@ try {
     [$rc, $out] = offline('merge', ['--out', 'human.json', ...$paths]);
     check($rc === 0 && str_contains($out, 'straggler #1 slow job.json') && str_contains($out, 'max / mean) 2.00x')
         && str_contains($out, 'LPT estimate by file: 11.000 s') && file_get_contents("$dir/human.json") === $json, 'human and saved JSON');
+    check(preg_match('~^Outside cases: 5\.000 s \(16\.1% of observed time, summed across processes\).*\n  process +5\.000 s .*'
+        . 'slowest wait tests/bootstrap\.php:9~m', $out) === 1 && strpos($out, 'Outside cases') < strpos($out, 'Investigate'),
+        'human merge shows the work outside cases');
+    check(array_slice(array_keys($doc), array_search('totals', array_keys($doc), true), 4) === ['totals', 'outside', 'excluded', 'findings'],
+        'merged summary first');
 
     // Text from a shard is data: control codes never reach the terminal.
     $hostile = with(with($c, ['findings', 0, 'site'], "src/\e[31mWait.php:3"), ['findings', 0, 'packages'], ['acme/\e[31mretry']);

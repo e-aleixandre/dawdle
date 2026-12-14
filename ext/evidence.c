@@ -8,6 +8,7 @@
 #include "probe.h"
 #include "Zend/zend_alloc.h"
 #include <ctype.h>
+#include <unistd.h>
 
 struct evidence probe_evidence;
 struct sql_table probe_sql;
@@ -32,6 +33,25 @@ struct timed_sites {
 static struct timed_sites sleep_sites, lazy_sites;
 
 #define ACTIVE(g) probe_case.time.active[g]
+
+/* The working directory at startup: a project checked out below a vendor
+ * directory, such as a package under development, is not vendor code. */
+static char cwd[MAXPATHLEN];
+static size_t cwd_len;
+
+void evidence_start(void)
+{
+    cwd_len = getcwd(cwd, sizeof cwd) ? strlen(cwd) : 0;
+}
+
+/* A path in a vendor directory, counted from the working directory for files
+ * below it, and from the root for the rest. */
+static int vendor_path(const char *path)
+{
+    if (cwd_len && !strncmp(path, cwd, cwd_len) && path[cwd_len] == '/')
+        path += cwd_len;
+    return strstr(path, "/vendor/") != NULL;
+}
 
 /* A tiny fixture should not inherit the cost of starting the application. */
 static inline int building_scenario(void)
@@ -154,7 +174,7 @@ static zend_execute_data *app_caller(zend_execute_data *e, char *packages, int s
         const char *path = source_path(p), *name;
         if (!path)
             continue;
-        if (!strstr(path, "/vendor/")) {
+        if (!vendor_path(path)) {
             if (skip_transport && dbal_transport(p->func->common.scope))
                 continue;
             return p;
@@ -236,12 +256,16 @@ const struct site *evidence_lazy_site(void)
     return costliest(&lazy_sites);
 }
 
-/* Read declared storage only, without invoking property hooks or user code. */
+/* Read declared storage only, without invoking property hooks or user code.
+ * Ancestors are searched too, so a private property declared by one is found
+ * whichever inherited entries the engine keeps in the class's own table. */
 zval *declared_property(zend_execute_data *e, const char *name)
 {
     if (Z_TYPE(e->This) != IS_OBJECT)
         return NULL;
-    zend_property_info *pi = zend_hash_str_find_ptr(&e->func->common.scope->properties_info, name, strlen(name));
+    zend_property_info *pi = NULL;
+    for (zend_class_entry *ce = e->func->common.scope; ce && !pi; ce = ce->parent)
+        pi = zend_hash_str_find_ptr(&ce->properties_info, name, strlen(name));
     if (!pi || (pi->flags & ZEND_ACC_STATIC) || pi->offset < OBJ_PROP_TO_OFFSET(0))
         return NULL;
 #if PHP_VERSION_ID >= 80400
@@ -584,7 +608,7 @@ int evidence_boot_work(zend_execute_data *e)
         if (p == boot || laravel_kernel_bootstrap(p))
             return 1;
         const char *path = source_path(p);
-        if (path && !strstr(path, "/vendor/"))
+        if (path && !vendor_path(path))
             return 0;
     }
     return 0;

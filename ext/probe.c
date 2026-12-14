@@ -230,7 +230,9 @@ static inline void tick(ns t)
 void probe_enter(int g, zend_execute_data *e)
 {
     struct test_case *c = &probe_case;
-    if (c->invalid || trace_off())
+    /* trace_off() is per thread: in a ZTS build, a thread that does not trace
+     * returns before it reads the tracing thread's case. */
+    if (trace_off() || c->invalid)
         return;
     if (!c->running && g != Case) {
         outside_enter(g, e);
@@ -355,6 +357,7 @@ static int collect(void)
 
 void probe_start(void)
 {
+    evidence_start();
     outside_resume(now());
     zend_observer_fiber_switch_register(switch_fiber);
     previous_gc = gc_collect_cycles;
