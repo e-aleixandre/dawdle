@@ -66,6 +66,14 @@ run 9 env STOP_SIGNAL=9 "$cli" --format=json $stop --filter testStops
 test ! -s "$out/stdout"
 grep -q 'The runner stopped before completing a test case' "$out/stderr"
 
+# exit() inside a test ends the process cleanly, but that case did not complete.
+run 0 "$cli" --format=json vendor/bin/phpunit --no-configuration $fixtures/AbortTest.php
+php -n -r '
+    $j = json_decode(file_get_contents($argv[1]), flags: JSON_THROW_ON_ERROR);
+    $x = $j->excluded;
+    exit(!$j->partial && $j->totals->tests === 1 && $j->totals->invalid_tests === 1 && $j->slowest[0]->method === "testCompletes"
+        && count($x) === 1 && $x[0]->method === "testExits" && $x[0]->reason === "aborted" ? 0 : 1);' "$out/stdout"
+
 # A forked child that outlives the runner holds the trace descriptor, not Dawdle.
 if php -r 'exit(function_exists("pcntl_fork") ? 0 : 1);'; then
     started=$(date +%s)
@@ -77,4 +85,4 @@ if php -r 'exit(function_exists("pcntl_fork") ? 0 : 1);'; then
 else
     echo 'SKIP: the runner PHP has no pcntl_fork; daemon test not run' >&2
 fi
-echo 'OK: partial reports after SIGKILL, SIGTERM and group interruption; forked daemons'
+echo 'OK: partial reports after SIGKILL, SIGTERM and group interruption; exit() and forked daemons'

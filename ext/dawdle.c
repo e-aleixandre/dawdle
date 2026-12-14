@@ -9,6 +9,7 @@
 #include "Zend/zend_observer.h"
 #include "Zend/zend_attributes.h"
 #include "Zend/zend_gc.h"
+#include "Zend/zend_exceptions.h"
 #include "Zend/zend_alloc.h"
 #include <time.h>
 #include <stdint.h>
@@ -41,7 +42,10 @@ typedef int64_t ns;
 #define MAX_DEPTH 2048
 #define MAX_SCANS 32768
 #define HANDLES (1u << 18)
-#define SQL_SLOTS 4096
+/* Distinct statements tracked per case. Twice as many slots keep the table
+ * at most half full, so a lookup always ends quickly at a free slot. */
+#define MAX_SQL_TEMPLATES 4096
+#define SQL_SLOTS (2 * MAX_SQL_TEMPLATES)
 #define REPEATED_READS 5
 #define STALL_NS 250000000
 #define MAX_FACTORIES 64
@@ -82,7 +86,7 @@ static struct {
     uint64_t hash;
     uint32_t count, factory_count, generation, body_reads, request_reads, request_id;
 } templates[SQL_SLOTS];
-static unsigned depth, active[COUNT], nscan, epoch, visits, repeated, sql_count, duplicate, sql_max;
+static unsigned depth, active[COUNT], nscan, epoch, visits, repeated, sql_count, sql_distinct, duplicate, sql_max;
 static ns exclusive[COUNT], inclusive[COUNT], calls[COUNT], prior, start, scan_base, in_setup, in_http;
 static int in_test, clipped;
 static const char *invalid; /* Reason for excluding the current case, never the suite. */
@@ -461,9 +465,13 @@ static void sql_template(zend_execute_data *e, zend_string *query, int select)
 {
     uint64_t hash = ZSTR_HASH(query);
     sql_count++;
-    for (unsigned p = 0; p < SQL_SLOTS; p++) {
-        unsigned slot = (hash + p) % SQL_SLOTS;
+    for (unsigned slot = hash % SQL_SLOTS;; slot = (slot + 1) % SQL_SLOTS) {
         if (templates[slot].generation != generation) {
+            if (sql_distinct == MAX_SQL_TEMPLATES) {
+                clipped = 1;
+                return;
+            }
+            ++sql_distinct;
             templates[slot].generation = generation;
             templates[slot].count = 0;
             templates[slot].factory_count = 0;
@@ -489,7 +497,6 @@ static void sql_template(zend_execute_data *e, zend_string *query, int select)
         }
         return;
     }
-    clipped = 1;
 }
 
 static int manual_reset(zend_execute_data *e, const char *q)
@@ -699,7 +706,7 @@ static void begin_case(zend_execute_data *e, ns t)
         generation = 1;
     }
     memset(&context, 0, sizeof context);
-    nscan = sql_count = duplicate = sql_max = clipped = 0;
+    nscan = sql_count = sql_distinct = duplicate = sql_max = clipped = 0;
     epoch++;
     in_setup = in_http = 0;
     context.memory_start = zend_memory_usage(0);
@@ -1006,6 +1013,12 @@ static void leave(zend_execute_data *e, zval *value)
         }
     }
     if (g == Case) {
+        /* exit() unwinds the run frame like a return; a fatal error closes it at shutdown. */
+        if ((EG(exception) && zend_is_unwind_exit(EG(exception))) || (EG(flags) & EG_FLAGS_IN_SHUTDOWN)) {
+            invalid = "aborted";
+            exclude_case();
+            return;
+        }
         if (owner == getpid())
             write_case(t - start);
         in_test = 0;

@@ -60,7 +60,7 @@ sh ../../partial.sh "$tmp"
 for suite in orm modern; do
     cd "$root/tests/projects/$suite"
     case $suite in
-        orm) tests='PrepareTest RuntimeTest RetentionTest RecoveryTest DepthTest ObservationTest AdapterTest ToolsTest KernelTest DoctrineSuiteTest DoctrineDiagnosticsTest DoctrineReadsTest FoundryCascadeTest' ;;
+        orm) tests='PrepareTest RuntimeTest RetentionTest RecoveryTest DepthTest ObservationTest AdapterTest ToolsTest KernelTest DoctrineSuiteTest DoctrineDiagnosticsTest DoctrineReadsTest FoundryCascadeTest SqlFloodTest' ;;
         modern) tests='HookTest IsolationTest EcosystemTest LazyDatabaseTest MigrationsTest TruncationTest LaravelSuiteTest LaravelDiagnosticsTest CakeOrmTest PestFileTest LaravelReadsTest LaravelCascadeTest InfrastructureTest TransportTest SideEffectsTest IsolatedFixtureTest' ;;
     esac
     for test in $tests; do

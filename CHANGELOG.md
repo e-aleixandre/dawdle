@@ -4,6 +4,8 @@
 
 - Keep the report when the runner is killed. Every test process writes its cases to a private trace as they end, so a CI timeout (`SIGTERM`), the OOM killer (`SIGKILL`) or Ctrl-C leaves a report of the completed cases, marked with the additive `partial` and `incomplete_processes` fields, a terminal warning and a non-zero exit. A worker dying under a green coordinator no longer discards the other workers' cases.
 - Serial runs, including `php artisan test`, use the same private spool as parallel runs instead of a pipe. A forked child that outlives the runner no longer delays Dawdle or inflates `runner_ns`, and serial Artisan no longer depends on how Collision spells the runner command.
+- Exclude a case that calls `exit()` (or hits a fatal error) as `aborted` instead of counting it as valid.
+- Past 4,096 distinct SQL statements in one case, keep counting without slowing down: the per-case table no longer scans every slot for each new statement.
 
 - Profile the children when the PHPUnit configuration sets `processIsolation="true"`, without the CLI flag. A run whose cases were all excluded still writes its report but exits non-zero, and a per-test isolation exclusion now points to `--process-isolation` instead of suggesting to disable isolation.
 - Add an `outside` block to `dawdle/1`: observed work outside `TestCase::run` (bootstrap, class-level hooks, shutdown) by position, layer and event, with process spawns and the caller of the slowest wait. The terminal summarizes it when material.

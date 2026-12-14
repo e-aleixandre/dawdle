@@ -42,7 +42,7 @@ function validate(string $name, string $raw, int $tests): array
     $t = $r['totals'];
     ensure($t['tests'] === $tests, "$name: expected $tests cases, got {$t['tests']}");
     ensure($t['invalid_tests'] === (in_array($name, ['RecoveryTest', 'IsolationTest', 'DepthTest'], true) ? 1 : 0), "$name: invalid cases");
-    ensure($t['clipped_tests'] === 0, "$name: clipped cases");
+    ensure($t['clipped_tests'] === ($name === 'SqlFloodTest' ? 1 : 0), "$name: clipped cases");
     ensure(array_sum(array_column($r['files'], 'tests')) === $t['tests'], "$name: file inventory");
     foreach ([$t, ...array_values($r['files'])] as $v) {
         ensure(array_sum($v['layers_ns']) === $v['wall_ns'], "$name: layers do not add up to wall time");
@@ -440,6 +440,11 @@ $checks = [
     },
 
     // Real Pest file: every case is a generated Pest case.
+    'SqlFloodTest' => static function (string $raw, string $name): void {
+        // Only the overflowing case clips; every statement is still counted.
+        $t = validate($name, $raw, 2)['totals'];
+        ensure($t['sql_template_calls'] === 24096 && $t['sql_ops'] === 24096 && $t['sql_repeats'] === 0, "$name: statement counts");
+    },
     'PestFileTest' => static function (string $raw, string $name): void {
         $t = validate($name, $raw, 4)['totals'];
         ensure($t['pest_tests'] === $t['tests'], "$name: every case must be a Pest case");
