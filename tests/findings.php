@@ -301,6 +301,11 @@ $doc = report($flushScans(static fn(int $i): int => 20 * $i));
 $growth = found($doc, 'growing_managed_set');
 expect(count($growth) === 1 && $growth[0]['exposed_ns'] === 16_000_000 && !$layerOf($doc),
     'a growing set explains its whole scans, managed and scan_other');
+// A large set rescanned without growing: every scan after the first one revisits it.
+$doc = report($flushScans(static fn(int $i): int => $i ? 250 : 0));
+$heavy = found($doc, 'heavy_identity_map');
+expect(!found($doc, 'growing_managed_set') && count($heavy) === 1 && $heavy[0]['exposed_ns'] === 15_000_000 && !$layerOf($doc),
+    'a heavy identity map explains its whole scans, managed and scan_other');
 $doc = report($flushScans(static fn(int $i): int => $i ? 170 : 0));
 expect(!found($doc, 'growing_managed_set') && in_array('scan_other', $layerOf($doc), true),
     'control: scan_other without growth is a hotspot');

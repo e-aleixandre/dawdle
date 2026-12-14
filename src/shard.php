@@ -92,6 +92,9 @@ function shardOutside(mixed $outside, int $limit): array
     if (array_filter($phases, counter(...)) !== $phases || array_sum($phases) !== $outside->wall_ns) {
         throw new RuntimeException("$error phases summing to wall_ns.");
     }
+    if (!counter($outside->max_wait_ns ?? null)) {
+        throw new RuntimeException("$error the slowest wait.");
+    }
     $wait = array_intersect_key((array) $outside, ['max_wait_site' => 1, 'max_wait_packages' => 1]);
     $packages = $wait['max_wait_packages'] ?? null;
     $named = is_array($packages) && $packages && array_is_list($packages) && array_filter($packages, 'is_string') === $packages;

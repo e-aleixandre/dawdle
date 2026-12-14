@@ -178,6 +178,7 @@ function location(string $where, string $packages): array
 function ints(array $fields): array
 {
     // One match per record, not one check per field: this runs for every trace row.
+    // Fields come from a tab split, so a tab cannot hide inside one.
     if ($fields && !preg_match('/^\d{1,18}(?:\t\d{1,18})*+$/D', implode("\t", $fields))) {
         throw new \RuntimeException('Malformed trace number');
     }
@@ -276,7 +277,7 @@ function metrics(array $case, array $groups, array $scans, array $context): arra
     $visits = array_sum(array_column($scans, 'visits'));
     $clipped = (bool) $case['clipped'];
     if (!$clipped && ($visits !== ($groups['Managed']['calls'] ?? 0) || array_sum(array_column($scans, 'ns')) !== $layers['managed'] + $layers['scan_other'])) {
-        throw new \RuntimeException('Unbalanced scan measurements');
+        throw new \RuntimeException('Unbalanced scan measurements; rebuild the native module.');
     }
     $growth = $clipped ? 0 : growthTime($scans);
     $events = eventTimes($groups);

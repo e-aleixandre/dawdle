@@ -158,7 +158,7 @@ try {
     // Outside work is summed like case time, so it must balance like it, and its wait caller is text.
     foreach ([with($a, ['outside'], 5), with($a, ['outside', 'layers_ns', 'process'], 1), with($a, ['outside', 'before_first_ns'], 1),
         with($a, ['outside', 'between_ns'], -1), with($a, ['outside', 'max_wait_site'], ['tests/bootstrap.php:4']),
-        with($a, ['outside', 'max_wait_packages'], 'symfony/process'), with($a, ['outside', 'max_wait_packages'], [7])] as $invalid) {
+        with($a, ['outside', 'max_wait_packages'], 'symfony/process'), with($a, ['outside', 'max_wait_packages'], [7]), with($a, ['outside', 'max_wait_ns'], null)] as $invalid) {
         [$rc, $out, $err] = offline('merge', ['--format=json', $paths[1], write('bad.json', $invalid)]);
         check($rc === 2 && $out === '' && str_contains($err, 'outside block'), 'invalid outside block fails closed');
     }
