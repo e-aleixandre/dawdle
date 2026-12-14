@@ -58,7 +58,7 @@ before moving a file. Then measure again without the profiler.
 
 Use the same working directory layout and disjoint selections. Identical
 relative paths are combined into one file; repeated inputs count repeatedly.
-The aggregate sums case metrics and takes maxima for peaks. The `outside` blocks of the shards are summed too, as for workers (it can exceed `runner_ns`), keeping the site and packages of the slowest wait. `frameworks` is recomputed from the merged events. As with workers,
+The aggregate sums case metrics and takes maxima for peaks. The `outside` blocks of the shards are summed too, as for workers (it can exceed `runner_ns`): phases, layers, events, `sql_ops` and `spawns` add up, `max_wait_ns` is the maximum, and `max_wait_site` and `max_wait_packages` come from the shard with that slowest wait. A shard without `outside` adds nothing to it. `frameworks` is recomputed from the merged events. As with workers,
 case indices include exclusions and are offset in input order. The ten slowest cases come from each input's bounded lists.
 The first ten exclusions are retained.
 
@@ -69,7 +69,7 @@ retained. A nonzero exit, a partial shard (`incomplete_processes`), excluded cas
 (`invalid_tests`) or clipped counters (`clipped_tests`) are flagged by shard.
 The merged report carries `partial` and the summed `incomplete_processes`. `merge` checks the same schema, case
 references and balances as `diff` and also requires balanced `layers_ns`
-for each file. Use trusted reports and non-sensitive
+for each file and for each `outside` block, whose phases must also sum to its `wall_ns`. Use trusted reports and non-sensitive
 filenames: a merged artifact still contains project paths and test names.
 
 ## Findings in a merged report

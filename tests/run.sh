@@ -177,3 +177,14 @@ TMPDIR="$tmp" php -n tests/diff.php "$reports"
 TMPDIR="$tmp" php -n tests/merge.php
 bin/dawdle merge --out "$tmp/merged.json" "$reports/workers.json" "$reports/isolated.json" "$reports/LaravelCascadeTest.json"
 bin/dawdle diff --format json "$tmp/merged.json" "$tmp/merged.json" >/dev/null
+# Real outside blocks: a bootstrap command and isolated children's bootstraps add up across shards.
+bin/dawdle merge --format json "$reports/outside.json" "$reports/configured.json" >"$tmp/outside-merged.json"
+php -n -r '
+    $read = static fn(string $path): array => json_decode(file_get_contents($path), true, flags: JSON_THROW_ON_ERROR)["outside"];
+    [$a, $b, $o] = array_map($read, array_slice($argv, 1));
+    exit($o["wall_ns"] === $a["wall_ns"] + $b["wall_ns"] && $o["spawns"] === $a["spawns"] + $b["spawns"]
+        && $o["sql_ops"] === $a["sql_ops"] + $b["sql_ops"] && array_sum($o["layers_ns"]) === $o["wall_ns"]
+        && $o["before_first_ns"] + $o["between_ns"] + $o["after_last_ns"] === $o["wall_ns"]
+        && $o["max_wait_ns"] === max($a["max_wait_ns"], $b["max_wait_ns"]) && $o["max_wait_site"] === $a["max_wait_site"] ? 0 : 1);' \
+    "$reports/outside.json" "$reports/configured.json" "$tmp/outside-merged.json"
+echo 'OK: merged outside blocks of real shards'

@@ -78,6 +78,29 @@ function shardFinding(stdClass $finding): array
     return $result + ['examples' => array_map(shardEntry(...), $finding->examples)];
 }
 
+/** Work outside cases, balanced like case time, with the slowest wait's caller as text.
+ * @return array<string, mixed>
+ */
+function shardOutside(mixed $outside, int $limit): array
+{
+    $error = 'Invalid shard outside block: expected';
+    if (!$outside instanceof stdClass) {
+        throw new RuntimeException("$error an object.");
+    }
+    validateLayers($outside, $error);
+    $phases = [$outside->before_first_ns ?? null, $outside->between_ns ?? null, $outside->after_last_ns ?? null];
+    if (array_filter($phases, counter(...)) !== $phases || array_sum($phases) !== $outside->wall_ns) {
+        throw new RuntimeException("$error phases summing to wall_ns.");
+    }
+    $wait = array_intersect_key((array) $outside, ['max_wait_site' => 1, 'max_wait_packages' => 1]);
+    $packages = $wait['max_wait_packages'] ?? null;
+    $named = is_array($packages) && $packages && array_is_list($packages) && array_filter($packages, 'is_string') === $packages;
+    if (!is_string($wait['max_wait_site'] ?? '') || ($packages !== null && !$named)) {
+        throw new RuntimeException("$error a site and packages of the slowest wait.");
+    }
+    return shardMetrics((object) array_diff_key((array) $outside, $wait), $limit) + $wait;
+}
+
 /** @return array<string, mixed> */
 function shardData(stdClass $doc, int $limit): array
 {
@@ -90,11 +113,7 @@ function shardData(stdClass $doc, int $limit): array
     // Layer hotspots are recomputed from the merged totals.
     $located = array_filter($doc->findings, static fn(stdClass $f): bool => !isset($f->top_files));
     $findings->import(array_values(array_map(shardFinding(...), $located)), 0);
-    $outside = [];
-    if (isset($doc->outside)) {
-        $wait = array_intersect_key((array) $doc->outside, ['max_wait_site' => 1, 'max_wait_packages' => 1]);
-        $outside = ['outside' => shardMetrics((object) array_diff_key((array) $doc->outside, $wait), $limit) + $wait];
-    }
+    $outside = isset($doc->outside) ? ['outside' => shardOutside($doc->outside, $limit)] : [];
     return ['totals' => shardMetrics($doc->totals, $limit), 'files' => $files, 'findings' => $findings,
         'excluded' => array_map(shardEntry(...), $doc->excluded), 'slowest' => array_map(shardEntry(...), $doc->slowest)] + $outside;
 }
