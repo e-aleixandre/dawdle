@@ -177,9 +177,9 @@ With `--fail-on-regression` and the default thresholds, exit **1** means total c
 | Frameworks | Laravel 12 / Eloquent, Symfony 6.4 / Doctrine ORM 2.20, CakePHP 5.4. The example uses Laravel 10. |
 | Other integrations | PDO, Mockery, Prophecy, Faker, Foundry, Alice, Data Fixtures, password hashing, explicit waits, garbage collection and autoloading |
 
-- `runner_ns` includes startup, bootstrap and suite work. Case time covers `TestCase::run` including setup and teardown. Providers, class setup and `beforeAll` can run outside cases. Unobserved code belongs to its nearest observed parent.
+- `runner_ns` includes startup, bootstrap and suite work. Case time covers `TestCase::run` including setup and teardown. Providers, class setup and `beforeAll` can run outside cases; the report's `outside` block shows what was observed there. Unobserved code belongs to its nearest observed parent.
 - `totals.tests` counts valid observed `TestCase::run` invocations, not declared tests. A suite skipped before `run` (for example in `setUpBeforeClass`) contributes neither tests nor invalid cases. See [report counts](docs/report.md).
-- Parallel coverage: ParaTest, Pest 3.8 and Laravel 12 `--parallel`, and explicit PHPUnit 9.6 / 11.5 `--process-isolation`. CLI processes only, not web SAPIs or worker threads.
+- Parallel coverage: ParaTest, Pest 3.8 and Laravel 12 `--parallel`, and PHPUnit 9.6 / 11.5 `--process-isolation` or `processIsolation="true"` in its XML configuration. CLI processes only, not web SAPIs or worker threads.
 - For Artisan, `runner_ns` includes Artisan startup, but only test processes contribute cases. JSON mode adds `--without-tty` so runner output goes to stderr. If a custom command or older Symfony Process uses a shell instead of Collision's standard argument array, run `vendor/bin/phpunit` or `vendor/bin/pest` directly.
 - A Fiber switch, stack mismatch, excessive observed nesting or detected isolated test in serial mode excludes **that case**. The report lists the count and up to ten examples; valid neighbors stay in the totals. Each invocation has an index, not a dataset value.
 - SQL counts are **PDO only**. Native `mysqli`, `pgsql`, `sqlite3` and other drivers are not counted. Template matching uses in-memory hashes, so collisions are possible. A repeated SELECT is a lead, not proof of N+1.

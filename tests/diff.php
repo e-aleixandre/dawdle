@@ -133,6 +133,12 @@ try {
     check(abs(metric($j, 'totals', 'wall_ns')['pct'] - 20) < 1e-9 && abs(metric($j, 'totals', 'sql_ops')['pct'] - 30) < 1e-9, 'regression pct');
     [, $c] = jdiff(report(), $head, ['--fail-on-regression']);
     check($c === 1, 'regression with flag exits 1');
+    // Outside work compares only when both runs measured it.
+    $outside = static fn(int $ns): array => report() + ['outside' => ['wall_ns' => $ns]];
+    [$j] = jdiff($outside(5 * $ms), $outside(2 * $ms));
+    check(metric($j, 'totals', 'outside_ns')['delta'] === -3 * $ms, 'outside delta');
+    [$j] = jdiff(report(), $outside(2 * $ms));
+    check(!isset($j['totals']['outside_ns']), 'outside needs both reports');
     [$c, $o, $e] = dawdle(['--fail-on-regression', write('base.json', report()), write('head.json', $head)]);
     check($c === 1 && $o !== '' && $o[0] !== '{' && stripos($o . $e, 'regress') !== false && stripos($o, 'wall') !== false, 'human regression');
     [$c, $o] = dawdle([write('base.json', report()), write('head.json', $head)]);

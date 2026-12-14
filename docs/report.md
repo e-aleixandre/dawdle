@@ -33,7 +33,7 @@ To aggregate CI shards into another `dawdle/1` report, use [`dawdle merge`](merg
   summary. Zero invalid cases does not establish full coverage. To investigate
   a mismatch, check the runner's skip reasons (`--display-skipped` on PHPUnit
   10+) and individual JUnit `<testcase>` nodes rather than summing nested suites.
-- `excluded` contains the first ten as `case_index`, `file`, `method` and `reason` (`fiber`, `stack`, `depth`, `aborted` or `process_isolation`). Excluded cases contribute no timing or signal data. With no valid cases, totals contain only the basic counts, wall time and empty layers. A missing footer or malformed stream is an error, not a partial report.
+- `excluded` contains the first ten as `case_index`, `file`, `method` and `reason` (`fiber`, `stack`, `depth`, `aborted` or `process_isolation`). Excluded cases contribute no timing or signal data. With no valid cases, totals contain only the basic counts, wall time and empty layers; Dawdle still writes the report but exits with the runner's failure status, or 2 if the runner succeeded. A missing footer or malformed stream is an error, not a partial report.
 - `slowest` lists up to ten valid cases by `wall_ns` descending. Indices are 1-based in trace order **including exclusions**, so repeated invocations remain distinguishable without exporting dataset values.
 - `scope`: by default, `TestCase::run` in one serial runner. For `php artisan test`, this is the PHPUnit or Pest child, not Artisan. `runner_ns` and `runner_exit` still describe the entire Artisan command.
 - `files`: keyed by path relative to the working directory (using `../` for external paths), sorted by `wall_ns` descending.
@@ -68,8 +68,8 @@ To aggregate CI shards into another `dawdle/1` report, use [`dawdle merge`](merg
 ### Parallel runners
 
 Dawdle selects worker collection for `vendor/bin/paratest`, Pest and
-`php artisan test` with `--parallel` / `-p`, and PHPUnit with explicit
-`--process-isolation`. Leave these flags **after** the runner. The CLI keeps
+`php artisan test` with `--parallel` / `-p`, and PHPUnit with
+`--process-isolation` or `processIsolation="true"` in its configuration. Leave these flags **after** the runner. The CLI keeps
 the ordinary PHP ini scan list and appends a private directory via
 `PHP_INI_SCAN_DIR`. Each PHP CLI child must use a compatible PHP binary,
 inherit that environment and wait for its own workers. No global ini changes
@@ -83,8 +83,8 @@ are needed.
   processes; it can exceed `runner_ns`. The exclusive layers still sum exactly
   to `wall_ns`. Peak memory is the largest observed peak, not combined RSS.
 - `case_index` follows trace order within a worker, offset by all preceding
-  traces (filename order), not a global timeline. File totals are combined,
-  but warm-up exclusions, fixture patterns and memory series stay process-local.
+  traces (filename order), not a global timeline. File totals and fixture
+  patterns are combined; warm-up exclusions and memory series stay process-local.
 - Workers open a private file (`0600`) on their first case under
   `DAWDLE_SPOOL_DIR` (`0700`). Each stream must close cleanly. Missing headers,
   truncation, missing footers or no observed workers mean **no report**. The
@@ -97,14 +97,54 @@ are needed.
   suite inheriting the environment can also contribute cases. Detached workers
   and threaded runners are not supported.
 
-**Process isolation.** With explicit `--process-isolation`, Dawdle counts
+**Process isolation.** With `--process-isolation`, Dawdle counts
 `TestCase::run` in the executing PHPUnit child, not the waiting parent. This
 was exercised with PHPUnit 9.6 and 11.5. Cases skipped before a child starts
-may be absent. Dawdle does not parse XML or annotations to select a transport.
-In serial mode, detected per-test isolation is excluded as `process_isolation`;
-use the explicit flag to measure the children. If a parallel runner also
-enables isolation by XML or attribute, the observer recognizes the PHPUnit
-handoff and drops the waiting parent.
+may be absent. Without the flag, Dawdle reads only the `processIsolation`
+attribute of the configuration PHPUnit would load (`-c` / `--configuration`,
+a file or a directory, otherwise `phpunit.xml`, `phpunit.dist.xml` or
+`phpunit.xml.dist` in the working directory; none with `--no-configuration`),
+without network access. Like PHPUnit, it accepts `true` in any case. Per-test
+attributes are not parsed: in serial mode such a case is excluded as
+`process_isolation`; add `--process-isolation` after the runner to measure it,
+knowing that it then isolates every test. If a parallel runner also enables
+isolation by XML or attribute, the observer recognizes the PHPUnit handoff
+and drops the waiting parent.
+
+### Outside cases
+
+`outside` describes observed work in runner processes **outside**
+`TestCase::run`: bootstrap files, data providers, `setUpBeforeClass` and
+`tearDownAfterClass`, PHPUnit itself and shutdown. It never changes `totals`;
+`totals.wall_ns` still sums case time only.
+
+```json
+"outside": { "wall_ns": 44310000000, "before_first_ns": 44250000000, "between_ns": 40000000,
+  "after_last_ns": 20000000, "layers_ns": { "process": 44100000000, "...": 0 },
+  "events": { "Wait": { "calls": 1, "inclusive_ns": 44100000000 } }, "sql_ops": 0, "spawns": 1,
+  "max_wait_ns": 44100000000, "max_wait_site": "tests/bootstrap.php:12" }
+```
+
+- `wall_ns` runs from module startup to request shutdown, minus valid and
+  excluded case time and Dawdle's own trace writes. The phases split it by
+  **position**, not cause: before the first case, between cases and after the
+  last; they sum to `wall_ns`.
+- `layers_ns` uses the case layers and sums exactly to `wall_ns`. Time with no
+  observed call open is `other`. `events` has per-event `calls` and
+  `inclusive_ns`, as for cases. Beyond 256 nested observed calls, deeper
+  calls are charged to their observed ancestor.
+- `sql_ops` counts PDO executions and direct statements. `spawns` counts
+  `proc_open` and synchronous commands. `max_wait_ns` is the longest outermost
+  process wait (`proc_close`, `pcntl_waitpid`, Symfony `Process::wait` or a
+  synchronous command); `max_wait_site`, when known, its first non-vendor
+  caller. No command, argument or SQL is recorded.
+- With workers, `outside` **sums** the processes that ran cases, valid or
+  excluded, including each isolated child's bootstrap, and keeps the site of
+  the slowest wait. It can exceed `runner_ns`. A coordinator, or an isolation
+  parent that hands every case off, contributes nothing; its waiting time
+  during a handoff is never counted. `dawdle merge` does not combine it.
+- The terminal shows the phases and the three largest layers when `outside`
+  is at least 1 s and 10% of observed time (outside plus cases).
 
 ### Signals
 
@@ -120,14 +160,14 @@ descending (ties keep trace order). Entries have `file`, `method`, `case_index`
 | Kind | Exposed time | Extra fields |
 | --- | --- | --- |
 | `growing_managed_set` | scan time of a steadily growing set | `scans`, `visits` |
-| `sleep` | sleep layer | `pattern`, `calls`, `max_sleep_ns`, `spawns_in_case`, `first_site`, `recommendation` |
+| `sleep` | sleep layer | `pattern` (`fixed`, `polling` or `http_retry`; more values may be added), `calls`, `max_sleep_ns`, `spawns_in_case`, `first_site`, `recommendation` |
 | `wait_or_spawn` | process layer | `spawns`, `first_site` |
 | `gc`, `gc_thrashing` | GC layer | `gc_calls`, `gc_collected`, `collected_per_call`, `thrashing`, `peak_mem_bytes` |
 | `memory_retention` | affected case wall time or sum of eligible case times in a file | `scope`, `retained_bytes`, `peak_mem_bytes`, `cases` (file only) |
 | `over_booted_test` | kernel, Laravel app and database reset layers | `boots`, `database_reset_ns`, `requests`, `sql_ops` |
 | `kernel_reboot_churn` | kernel and Laravel app layers | `kernel_inits`, `app_refreshes`, `requests` |
 | `heavy_identity_map` | managed time in the costliest run of heavy revisits | `scans`, `peak_visits`, `revisit_pct` |
-| `repeated_fixture_world` | combined scenario setup time | `phase`, `shared_cases`, `setup_sql_ops`, `setup_flushes`, `has_subprocesses` |
+| `repeated_fixture_world` | combined scenario setup time | `phase`, `shared_cases`, `processes`, `setup_sql_ops`, `setup_flushes`, `has_subprocesses` |
 | `destructive_db_reset` | PDO time of manual DDL and truncation attempts | `ddl_ops`, `truncate_ops`, `has_subprocesses`, `first_site`, `recommendation` |
 | `sql_lock_or_stall` | time in stalled PDO operations | `max_sql_op_ns`, `stalled_ops`, `total_sql_ops`, `first_site` |
 | `profiler_in_test` | profiler layer | `collectors`, `calls`, `recommendation` |
@@ -136,9 +176,9 @@ descending (ties keep trace order). Entries have `file`, `method`, `case_index`
 | `lazy_loading` | inclusive time resolving Eloquent relations and initializing Doctrine collections or proxies | `calls`, `first_site` (if known) |
 | `kernel`, `eloquent`, `mockery`, `prophecy`, `faker`, `cake_orm` | the layer | |
 | `hashing` | hasher layer | `first_nonfactory_hash_site` (if known) |
-| `outbound_http` | observed transport, including multi-cURL waits | `calls`, `first_site` (if known) |
-| `redis` | inclusive client operations | `calls`, `flush_or_keys_ops`, `first_site` (if known) |
-| `crypto_kdf`, `mailer`, `blade`, `bus`, `filesystem_scan` | inclusive boundary time | `calls`, `first_site` (if known) |
+| `outbound_http` | observed transport, including multi-cURL waits and retry back-off | `calls`, `nested_sleep_ns`, `multi_wait_ns`, `retry_sleeps`, `retry_sleep_ns`, `first_site` (if known) |
+| `redis` | inclusive client operations | `calls`, `nested_sleep_ns`, `flush_or_keys_ops`, `first_site` (if known) |
+| `crypto_kdf`, `mailer`, `blade`, `bus`, `filesystem_scan` | inclusive boundary time | `calls`, `nested_sleep_ns`, `first_site` (if known) |
 | `fixtures` | largest inclusive fixture event | |
 | `laravel_boot`, `database_reset` | largest inclusive event | `database_reset`: `events` |
 | `factory`, `cake_fixtures` | inclusive event time | |
@@ -176,6 +216,14 @@ sleeps. Otherwise it is `fixed`. This is a conservative hint: check for
 synchronization before replacing delays with a fake clock. `max_sleep_ns`
 measures the longest observed call, not the requested delay.
 
+`http_retry` takes precedence when retry back-off (see `outbound_http`)
+accounts for at least half of the sleep layer and the case shows no child
+process: no spawn, no process wait and no poll beyond multi-cURL waits. A
+client library is retrying a failing request, for example an unreachable host
+or a credentials or metadata lookup; find that request before changing delays.
+A sleep called from the test or application between two requests stays
+`fixed` or `polling`.
+
 `gc_collected` sums positive returns from Zend's cycle collector, including
 implicit runs. `gc_thrashing` requires at least ten collections, or at least
 three with fewer than 100 collected per call on average. Both `gc` and
@@ -210,14 +258,15 @@ Check caches, pending GC and references surviving teardown before inferring a le
 - `heavy_identity_map` complements growth: four or more consecutive scans
   with at least 200 visits and at least 80% revisits **each**, in a case
   without detected growth. Look for redundant flushes after a large load.
-- `repeated_fixture_world` groups at least three cases of one file and class
-  with the same nonempty counts of setup SQL operations, flushes, factory
+- `repeated_fixture_world` groups at least three cases of one file and class,
+  across worker and isolated processes too, with the same nonempty counts of setup SQL operations, flushes, factory
   work and fixture loads. The setup portion outside observed framework boot
   and Laravel database resets must reach 70% of wall time in **each** case.
   Schema rebuilds in other hooks (such as Foundry's `ResetDatabase`) can
   qualify too. Check `destructive_db_reset` before sharing fixtures. `phase`
   is `setup`; counts describe one occurrence and the first case identifies
-  the group. At most eight patterns are tracked per file. Matching counts do
+  the group. `processes` counts the traces that contributed: with one process
+  per case it equals `shared_cases`. At most eight patterns are tracked per file. Matching counts do
   not prove identical data. Share only immutable fixtures and verify isolation,
   especially when subprocesses may need committed state.
 
@@ -261,7 +310,9 @@ The signal uses **inclusive** time across one case, including setup and
 teardown. Within a boundary, nested calls count once for both time and
 `calls`: for example, Laravel delegating a command to Predis is one operation.
 `first_site` is the first call's non-vendor PHP caller, not necessarily the
-slowest site. The same `--min-ms` cutoff applies even to a single call.
+slowest site. `nested_sleep_ns` is observed sleep inside those calls, for
+example retry back-off inside a synchronous job: when it dominates, look at the
+`sleep` and `outbound_http` signals before faking the boundary. The same `--min-ms` cutoff applies even to a single call.
 No URLs, hosts, headers, Redis keys, payloads, addresses, cryptographic
 inputs, scanned paths or search patterns are recorded.
 
@@ -269,7 +320,14 @@ inputs, scanned paths or search patterns are recorded.
   Guzzle's stream handler and Symfony NativeResponse's open step. Multi-cURL
   calls are **pump iterations, not request counts**. After `curl_multi_exec`,
   `curl_multi_select` time outside those calls also contributes to exposure;
-  it stays in `process` (`Poll`) for exclusive accounting. This isn't full
+  it stays in `process` (`Poll`) for exclusive accounting (`multi_wait_ns`).
+  **Retry back-off** also contributes: a sleep of at least 1 ms (measured, not
+  requested) with Guzzle, Symfony HttpClient, the AWS SDK or Laravel's HTTP
+  client on the stack, after one transport call and before the next one
+  (`retry_sleeps`, `retry_sleep_ns`; it stays in `sleep`). Shorter sleeps are
+  multi-cURL pump waits, and a final back-off with no further attempt does not
+  count. Retry loops in other code, and Guzzle's `delay` inside its stream
+  handler (`nested_sleep_ns` only), are not recognized. This isn't full
   async latency or proof of a remote connection: even a failed, local or
   non-HTTP cURL operation can count. Check whether live transport is
   intentional before using `Http::fake()`, `MockHttpClient` or Guzzle's
@@ -351,7 +409,7 @@ The observer retains up to 32,768 scans and 4,096 distinct SQL identities per ca
 
 ## Terminal summary
 
-The CLI prints the valid case count, time inside cases, total runner time and exit; warnings about exclusions, clipping or missing PDO coverage; up to five layers by time; the three slowest tests; and up to three signals (the top entry of
+The CLI prints the valid case count, time inside cases, total runner time and exit; warnings about exclusions, clipping or missing PDO coverage; up to five layers by time; material work outside cases; the three slowest tests; and up to three signals (the top entry of
 the most exposed kinds) with `file::method`, the first site when known
 (`file:line`), and a next check. Extra kinds are counted, not listed. With no
 signal it prints `No signal above N ms.`

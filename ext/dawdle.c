@@ -646,12 +646,17 @@ static void outside_leave(zend_execute_data *e)
     outside_pop(t);
 }
 
-/* A case or the shutdown ends the interval, so no outside frame spans a case. */
-static void outside_pause(ns t)
+static void outside_close(ns t)
 {
     outside_tick(t);
     while (outside.depth)
         outside_pop(t);
+}
+
+/* A case or the shutdown ends the interval, so no outside frame spans a case. */
+static void outside_pause(ns t)
+{
+    outside_close(t);
     if (!outside.seen_case)
         outside.before_first = outside.wall;
 }
@@ -677,6 +682,9 @@ static void switch_fiber(zend_fiber_context *from, zend_fiber_context *to)
     (void)to;
     if (trace_fd >= 0 && in_test && !invalid)
         invalid = "fiber";
+    /* Frames of a suspended fiber would otherwise absorb the following time. */
+    if (!in_test && !parked && outside.depth)
+        outside_close(now());
 }
 
 static void begin_case(zend_execute_data *e, ns t)
@@ -846,14 +854,23 @@ static void boundary_begin(int g, zend_execute_data *e)
     ++calls[g];
 }
 
-static int vendor_caller(zend_execute_data *e)
+/* Sleep wrappers and locks also live in vendor code, so only an HTTP client
+ * on the stack makes a sleep back-off. The walk is bounded and runs only for
+ * sleeps that already follow a transport call. */
+static int http_client_frame(zend_execute_data *e)
 {
-    zend_execute_data *p = e->prev_execute_data;
-    return p && p->func && p->func->type == ZEND_USER_FUNCTION &&
-           strstr(ZSTR_VAL(p->func->op_array.filename), "/vendor/");
+    static const char *const clients[] = {"GuzzleHttp\\", "Symfony\\Component\\HttpClient\\", "Aws\\",
+                                          "Illuminate\\Http\\Client\\"};
+    for (int n = 0; e && n < 32; e = e->prev_execute_data, ++n) {
+        zend_class_entry *ce = e->func ? e->func->common.scope : NULL;
+        for (size_t i = 0; ce && i < sizeof clients / sizeof *clients; ++i)
+            if (!strncmp(ZSTR_VAL(ce->name), clients[i], strlen(clients[i])))
+                return 1;
+    }
+    return 0;
 }
 
-/* A test sleeping between two requests is deliberate. A client library
+/* A test sleeping between two requests is deliberate. An HTTP client
  * backing off between transport calls is a retry candidate until the next
  * attempt starts; a final back-off before giving up does not count. */
 static void sleep_end(zend_execute_data *e, ns elapsed)
@@ -863,7 +880,7 @@ static void sleep_end(zend_execute_data *e, ns elapsed)
     for (int b = 0; b < BOUNDARIES; ++b)
         if (active[OutboundHttp + b])
             context.boundary_sleep[b] += elapsed;
-    if (calls[OutboundHttp] && !active[OutboundHttp] && elapsed >= RETRY_SLEEP_NS && vendor_caller(e)) {
+    if (calls[OutboundHttp] && !active[OutboundHttp] && elapsed >= RETRY_SLEEP_NS && http_client_frame(e)) {
         context.pending_sleep += elapsed;
         ++context.pending_sleeps;
     }
@@ -942,6 +959,8 @@ static void enter(int g, zend_execute_data *e)
 static void leave(zend_execute_data *e, zval *value)
 {
     (void)value;
+    if (trace_fd < 0 && spool_fd < 0)
+        return;
     if (!in_test) {
         outside_leave(e);
         return;
@@ -1072,10 +1091,13 @@ static void proxy_end(zend_execute_data *e, zval *value)
 /* Synchronous commands launch a child but retain their historical Wait timing. */
 static void command(zend_execute_data *e)
 {
-    if (!in_test)
-        outside.commands += !parked;
-    else if (trace_fd >= 0 && !invalid)
-        context.commands++;
+    if (trace_fd < 0 && spool_fd < 0)
+        return;
+    if (!in_test) {
+        if (!parked)
+            ++outside.commands;
+    } else if (trace_fd >= 0 && !invalid)
+        ++context.commands;
     enter(Wait, e);
 }
 
@@ -1094,7 +1116,7 @@ static void collector_begin(zend_execute_data *e)
 /* Dispatch happens even with logging off. Do not charge its listeners to the log. */
 static void query_event(zend_execute_data *e)
 {
-    if (trace_fd >= 0 && active[LaravelQueryLog])
+    if (trace_fd >= 0 && in_test && active[LaravelQueryLog])
         enter(QueryEvent, e);
 }
 

@@ -18,6 +18,7 @@ done
 php -n tests/analyzer.php
 php -n tests/context.php
 php -n tests/signals.php
+php -n tests/runner.php
 first=$(bin/dawdle --build)
 test -f "$first"
 test "$(CC=not-a-compiler bin/dawdle --build)" = "$first"
@@ -80,7 +81,10 @@ vendor/bin/dawdle --format=json vendor/bin/phpunit -c "$tmp/isolated.xml" \
     --bootstrap vendor/autoload.php ../../integration/IsolationTest.php >"$tmp/configured.json"
 php -n -r '
     $j = json_decode(file_get_contents($argv[1]), flags: JSON_THROW_ON_ERROR);
-    exit($j->workers === 2 && $j->totals->tests === 2 && !$j->totals->invalid_tests ? 0 : 1);' "$tmp/configured.json"
+    $o = $j->outside;
+    // Children report their own bootstrap; the parent waiting on them reports nothing.
+    exit($j->workers === 2 && $j->totals->tests === 2 && !$j->totals->invalid_tests
+        && array_sum((array) $o->layers_ns) === $o->wall_ns && !$o->spawns && !isset($o->events->Wait) ? 0 : 1);' "$tmp/configured.json"
 
 # Only excluded cases: the report is still written, but Dawdle fails despite a green runner.
 rc=0

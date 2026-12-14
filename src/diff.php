@@ -100,6 +100,11 @@ function compareReports(stdClass $base, stdClass $head, array $thresholds): arra
     foreach (['wall_ns', ...ACTIVITY_COUNTERS] as $key) {
         $totals[$key] = change($base->totals->$key, $head->totals->$key);
     }
+    // Reports before 0.2.1 and merged shards carry no outside block.
+    $outside = [$base->outside->wall_ns ?? null, $head->outside->wall_ns ?? null];
+    if (counter($outside[0]) && counter($outside[1])) {
+        $totals['outside_ns'] = change(...$outside);
+    }
     $regressions = [];
     foreach (['wall_ns' => [$thresholds['max_wall_pct'], $thresholds['min_wall_delta_ms'] * 1e6],
         'sql_ops' => [$thresholds['max_sql_pct'], $thresholds['min_sql_delta']]] as $key => [$max, $min]) {

@@ -68,7 +68,7 @@ final class Aggregate
     {
         $site = $outside['max_wait_site'] ?? null;
         unset($outside['max_wait_site']);
-        if ($site !== null && $outside['max_wait_ns'] > ($this->outside['max_wait_ns'] ?? 0)) {
+        if ($outside['max_wait_ns'] > ($this->outside['max_wait_ns'] ?? 0)) {
             $this->waitSite = $site;
         }
         add($this->outside, $outside);

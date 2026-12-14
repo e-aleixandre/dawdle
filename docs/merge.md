@@ -29,6 +29,7 @@ shard's own report.
 The aggregate is still `dawdle/1`. `runner_ns` is the maximum input
 `runner_ns`, **not** a measurement of pipeline elapsed time. It does not
 include queueing, staggered starts or steps outside the runner commands.
+Each shard's `outside` block stays in its own report; the aggregate has none.
 `pipeline` adds:
 
 - `units`, `sum_runner_ns`, `critical_path_ns` (the maximum), `mean_unit_ns`,

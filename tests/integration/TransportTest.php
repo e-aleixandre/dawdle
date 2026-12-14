@@ -12,6 +12,7 @@ use GuzzleHttp\Psr7\Request;
 use GuzzleHttp\Psr7\Response;
 use Illuminate\Http\Client\Factory;
 use Illuminate\Redis\Connections\PredisConnection;
+use Illuminate\Support\Sleep;
 use PHPUnit\Framework\TestCase;
 use Predis\Client as Predis;
 use Symfony\Component\HttpClient\CurlHttpClient;
@@ -91,7 +92,8 @@ final class TransportTest extends TestCase
         $curl = curl_init(Retries::refused());
         curl_setopt_array($curl, [CURLOPT_RETURNTRANSFER => true, CURLOPT_PROXY => '']);
         self::assertFalse(curl_exec($curl));
-        usleep(20_000);
+        // A vendor sleep wrapper with no HTTP client on the stack is not back-off.
+        Sleep::usleep(20_000);
         self::assertFalse(curl_exec($curl));
     }
 

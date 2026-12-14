@@ -17,8 +17,9 @@ Dawdle — Find what's dawdling in your test suite
 
 Put Dawdle options before the PHP runner. --help and --version are global.
 JSON mode sends runner output to stderr. For workers use ParaTest, Pest or
-Artisan --parallel, or PHPUnit --process-isolation. Case times are summed
-across workers; runner time is the elapsed time of the outer command.
+Artisan --parallel, or PHPUnit --process-isolation (also detected in its XML).
+Case times are summed across workers; runner time is the elapsed time of the
+outer command. Without valid cases Dawdle exits non-zero.
 
 Merge local CI shards (no compiler or native module needed):
   dawdle merge --out suite.json shard-1.json shard-2.json

@@ -58,9 +58,10 @@ function usesWorkers(array $runner): bool
 function phpunitConfiguration(array $runner): ?string
 {
     $path = null;
-    for ($args = array_slice($runner, 1); $args; ) {
-        $arg = array_shift($args);
-        if ($arg === '--') {
+    $artisan = strtolower(basename($runner[0])) === 'artisan';
+    $args = array_slice($runner, 1);
+    while (($arg = array_shift($args)) !== null) {
+        if ($arg === '--' && !$artisan) {
             break;
         }
         if ($arg === '--no-configuration') {
@@ -86,20 +87,20 @@ function phpunitConfiguration(array $runner): ?string
 
 /**
  * PHPUnit isolates every test when the root element sets processIsolation to
- * "true" (case-insensitive). Read that attribute only, without network access.
+ * "true" (case-insensitive). The CLI runs with php -n, where DOM may be
+ * missing, so read only the first start tag after comments and declarations.
  * @param non-empty-list<string> $runner
  */
 function configuredIsolation(array $runner): bool
 {
     $path = phpunitConfiguration($runner);
-    if ($path === null || !is_readable($path) || !class_exists(\DOMDocument::class)) {
+    $xml = $path !== null && is_file($path) ? @file_get_contents($path, length: 1 << 20) : false;
+    if ($xml === false) {
         return false;
     }
-    $document = new \DOMDocument();
-    if (!@$document->load($path, LIBXML_NONET)) {
-        return false;
-    }
-    return strtolower($document->documentElement?->getAttribute('processIsolation') ?? '') === 'true';
+    $xml = (string) preg_replace('/<!--.*?-->/s', '', $xml);
+    return preg_match('/<(?![?!])[\w.:-]+((?:[^>"\']|"[^"]*"|\'[^\']*\')*)>/', $xml, $root) === 1
+        && preg_match('/(?<![\w.:-])processIsolation\s*=\s*(["\'])(?i:true)\1/', $root[1]) === 1;
 }
 
 /** Children start their own PHP without the parent's -d options. An empty scan

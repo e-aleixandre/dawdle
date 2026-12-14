@@ -79,7 +79,8 @@ zero for the calculation.
   `min_wall_delta_ms`, `max_sql_pct`, `min_sql_delta`. `regressions`: list of
   triggered metric names, populated even without `--fail-on-regression`.
 - `totals`: metrics for `wall_ns`, `runner_ns` (whole command, or longest shard for a [merged report](merge.md)), `sql_ops`,
-  `factory_sql_ops`, `sleeps`, `gc_calls` and `kernel_inits`.
+  `factory_sql_ops`, `sleeps`, `gc_calls` and `kernel_inits`, plus
+  `outside_ns` (`outside.wall_ns`) when both reports have an `outside` block.
 - `layers_ns`: object keyed by exclusive layer name, including unchanged layers.
 - `files`: object keyed by exact report path. Each value has `status` (`added`,
   `removed` or `matched`), plus `wall_ns` and `sql_ops` metrics. Neither paths

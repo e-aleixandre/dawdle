@@ -1,5 +1,13 @@
 # Changelog
 
+## [Unreleased]
+
+- Profile the children when the PHPUnit configuration sets `processIsolation="true"`, without the CLI flag. A run whose cases were all excluded still writes its report but exits non-zero, and a per-test isolation exclusion now points to `--process-isolation` instead of suggesting to disable isolation.
+- Add an `outside` block to `dawdle/1`: observed work outside `TestCase::run` (bootstrap, class-level hooks, shutdown) by position, layer and event, with process spawns and the caller of the slowest wait. The terminal summarizes it when material.
+- Recognize library retry back-off between outbound HTTP attempts: `outbound_http` gains `retry_sleeps`, `retry_sleep_ns` and `multi_wait_ns`, and `sleep.pattern` gains `http_retry` when no child process is involved. Boundary signals report `nested_sleep_ns`, and advice points to the failing request before faking a wrapper such as the bus.
+- Detect `repeated_fixture_world` across worker and isolated processes, with a `processes` count.
+- `dawdle diff` compares `outside_ns` when both reports have it. Rebuild any manually supplied `DAWDLE_SO`.
+
 ## [0.2.0] - 2026-12-13
 
 - Include PHPUnit `#[Before]` and `#[After]` hooks in setup and teardown. Count `PDO::prepare` in stall timings and `total_sql_ops` without increasing `sql_ops`.

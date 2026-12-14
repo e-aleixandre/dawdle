@@ -90,8 +90,11 @@ function humanDiff(array $diff): void
         echo 'WARNING: ', reportLabel($warning), "\n";
     }
     foreach (['wall_ns' => 'Cases', 'runner_ns' => 'Runner', 'sql_ops' => 'SQL ops', 'factory_sql_ops' => 'Factory SQL',
-        'sleeps' => 'Sleeps', 'gc_calls' => 'GC calls', 'kernel_inits' => 'Kernel inits'] as $key => $label) {
-        $c = $diff['totals'][$key];
+        'sleeps' => 'Sleeps', 'gc_calls' => 'GC calls', 'kernel_inits' => 'Kernel inits', 'outside_ns' => 'Outside'] as $key => $label) {
+        $c = $diff['totals'][$key] ?? null;
+        if ($c === null) {
+            continue;
+        }
         $time = str_ends_with($key, '_ns');
         printf("  %-12s %13s -> %13s  %s\n", $label, diffValue($c['base'], $time), diffValue($c['head'], $time), diffDelta($c, $time));
     }

@@ -375,19 +375,20 @@ function boundaryLead(string $kind, int $calls, int $inclusive, int $wall, array
     if (!$calls || $site === null || count($extras) !== $expected) {
         throw new \RuntimeException('Malformed boundary evidence');
     }
-    [$sleep, $first, $second, $third] = array_pad($extras, 4, 0);
+    $sleep = array_shift($extras);
     if ($sleep > $inclusive) {
         throw new \RuntimeException('Unbalanced boundary sleep');
     }
     $lead = ['calls' => $calls, 'first_site' => relative($site), 'nested_sleep_ns' => $sleep];
     if ($kind === 'redis') {
-        if ($first > $calls) {
+        [$sweeps] = array_pad($extras, 1, 0);
+        if ($sweeps > $calls) {
             throw new \RuntimeException('Unbalanced Redis measurements');
         }
-        $lead['flush_or_keys_ops'] = $first;
+        $lead['flush_or_keys_ops'] = $sweeps;
     } elseif ($kind === 'outbound_http') {
         // Multi-cURL waits and retry back-off happen between transport calls, never inside them.
-        [$wait, $retries, $backoff] = [$first, $second, $third];
+        [$wait, $retries, $backoff] = array_pad($extras, 3, 0);
         if ($backoff < $retries * RETRY_SLEEP_NS || ($retries === 0) !== ($backoff === 0)) {
             throw new \RuntimeException('Unbalanced retry measurements');
         }

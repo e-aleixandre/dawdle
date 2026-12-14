@@ -60,7 +60,7 @@ function tip(string $kind, array $entry): string
         return 'Mostly back-off between attempts. Check why requests fail or repeat before faking the transport.';
     }
     if (isset(BOUNDARIES[$kind]) && 2 * $entry['nested_sleep_ns'] >= $entry['exposed_ns']) {
-        return 'Mostly sleep inside these calls. Check the sleep and outbound_http signals before faking them.';
+        return 'Mostly sleep inside these calls. Check the sleep signal before faking them.';
     }
     if ($kind === 'destructive_db_reset' && $entry['has_subprocesses']) {
         return 'Child processes may need committed state. Do not assume transactional isolation; check targeted cleanup instead.';
