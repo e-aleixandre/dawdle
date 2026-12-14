@@ -85,9 +85,17 @@ try {
         check(fails(fn() => analyze($f)), 'invalid outside block');
     }
 
-    // Two cases: truncated after the first; case ordering and unbalanced timing.
-    file_put_contents($f, $case . $case);
-    check(fails(fn() => analyze($f)), 'missing footer');
+    // A killed process: no footer, maybe an unfinished record or line. Keep completed cases only.
+    foreach (['', substr($case, 0, 60), substr($case, 0, -2), $case . $outside, substr($outside, 0, -2)] as $cut) {
+        file_put_contents($f, $case . $case . $cut);
+        $r = analyze($f);
+        $kept = $cut === $case . $outside ? 3 : 2;
+        check($r['partial'] && $r['incomplete_processes'] === 1 && $r['totals']['tests'] === $kept, 'missing footer');
+    }
+    $ok($case);
+    check(!analyze($f)['partial'], 'complete trace');
+    file_put_contents($f, $case . "G\tSleep\t1\t1\t1\n" . substr($case, 0, 60));
+    check(fails(fn() => analyze($f)), 'malformed record before the cut');
     $ok(str_replace('20000000', '19999999', $case));
     check(fails(fn() => analyze($f)), 'unbalanced timing');
     $ok($case . "G\tSleep\t1\t1\t1\n");

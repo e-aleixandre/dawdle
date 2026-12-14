@@ -10,55 +10,77 @@ use RuntimeException;
 function createSpool(string $dir): array
 {
     if (!@mkdir($dir, 0700) || !($stat = stat($dir))) {
-        throw new RuntimeException('Cannot create a private worker spool. Check TMPDIR.');
+        throw new RuntimeException('Cannot create a private trace spool. Check TMPDIR.');
     }
     return ['DAWDLE_SPOOL_DIR' => $dir, 'DAWDLE_SPOOL_ID' => $stat['dev'] . ':' . $stat['ino']];
 }
 
-/** @return array<string, mixed> */
-function workerReport(string $path, float $minMs, FixtureSeries $fixtures): array
+/**
+ * @param-out bool $ended Whether the process reached its footer.
+ * @return array<string, mixed>
+ */
+function processReport(string $path, float $minMs, ?FixtureSeries $fixtures, ?bool &$ended): array
 {
     if (is_link($path) || !is_file($path) || !($fp = @fopen($path, 'rb'))) {
-        throw new RuntimeException('Unreadable worker trace.');
+        throw new RuntimeException('Unreadable trace.');
     }
     if (fgets($fp, 16) !== "W\t1\n") {
         fclose($fp);
-        throw new RuntimeException('Missing or invalid worker header.');
+        throw new RuntimeException('Missing or invalid trace header.');
     }
-    // A PHPUnit isolation parent may hand off every case. Still require END.
-    return readTrace($fp, $minMs, allowEmpty: true, fixtures: $fixtures);
+    // A PHPUnit isolation parent may hand off every case.
+    return readTrace($fp, $minMs, $ended, allowEmpty: true, fixtures: $fixtures);
 }
 
-/** Read only after the coordinator has waited for its workers.
+/**
+ * Read only after the runner has exited. A process killed by a CI timeout or
+ * the OOM killer leaves a trace without footer: keep the cases it completed
+ * and count it, so a partial report never passes for a complete one.
  * @return array<string, mixed>
  */
-function readSpool(string $dir, float $minMs): array
+function readSpool(string $dir, float $minMs, bool $serial): array
 {
     $names = @scandir($dir);
-    if (!$names) {
-        throw new RuntimeException('Cannot read the worker spool.');
+    if ($names === false) {
+        throw new RuntimeException('Cannot read the trace spool.');
     }
+    $names = array_values(array_diff($names, ['.', '..']));
+    foreach ($names as $name) {
+        if (!preg_match('/^\d+-\d+\.trace$/D', $name)) {
+            throw new RuntimeException('Unexpected file in the trace spool.');
+        }
+    }
+    // A lone serial process keeps its process-local report and fixture series.
+    $single = $serial && count($names) === 1;
     $aggregate = new Aggregate();
     // With one process per isolated case, a fixture can only repeat across traces.
     $fixtures = new FixtureSeries();
-    $workers = 0;
-    foreach (array_diff($names, ['.', '..']) as $name) {
-        if (!preg_match('/^\d+-\d+\.trace$/D', $name)) {
-            throw new RuntimeException('Unexpected file in worker spool.');
-        }
+    $workers = $incomplete = 0;
+    $report = [];
+    foreach ($names as $name) {
+        $ended = false;
         try {
             $fixtures->beginProcess($aggregate->observedCases());
-            $worker = workerReport("$dir/$name", $minMs, $fixtures);
-            if ($worker) {
-                $aggregate->append($worker);
-                ++$workers;
-            }
+            $report = processReport("$dir/$name", $minMs, $single ? null : $fixtures, $ended);
         } catch (RuntimeException $e) {
-            throw new RuntimeException("Incomplete worker trace ($name): " . $e->getMessage(), previous: $e);
+            throw new RuntimeException("Invalid trace ($name): " . $e->getMessage(), previous: $e);
+        }
+        $incomplete += (int) !$ended;
+        if ($report) {
+            $aggregate->append($report);
+            ++$workers;
         }
     }
     if (!$workers) {
-        throw new RuntimeException('No test cases observed in workers. Check filters, PHP_INI_SCAN_DIR and worker startup.');
+        throw new RuntimeException(match (true) {
+            $incomplete > 0 => 'The runner stopped before completing a test case.',
+            $serial => 'No test cases observed. Check filters and runner startup.',
+            default => 'No test cases observed in workers. Check filters, PHP_INI_SCAN_DIR and worker startup.',
+        });
+    }
+    $partial = ['partial' => $incomplete > 0, 'incomplete_processes' => $incomplete];
+    if ($single) {
+        return $report + $partial;
     }
     $summary = $aggregate->summary();
     $fixtures->finish($summary['signals'], $minMs * 1e6);
@@ -67,7 +89,7 @@ function readSpool(string $dir, float $minMs): array
     }
     return ['schema' => SCHEMA, 'php' => PHP_VERSION, 'min_ms' => $minMs, 'workers' => $workers,
         'scope' => 'Sum of TestCase::run times across workers; runner_ns is elapsed time of the outer command']
-        + $summary;
+        + $summary + $partial;
 }
 
 function removeSpool(string $dir): void

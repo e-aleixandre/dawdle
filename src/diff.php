@@ -29,7 +29,8 @@ function comparisonWarnings(stdClass $base, stdClass $head): array
     } elseif (($base->workers ?? null) !== ($head->workers ?? null)) {
         $warnings[] = 'Different numbers of observed test processes.';
     }
-    foreach (['runner_exit' => 'runner did not succeed', 'invalid_tests' => 'cases excluded',
+    foreach (['runner_exit' => 'runner did not succeed', 'incomplete_processes' => 'partial report',
+        'invalid_tests' => 'cases excluded',
         'clipped_tests' => 'counters clipped'] as $key => $reason) {
         if ($a[$key] || $b[$key]) {
             $warnings[] = "$key: $a[$key] -> $b[$key] ($reason).";

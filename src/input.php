@@ -89,6 +89,12 @@ function readReport(string $path, string $side): stdClass
         || !($doc->signals ?? null) instanceof stdClass) {
         throw new RuntimeException("$error with runner metadata, totals, files and signals.");
     }
+    // Reports from before partial reports were introduced are complete.
+    $doc->incomplete_processes ??= 0;
+    $doc->partial ??= false;
+    if (!counter($doc->incomplete_processes) || $doc->partial !== ($doc->incomplete_processes > 0)) {
+        throw new RuntimeException("$error with consistent partial and incomplete_processes.");
+    }
     $t = $doc->totals;
     foreach (['tests', 'invalid_tests', 'clipped_tests', 'wall_ns', ...ACTIVITY_COUNTERS] as $key) {
         // With every case excluded, the producer omits the activity counters.
@@ -122,7 +128,8 @@ function readReport(string $path, string $side): stdClass
 /** @return array<string, int|float|string> */
 function runInfo(stdClass $doc): array
 {
-    return ['php' => $doc->php, 'runner_exit' => $doc->runner_exit, 'min_ms' => $doc->min_ms,
+    return ['php' => $doc->php, 'runner_exit' => $doc->runner_exit, 'incomplete_processes' => $doc->incomplete_processes,
+        'min_ms' => $doc->min_ms,
         'tests' => $doc->totals->tests, 'invalid_tests' => $doc->totals->invalid_tests,
         'clipped_tests' => $doc->totals->clipped_tests];
 }

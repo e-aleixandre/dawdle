@@ -4,8 +4,8 @@ declare(strict_types=1);
 
 // A coordinator with a synchronization point for deterministic crash testing.
 $dir = getenv('DAWDLE_SPOOL_DIR');
-if (!$dir || (fileperms($dir) & 0777) !== 0700 || getenv('DAWDLE_PIPE') !== false) {
-    throw new RuntimeException('Expected a private spool instead of a pipe');
+if (!$dir || (fileperms($dir) & 0777) !== 0700 || getenv('DAWDLE_SERIAL_DEPTH') !== false) {
+    throw new RuntimeException('Expected a private spool shared by every worker');
 }
 $helper = proc_open([PHP_BINARY, '-r', 'exit(extension_loaded("dawdle") ? 0 : 1);'], [], $pipes);
 if (proc_close($helper) !== 0 || count(scandir($dir)) !== 2) {

@@ -250,17 +250,22 @@ function run(array $args): int
             fwrite(STDERR, "Dawdle: no valid test cases observed; see the excluded cases.\n");
             return $rc ?: 2;
         }
+        if ($doc['partial']) {
+            // Even when a coordinator hides a dead worker, the profile lacks its cases.
+            fwrite(STDERR, "Dawdle: partial report; {$doc['incomplete_processes']} test process(es) stopped before finishing.\n");
+            return $rc ?: 2;
+        }
         return $rc;
     } catch (Throwable $e) {
         $message = $e->getMessage();
-        if (isset($runner[0]) && basename($runner[0]) === 'artisan' && str_starts_with($message, 'Incomplete report')) {
+        if (isset($runner[0]) && basename($runner[0]) === 'artisan' && str_starts_with($message, 'No test cases observed')) {
             $message .= '. If Collision does not launch a supported runner, use vendor/bin/phpunit or vendor/bin/pest directly.';
         }
         fwrite(STDERR, 'Dawdle: ' . $message . "\n");
         return $rc ?: 2;
     } finally {
         umask($mask);
-        removeSpool("$scratch/workers");
+        removeSpool("$scratch/spool");
         @unlink("$scratch/dawdle.ini");
         @unlink("$scratch/dawdle.so");
         @rmdir($scratch);

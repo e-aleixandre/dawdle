@@ -20,7 +20,8 @@ final class IsolatedFixtureTest extends TestCase
         for ($i = 0; $i < $rows; ++$i) {
             $this->db->exec("INSERT INTO notes VALUES ($i)");
         }
-        usleep(20_000);
+        // Dominate the case even when its isolated process also autoloads under load.
+        usleep(80_000);
     }
 
     public function testSameA(): void

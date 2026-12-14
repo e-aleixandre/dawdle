@@ -7,12 +7,11 @@ use Symfony\Component\Console\Input\ArgvInput;
 
 require __DIR__ . '/vendor/autoload.php';
 
-// A bootstrap helper may have an unrelated writer at the same FD number.
+// A bootstrap helper loads Dawdle like the runner child, but runs no case.
 if (getenv('ARTISAN_HELPER')) {
-    $helper = proc_open([PHP_BINARY, '-r', 'fwrite(fopen("php://fd/3", "w"), "helper");'],
-        [STDIN, STDOUT, STDERR, ['pipe', 'w']], $pipes);
-    if (stream_get_contents($pipes[3]) !== 'helper' || proc_close($helper) !== 0) {
-        throw new RuntimeException('Contaminated helper pipe');
+    $helper = proc_open([PHP_BINARY, '-r', 'exit(extension_loaded("dawdle") ? 0 : 1);'], [STDIN, STDOUT, STDERR], $pipes);
+    if (proc_close($helper) !== 0) {
+        throw new RuntimeException('Expected the helper to load Dawdle');
     }
 }
 

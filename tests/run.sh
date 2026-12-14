@@ -33,14 +33,30 @@ cp -R ext "$tmp/ext"
     NO_INTERACTION=1 REPORT_EXIT_STATUS=1 make test TESTS=tests/inactive.phpt >"$tmp/phpt.log"
     php -n -d extension="$tmp/ext/modules/dawdle.so" -r 'exit(phpversion("dawdle")==="0.2.0" ? 0 : 1);'
 )
-DAWDLE_PIPE=123456 php -n -d "extension=$first" -r 'exit(extension_loaded("dawdle") ? 0 : 1);'
-# The controller may choose a different inherited descriptor.
-DAWDLE_PIPE=7 php -n -d "extension=$first" -r 'exit(0);' 7>&1 | grep -Fxq END
-echo 'OK: compiler, reusable private cache, phpize, pipe validation'
+# Only the controller's private spool, pinned by identity, receives a trace.
+spool="$tmp/spool"
+mkdir -m 0700 "$spool"
+id=$(php -n -r '$s = stat($argv[1]); echo "$s[dev]:$s[ino]";' "$spool")
+case_in() { php -n -d "extension=$first" tests/fixtures/spool-case.php tests/projects/orm/vendor/autoload.php; }
+test "$(DAWDLE_SPOOL_DIR="$spool" DAWDLE_SPOOL_ID=0:0 case_in)" = visible
+DAWDLE_SPOOL_DIR=/nonexistent DAWDLE_SPOOL_ID="$id" case_in >/dev/null
+chmod 0750 "$spool"
+DAWDLE_SPOOL_DIR="$spool" DAWDLE_SPOOL_ID="$id" case_in >/dev/null
+chmod 0700 "$spool"
+# Collision's parent only passes the role on to its child.
+test "$(DAWDLE_SPOOL_DIR="$spool" DAWDLE_SPOOL_ID="$id" DAWDLE_SERIAL_DEPTH=1 case_in)" = visible
+test -z "$(ls -A "$spool")"
+# The serial runner writes one closed trace and hides the spool from its children.
+test "$(DAWDLE_SPOOL_DIR="$spool" DAWDLE_SPOOL_ID="$id" DAWDLE_SERIAL_DEPTH=0 case_in)" = hidden
+set -- "$spool"/*
+test $# = 1
+tail -n 1 "$1" | grep -Fxq END
+echo 'OK: compiler, reusable private cache, phpize, spool validation'
 sh tests/artisan.sh "$tmp"
 sh tests/parallel.sh "$tmp"
 cd "$root/tests/projects/orm"
 sh ../../cli.sh "$tmp"
+sh ../../partial.sh "$tmp"
 for suite in orm modern; do
     cd "$root/tests/projects/$suite"
     case $suite in

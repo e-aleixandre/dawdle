@@ -8,7 +8,7 @@ Include the Dawdle and PHP versions, CLI build (NTS/ZTS), operating system and a
 
 ## Supported versions
 
-Security fixes target the latest 0.1.x release and `main`. During 0.x, patches preserve documented CLI options and exit behavior; breaking CLI changes or dropping a PHP minor require a new minor release. Consumers of `dawdle/1` should accept additional fields. Incompatible JSON changes require a new schema identifier. The text summary and internal pipe are not stable interfaces.
+Security fixes target the latest 0.1.x release and `main`. During 0.x, patches preserve documented CLI options and exit behavior; breaking CLI changes or dropping a PHP minor require a new minor release. Consumers of `dawdle/1` should accept additional fields. Incompatible JSON changes require a new schema identifier. The text summary and internal trace format are not stable interfaces.
 
 The [compatibility table](README.md#compatibility-and-scope) describes tested builds. New PHP minors are enabled only after native and integration checks. Use the latest security patch of an upstream-supported PHP branch. Dawdle support does not extend upstream support for PHP, test runners or frameworks.
 

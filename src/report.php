@@ -4,8 +4,8 @@ declare(strict_types=1);
 namespace Dawdle;
 
 /**
- * Streaming analyzer. Reads the private pipe from the extension and builds
- * the dawdle/1 report. Loaded by the CLI via require; it has no side effects.
+ * Streaming analyzer. Reads one process trace written by the extension and
+ * builds the dawdle/1 report. Loaded by the CLI via require; it has no side effects.
  */
 
 require __DIR__ . '/signals.php';
@@ -414,11 +414,15 @@ function ranked(array $entries, string $by = 'exposed_ns'): array
 }
 
 /**
+ * Records are complete lines, and each case ends with its own "." line. A
+ * process that dies mid-write leaves at most one unterminated line and one
+ * unfinished record; both are dropped, the completed cases are kept.
  * @param resource $fp The reader owns this stream and closes it on every exit.
+ * @param-out bool $ended Whether the trace reached its footer.
  * @param FixtureSeries|null $fixtures A series shared across processes; the caller finishes it.
  * @return array<string, mixed>
  */
-function readTrace($fp, float $minMs, bool $allowEmpty = false, ?FixtureSeries $fixtures = null): array
+function readTrace($fp, float $minMs, ?bool &$ended = null, bool $allowEmpty = false, ?FixtureSeries $fixtures = null): array
 {
     if (!is_finite($minMs) || $minMs < 0) {
         fclose($fp);
@@ -434,7 +438,7 @@ function readTrace($fp, float $minMs, bool $allowEmpty = false, ?FixtureSeries $
     $done = false;
     $index = $invalid = 0;
     try {
-        while (($line = fgets($fp)) !== false) {
+        while (($line = fgets($fp)) !== false && str_ends_with($line, "\n")) {
             if ($done) {
                 throw new \RuntimeException('Data after footer');
             }
@@ -626,9 +630,7 @@ function readTrace($fp, float $minMs, bool $allowEmpty = false, ?FixtureSeries $
     } finally {
         fclose($fp);
     }
-    if (!$done) {
-        throw new \RuntimeException('Incomplete report: check runner startup, module loading and termination');
-    }
+    $ended = $done;
     if (!$index) {
         if ($allowEmpty) {
             return [];
@@ -690,6 +692,10 @@ function human(array $doc): void
         $a['tests'], $a['tests'] === 1 ? 'case' : 'cases', $time / 1e9, $doc['runner_ns'] / 1e9, $doc['runner_exit']);
     if (isset($doc['workers'])) {
         printf("%d observed test process(es); case times are summed across processes.\n", $doc['workers']);
+    }
+    if ($doc['partial']) {
+        printf("WARNING: partial report; %d test process(es) stopped before finishing. Only cases completed before then are included.\n",
+            $doc['incomplete_processes']);
     }
     if ($a['invalid_tests']) {
         printf("WARNING: partial report; %d invalid case(s) excluded.\n", $a['invalid_tests']);

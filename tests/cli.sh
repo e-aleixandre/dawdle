@@ -88,7 +88,7 @@ test ! -e "$out/marker"
 cp "$out/error.php" "$out/artisan"
 expect 23 "$cli" --format=json php "$out/artisan" test
 test ! -s "$out/stdout"
-grep -q 'Incomplete report' "$out/stderr"
+grep -q 'No test cases observed.*use vendor/bin/phpunit' "$out/stderr"
 rm -f "$out/marker"
 expect 2 env DAWDLE_MARK="$out/marker" "$cli" -- "$out/mark.php" -- --parallel
 test -e "$out/marker"
@@ -98,22 +98,26 @@ grep -q 'No test cases observed' "$out/stderr"
 # the coordinator hides a SIGKILL and returns success. Clean up both ways.
 spool="$out/spool tmp"
 mkdir "$spool"
-expect 0 env TMPDIR="$spool" DAWDLE_PIPE=3 "$cli" --format=json --min-ms 0 ../../fixtures/workers.php --parallel
+expect 0 env TMPDIR="$spool" DAWDLE_SERIAL_DEPTH=0 "$cli" --format=json --min-ms 0 ../../fixtures/workers.php --parallel
 php -n -r '
     $r = json_decode(file_get_contents($argv[1]), true, flags: JSON_THROW_ON_ERROR);
     $t = $r["totals"];
     $ids = array_column($r["slowest"], "case_index");
     sort($ids);
-    exit($r["workers"] === 4 && $r["runner_exit"] === 0 && $t["tests"] === 8 && !$t["invalid_tests"]
+    exit($r["workers"] === 4 && $r["runner_exit"] === 0 && !$r["partial"] && $t["tests"] === 8 && !$t["invalid_tests"]
         && $ids === range(1, 8) && count($r["signals"]["sleep"]) === 4 && $t["sleeps"] === 4
         && count($r["files"]) === 1 && reset($r["files"])["tests"] === 8
         && array_sum($t["layers_ns"]) === $t["wall_ns"] ? 0 : 1);' "$out/stdout"
 cp "$out/stdout" "$out/workers.json"
 expect 0 "$cli" diff "$out/workers.json" "$out/workers.json"
+# A killed worker: keep the other workers' cases, mark the report and fail.
 expect 2 env TMPDIR="$spool" "$cli" --format=json --out "$out/truncated.json" ../../fixtures/workers.php --parallel --kill
-grep -q 'Incomplete worker trace' "$out/stderr"
-test ! -s "$out/stdout"
-test ! -e "$out/truncated.json"
+grep -q 'partial report; 1 test process' "$out/stderr"
+cmp "$out/stdout" "$out/truncated.json"
+php -n -r '
+    $r = json_decode(file_get_contents($argv[1]), true, flags: JSON_THROW_ON_ERROR);
+    exit($r["partial"] === true && $r["incomplete_processes"] === 1 && $r["workers"] === 3
+        && $r["runner_exit"] === 0 && $r["totals"]["tests"] === 6 ? 0 : 1);' "$out/stdout"
 test -z "$(ls -A "$spool")"
 expect 0 "$cli" --format=json vendor/bin/phpunit --process-isolation --no-configuration "$fixture"
 php -n -r '$j=json_decode(file_get_contents($argv[1])); exit($j->workers === 1 && $j->totals->tests === 1 ? 0 : 1);' "$out/stdout"
@@ -122,7 +126,7 @@ echo 'OK: concurrent workers, helper, signal death, cleanup, diff and PHPUnit 9 
 # PHP selection: --php wins over PHP_BINARY, controller and runner share it.
 real=$(php -r 'echo PHP_BINARY;')
 mkdir "$out/phpbin"
-printf '%s\n' '<?php echo "BIN:", PHP_BINARY, "\n"; echo "ACTIVE:", (int) (extension_loaded("dawdle") && getenv("DAWDLE_PIPE") === false), "\n";' >"$out/which.php"
+printf '%s\n' '<?php echo "BIN:", PHP_BINARY, "\n"; echo "ACTIVE:", (int) (extension_loaded("dawdle") && getenv("DAWDLE_SPOOL_DIR") === false), "\n";' >"$out/which.php"
 cp "$real" "$out/phpbin/php-alt"
 alt=$(CDPATH= cd -- "$out/phpbin" && pwd -P)/php-alt
 expect 2 env -u PHP_BINARY "$cli" "$out/which.php"

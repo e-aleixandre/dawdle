@@ -131,7 +131,13 @@ function injectModule(array &$env, string $module, string $scratch): void
     }
 }
 
-/** @param non-empty-list<string> $runner
+/**
+ * Every mode writes to a private spool. A serial runner loads the module with
+ * -d and starts its children clean. Workers, isolated children and Collision's
+ * runner child are PHP children of the command, so they load it through the
+ * ini scan list; DAWDLE_SERIAL_DEPTH tells the module which generation runs
+ * the cases in serial mode.
+ * @param non-empty-list<string> $runner
  * @return array{list<string>, array<string, string>}
  */
 function launch(array $runner, string $module, string $scratch, bool $json, bool $workers): array
@@ -139,24 +145,42 @@ function launch(array $runner, string $module, string $scratch, bool $json, bool
     $entry = array_shift($runner);
     $artisan = strtolower(basename($entry)) === 'artisan';
     $env = getenv();
-    unset($env['DAWDLE_MODULE'], $env['DAWDLE_ORIGINAL_SCAN'], $env['DAWDLE_PIPE_ID'], $env['DAWDLE_PIPE'],
-        $env['DAWDLE_SPOOL_DIR'], $env['DAWDLE_SPOOL_ID']);
+    unset($env['DAWDLE_MODULE'], $env['DAWDLE_ORIGINAL_SCAN'], $env['DAWDLE_SPOOL_DIR'], $env['DAWDLE_SPOOL_ID'],
+        $env['DAWDLE_SERIAL_DEPTH']);
+    $env += createSpool("$scratch/spool");
+    $command = [PHP_BINARY];
     if ($artisan || $workers) {
         injectModule($env, $module, $scratch);
-    }
-    $command = [PHP_BINARY];
-    if ($workers) {
-        $env += createSpool("$scratch/workers");
     } else {
-        $env['DAWDLE_PIPE'] = '3';
-        // Only serial Artisan hands a pipe off to Collision's child.
-        $command = [PHP_BINARY, '-d', $artisan ? 'dawdle.artisan=1' : "extension=$module"];
+        $command = [PHP_BINARY, '-d', "extension=$module"];
+    }
+    if (!$workers) {
+        $env['DAWDLE_SERIAL_DEPTH'] = $artisan ? '1' : '0';
     }
     if ($artisan && ($json || in_array('--without-tty', $runner, true))) {
         // Otherwise Symfony Process can bypass stderr by opening /dev/tty.
         $runner = ['test', '--without-tty', ...array_diff(array_slice($runner, 1), ['--without-tty'])];
     }
     return [[...$command, '-f', $entry, '--', ...$runner], $env];
+}
+
+/**
+ * CI cancellations, timeouts and Ctrl-C signal the whole process group. Outlive
+ * the runner, which receives the signal itself, to report the cases it
+ * completed. Caught signals reset to their default action in the runner.
+ */
+function outliveInterrupts(): void
+{
+    if (!extension_loaded('pcntl') && function_exists('dl')) {
+        // bin/dawdle starts PHP with -n, which skips a shared pcntl module.
+        @dl('pcntl.' . PHP_SHLIB_SUFFIX);
+    }
+    if (function_exists('pcntl_signal')) {
+        foreach ([SIGINT, SIGTERM] as $signal) {
+            pcntl_signal($signal, static function (): void {
+            });
+        }
+    }
 }
 
 /** @param non-empty-list<string> $runner
@@ -166,25 +190,16 @@ function profile(array $runner, string $module, string $scratch, bool $json, flo
 {
     $workers = usesWorkers($runner);
     [$command, $env] = launch($runner, $module, $scratch, $json, $workers);
-    $streams = [STDIN, $json ? STDERR : STDOUT, STDERR];
-    if (!$workers) {
-        $streams[] = ['pipe', 'w'];
-    }
+    outliveInterrupts();
     umask($mask);
     $started = hrtime(true);
-    $child = proc_open($command, $streams, $pipes, null, $env);
+    // No pipes: a descendant that outlives the runner cannot hold Dawdle open.
+    $child = proc_open($command, [STDIN, $json ? STDERR : STDOUT, STDERR], $pipes, null, $env);
     umask(0077);
     if (!is_resource($child)) {
         throw new RuntimeException('Failed to launch the runner.');
     }
-    /** @var array<int, resource> $pipes */
-    // Drain the serial pipe concurrently. Waiting first would deadlock a full pipe.
-    try {
-        $doc = $workers ? null : readTrace($pipes[3], $min);
-    } finally {
-        $rc = proc_close($child);
-        $elapsed = hrtime(true) - $started;
-    }
-    $doc ??= readSpool("$scratch/workers", $min);
-    return $doc + ['runner_exit' => $rc, 'runner_ns' => $elapsed];
+    $rc = proc_close($child);
+    $elapsed = hrtime(true) - $started;
+    return readSpool("$scratch/spool", $min, serial: !$workers) + ['runner_exit' => $rc, 'runner_ns' => $elapsed];
 }

@@ -28,7 +28,7 @@ jobs:
         run: |
           apt-get update -qq
           DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends git unzip libicu-dev libonig-dev $(if [ "$CC" = clang ]; then echo clang; fi)
-          extensions=intl
+          extensions="intl pcntl"
           if ! php -m | grep -q '^mbstring$'; then extensions="$extensions mbstring"; fi
           docker-php-ext-install -j2 $extensions
           curl -fsSL https://getcomposer.org/download/2.11.3/composer.phar -o /usr/local/bin/composer

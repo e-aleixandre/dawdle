@@ -14,6 +14,8 @@ To aggregate CI shards into another `dawdle/1` report, use [`dawdle merge`](merg
   "runner_ns": 38000000,
   "min_ms": 10.0,
   "scope": "TestCase::run in the serial runner process",
+  "partial": false,
+  "incomplete_processes": 0,
   "totals": { "tests": 1, "invalid_tests": 0, "wall_ns": 20000000, "...": "other metrics" },
   "excluded": [],
   "slowest": [{ "file": "tests/FooTest.php", "method": "testFoo", "case_index": 1, "wall_ns": 20000000 }],
@@ -33,7 +35,8 @@ To aggregate CI shards into another `dawdle/1` report, use [`dawdle merge`](merg
   summary. Zero invalid cases does not establish full coverage. To investigate
   a mismatch, check the runner's skip reasons (`--display-skipped` on PHPUnit
   10+) and individual JUnit `<testcase>` nodes rather than summing nested suites.
-- `excluded` contains the first ten as `case_index`, `file`, `method` and `reason` (`fiber`, `stack`, `depth`, `aborted` or `process_isolation`). Excluded cases contribute no timing or signal data. With no valid cases, totals contain only the basic counts, wall time and empty layers; Dawdle still writes the report but exits with the runner's failure status, or 2 if the runner succeeded. A missing footer or malformed stream is an error, not a partial report.
+- `excluded` contains the first ten as `case_index`, `file`, `method` and `reason` (`fiber`, `stack`, `depth`, `aborted` or `process_isolation`). Excluded cases contribute no timing or signal data. With no valid cases, totals contain only the basic counts, wall time and empty layers; Dawdle still writes the report but exits with the runner's failure status, or 2 if the runner succeeded.
+- `partial` is `true` when `incomplete_processes` test processes stopped before finishing, for example after a CI timeout (`SIGTERM`), the OOM killer (`SIGKILL`) or Ctrl-C. The report keeps every case those processes completed; the case running at the stop is missing. Dawdle writes the report and exits with the runner's status, or 2 if the runner still succeeded (a coordinator can hide a dead worker). A signal sent to the whole process group (CI cancellation, Ctrl-C) needs `pcntl` in the PHP running Dawdle; Dawdle loads a shared `pcntl` module itself. Without any completed case there is no report. A malformed trace is an error, not a partial report.
 - `slowest` lists up to ten valid cases by `wall_ns` descending. Indices are 1-based in trace order **including exclusions**, so repeated invocations remain distinguishable without exporting dataset values.
 - `scope`: by default, `TestCase::run` in one serial runner. For `php artisan test`, this is the PHPUnit or Pest child, not Artisan. `runner_ns` and `runner_exit` still describe the entire Artisan command.
 - `files`: keyed by path relative to the working directory (using `../` for external paths), sorted by `wall_ns` descending.
@@ -85,11 +88,13 @@ are needed.
 - `case_index` follows trace order within a worker, offset by all preceding
   traces (filename order), not a global timeline. File totals and fixture
   patterns are combined; warm-up exclusions and memory series stay process-local.
-- Workers open a private file (`0600`) on their first case under
-  `DAWDLE_SPOOL_DIR` (`0700`). Each stream must close cleanly. Missing headers,
-  truncation, missing footers or no observed workers mean **no report**. The
-  CLI removes the spool and temporary ini on exit, including runner failures;
-  killing the controller forcibly can leave files in `TMPDIR`.
+- Every test process, serial or not, opens a private file (`0600`) on its
+  first case under `DAWDLE_SPOOL_DIR` (`0700`) and appends each case when it
+  ends. A process that stops early leaves a trace without footer: its completed
+  cases count and the report is `partial`. Missing headers, malformed records
+  or no observed workers mean **no report**. The CLI removes the spool and
+  temporary ini on exit, including runner failures; killing the controller
+  forcibly can leave files in `TMPDIR`.
 - Coverage is observational. PHP started with `-n`, a stripped environment,
   workers dying before their first case, failure to create a trace (check
   stderr and free space), or a child with a different PHP ABI can leave no

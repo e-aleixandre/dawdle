@@ -60,7 +60,7 @@ function mergeReports(array $paths, int $buckets): array
 {
     $aggregate = new Aggregate(mixedThresholds: true);
     $units = $warnings = [];
-    $exit = 0;
+    $exit = $incomplete = 0;
     // Bound each summand so sums remain integers, including on malformed input.
     $limit = intdiv(PHP_INT_MAX, count($paths));
     foreach ($paths as $i => $path) {
@@ -73,7 +73,8 @@ function mergeReports(array $paths, int $buckets): array
         $unit = runInfo($doc) + ['name' => basename($path), 'runner_ns' => $doc->runner_ns, 'wall_ns' => $doc->totals->wall_ns];
         $units[] = $unit;
         $exit = $exit ?: $doc->runner_exit;
-        foreach (['runner_exit', 'invalid_tests', 'clipped_tests'] as $key) {
+        $incomplete += $doc->incomplete_processes;
+        foreach (['runner_exit', 'incomplete_processes', 'invalid_tests', 'clipped_tests'] as $key) {
             if ($unit[$key]) {
                 $warnings[] = "Shard $id: $key = $unit[$key].";
             }
@@ -94,5 +95,6 @@ function mergeReports(array $paths, int $buckets): array
     return ['schema' => SCHEMA, 'php' => count($versions) === 1 ? $versions[0] : 'mixed',
         'scope' => 'Sum of shard case times; runner_ns is the longest runner, assuming simultaneous starts',
         'runner_ns' => $pipeline['critical_path_ns'], 'runner_exit' => $exit, 'min_ms' => $min,
-        'warnings' => $warnings, 'pipeline' => $pipeline] + $summary;
+        'warnings' => $warnings, 'pipeline' => $pipeline] + $summary
+        + ['partial' => $incomplete > 0, 'incomplete_processes' => $incomplete];
 }

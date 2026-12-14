@@ -25,7 +25,8 @@ check() {
     php -n -r '
         $j = json_decode(file_get_contents($argv[1]), flags: JSON_THROW_ON_ERROR);
         $t = $j->totals;
-        exit($j->schema === "dawdle/1" && $j->runner_exit === (int) $argv[2]
+        // One trace from the runner child: no helper, Artisan parent or grandchild wrote one.
+        exit($j->schema === "dawdle/1" && $j->runner_exit === (int) $argv[2] && !isset($j->workers) && !$j->partial
             && $t->tests === (int) $argv[3] && !$t->invalid_tests && !$t->clipped_tests
             && $t->wall_ns > 0 && array_sum((array) $t->layers_ns) === $t->wall_ns
             && ($argv[4] === "pest" ? $t->pest_tests === $t->tests : $j->slowest[0]->method === $argv[4])
@@ -80,7 +81,7 @@ echo 'precision=13' >"$out/custom ini/custom.ini"
 scan="${PHP_INI_SCAN_DIR-}:$out/custom ini"
 run 0 env PHP_INI_SCAN_DIR="$scan" EXPECTED_SCAN="$scan" "$cli" --format=json php artisan test --filter testGrandchildIsClean
 check 0 1 testGrandchildIsClean
-echo 'OK: Laravel artisan test (Collision + Pest, filters, failure, JSON, FD handoff and parallel workers)'
+echo 'OK: Laravel artisan test (Collision + Pest, filters, failure, JSON, clean grandchild and parallel workers)'
 
 # Assemble a PHPUnit-only app offline using the same installed versions. Copy
 # packages so PHPUnit's __DIR__-relative autoloader cannot pick up Pest.

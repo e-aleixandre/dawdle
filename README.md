@@ -129,7 +129,7 @@ Put Dawdle options before the PHP runner. `--help`, `-h` and `--version` are res
 | `--min-ms N` | Inclusive signal threshold, default 10 ms. Zero includes any positive exposure. Does not change collection or totals. |
 | `--build` | Compile or check the cached module without starting the suite. |
 
-The runner keeps its exit status. Invalid options, setup errors, empty selections and broken reports after a successful runner exit with **2**. A failed test can still produce JSON. Check `runner_exit`, `totals.invalid_tests` and `totals.clipped_tests` before comparing reports.
+The runner keeps its exit status. Invalid options, setup errors, empty selections and broken reports after a successful runner exit with **2**. A failed test can still produce JSON. If the runner is killed (CI timeout, OOM killer, Ctrl-C), Dawdle still reports the cases completed before the stop and marks the report `partial`. Check `runner_exit`, `partial`, `totals.invalid_tests` and `totals.clipped_tests` before comparing reports.
 
 ### Parallel runners and CI shards (new in this checkout)
 
@@ -180,14 +180,14 @@ With `--fail-on-regression` and the default thresholds, exit **1** means total c
 - `runner_ns` includes startup, bootstrap and suite work. Case time covers `TestCase::run` including setup and teardown. Providers, class setup and `beforeAll` can run outside cases; the report's `outside` block shows what was observed there. Unobserved code belongs to its nearest observed parent.
 - `totals.tests` counts valid observed `TestCase::run` invocations, not declared tests. A suite skipped before `run` (for example in `setUpBeforeClass`) contributes neither tests nor invalid cases. See [report counts](docs/report.md).
 - Parallel coverage: ParaTest, Pest 3.8 and Laravel 12 `--parallel`, and PHPUnit 9.6 / 11.5 `--process-isolation` or `processIsolation="true"` in its XML configuration. CLI processes only, not web SAPIs or worker threads.
-- For Artisan, `runner_ns` includes Artisan startup, but only test processes contribute cases. JSON mode adds `--without-tty` so runner output goes to stderr. If a custom command or older Symfony Process uses a shell instead of Collision's standard argument array, run `vendor/bin/phpunit` or `vendor/bin/pest` directly.
+- For Artisan, `runner_ns` includes Artisan startup, but only test processes contribute cases. JSON mode adds `--without-tty` so runner output goes to stderr. Without `--parallel`, only the PHP process Artisan starts directly runs cases; if a custom command starts the runner differently, run `vendor/bin/phpunit` or `vendor/bin/pest` directly.
 - A Fiber switch, stack mismatch, excessive observed nesting or detected isolated test in serial mode excludes **that case**. The report lists the count and up to ten examples; valid neighbors stay in the totals. Each invocation has an index, not a dataset value.
 - SQL counts are **PDO only**. Native `mysqli`, `pgsql`, `sqlite3` and other drivers are not counted. Template matching uses in-memory hashes, so collisions are possible. A repeated SELECT is a lead, not proof of N+1.
 - Disable Xdebug, pcov and coverage when measuring. See the [version policy](SECURITY.md#supported-versions) before trying newer runtimes.
 
 ## Local by design
 
-Dawdle makes **no network requests**. Serial runs stream measurements through an anonymous pipe. Parallel runs use a private temporary directory with one trace per observed worker. A temporary `.ini` loads the extension in Artisan and worker processes. Dawdle removes the temporary files on normal and error returns. Reports omit SQL, SQL hashes, parameters, passwords, dataset values and environment contents. Paths, class or method names and Pest descriptions encoded as methods can still be sensitive. Review reports before sharing. Your test process is not sandboxed; its own output, network traffic and side effects are unchanged.
+Dawdle makes **no network requests**. Measurements go to a private temporary directory, one trace per test process, written as each case ends. A temporary `.ini` loads the extension in Artisan and worker processes; the serial runner's own children start without it. Dawdle removes the temporary files on normal and error returns. Reports omit SQL, SQL hashes, parameters, passwords, dataset values and environment contents. Paths, class or method names and Pest descriptions encoded as methods can still be sensitive. Review reports before sharing. Your test process is not sandboxed; its own output, network traffic and side effects are unchanged.
 
 ## Build and troubleshooting
 

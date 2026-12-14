@@ -1,7 +1,8 @@
 --TEST--
 Dawdle loads without enabling profiling outside the controller
 --ENV--
-DAWDLE_PIPE=not-a-descriptor
+DAWDLE_SPOOL_DIR=/nonexistent
+DAWDLE_SPOOL_ID=0:0
 --FILE--
 <?php
 var_dump(extension_loaded('dawdle'));
