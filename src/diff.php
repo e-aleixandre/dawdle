@@ -149,7 +149,7 @@ function compareReports(stdClass $base, stdClass $head, array $thresholds): arra
     return [
         'schema' => 'dawdle-diff/2', 'base' => runInfo($base), 'head' => runInfo($head),
         'warnings' => comparisonWarnings($base, $head), 'thresholds' => $thresholds, 'regressions' => $regressions,
-        'totals' => $totals, 'layers_ns' => (object) $layers, 'files' => (object) $files,
-        'findings' => findingChanges($base->findings, $head->findings),
+        'totals' => $totals, 'layers_ns' => (object) $layers,
+        'findings' => findingChanges($base->findings, $head->findings), 'files' => (object) $files,
     ];
 }

@@ -114,7 +114,7 @@ foreach ([['visits' => 199], ['revisited' => 159]] as $drop) {
 }
 
 $fixture = fn(int $ns, string $class = 'Sample', int $loads = 1) => sample(['Setup' => [1, $ns]],
-    RUNTIME_ROW . "A\t0\t0\t0\t$loads\t$ns\n", $ns, $class);
+    RUNTIME_ROW . "A\t0\t0\t0\t$loads\t$ns\t0\n", $ns, $class);
 $two = str_repeat($fixture(7_000_000), 2);
 $cases = $two . $fixture(6_999_999) . $fixture(7_000_000, 'Other') . $fixture(7_000_000, loads: 2);
 expect(!findings($cases), 'do not pool unrelated classes, patterns or light setups');
@@ -122,13 +122,13 @@ $cases .= $fixture(7_000_000);
 $world = findings($cases, 21)['repeated_fixture_world'][0] ?? [];
 expect(($world['cases'] ?? 0) === 3 && $world['file'] === 'Test.php' && $world['examples'][0]['shared_cases'] === 3
     && !findings($cases, 21.1), 'combined setup exposure');
-$bootSetup = sample(['Setup' => [1, 200_000], 'AppRefresh' => [1, 9_000_000]], RUNTIME_ROW . "A\t0\t0\t1\t0\t200000\n", 9_200_000);
+$bootSetup = sample(['Setup' => [1, 200_000], 'AppRefresh' => [1, 9_000_000]], RUNTIME_ROW . "A\t0\t0\t1\t0\t200000\t0\n", 9_200_000);
 expect(!isset(findings(str_repeat($bootSetup, 3))['repeated_fixture_world']), 'factory does not inherit boot time');
 echo "OK: suite patterns\n";
 
 function databaseCase(int $max, int $count, int $stalled): string
 {
-    $measurements = "D\t$max\t$count\t$stalled\t0\t0\t0\tTest.php:5\t\t\t\n";
+    $measurements = "D\t$max\t$count\t$stalled\t0\t0\t0\t0\tTest.php:5\t\t\t\n";
     return "T\t1000000000\t0\t0\t0\t0\t0\t0\tTest.php\tTest\tqueries\t\t\nX\t0\t0\t0\t0\t0\t\t\t\t\n"
         . RUNTIME_ROW . $measurements . "G\tExecute\t1000\t700000000\t700000000\nG\tCase\t1\t300000000\t1000000000\n.\n";
 }
@@ -138,7 +138,7 @@ $slow = findings($blocked, 500)['slow_sql'][0];
 expect($slow['stalled_ops'] === 2 && $slow['max_sql_op_ns'] === 250_000_000 && $slow['site'] === 'Test.php:5'
     && !findings($blocked, 500.001), 'stalled time against the suite threshold');
 expect(!findings(databaseCase(249_999_999, 0, 0)) && !findings(databaseCase(250_000_000, 1, 250_000_000)), 'fast or not dominant');
-$reset = sample(['Direct' => [1, 500]], RUNTIME_ROW . "D\t500\t0\t0\t0\t1\t500\t\t\t\t\n");
+$reset = sample(['Direct' => [1, 500]], RUNTIME_ROW . "D\t500\t0\t0\t0\t1\t500\t0\t\t\t\t\n");
 expect(findings($reset)['destructive_db_reset'][0]['examples'][0]['truncate_ops'] === 1 && !findings($reset, 1), 'truncate cost');
 $debug = sample(['SymfonyProfiler' => [1, 500], 'DoctrineLogger' => [3, 1000]]);
 $profiler = findings($debug)['profiler_in_test'][0];
@@ -307,27 +307,103 @@ expect(str_contains($retry, 'inside aws/aws-sdk-php'), 'retry advice names the c
 echo "OK: package advice\n";
 
 // Doctrine alone has no DAMA bundle to recommend.
-$resetAdvice = fn(string $event) => findings(sample([$event => [1, 100], 'Direct' => [1, 500]], RUNTIME_ROW . "D\t500\t0\t0\t0\t1\t500\t\t\t\t\n"))['destructive_db_reset'][0]['advice'];
+$resetAdvice = fn(string $event) => findings(sample([$event => [1, 100], 'Direct' => [1, 500]], RUNTIME_ROW . "D\t500\t0\t0\t0\t1\t500\t0\t\t\t\t\n"))['destructive_db_reset'][0]['advice'];
 $doctrineOnly = $resetAdvice('Flush');
 expect(str_contains($doctrineOnly, 'beginTransaction()') && str_contains($doctrineOnly, 'rollBack()')
     && !str_contains($doctrineOnly, 'dama'), 'Doctrine-only reset recipe');
 expect(str_contains($resetAdvice('Kernel'), 'dama/doctrine-test-bundle'), 'Symfony reset recipe');
 echo "OK: reset recipes\n";
 
-// Located findings rank by exposure; unexplained layers follow however large; the terminal shows two.
-$located = str_repeat(sample(['Sleep' => [1, 1_000_000]], wall: 100_000_000, site: 'tests/A.php:1'), 1);
-$ordered = report($located . sample(['Sleep' => [1, 2_000_000]], wall: 100_000_000, site: 'tests/B.php:1', file: 'B.php'))['findings'];
-$kinds = array_map(static fn(array $f): string => isset($f['top_files']) ? 'layer' : 'located', $ordered);
-expect($kinds === ['located', 'located', 'layer'] && $ordered[0]['site'] === 'tests/B.php:1'
-    && $ordered[2]['exposed_ns'] > $ordered[0]['exposed_ns'], 'located findings first, layer hotspot last despite its size');
-$many = report(sample(['Setup' => [1, 30_000_000], 'Teardown' => [1, 20_000_000]], wall: 100_000_000), 0);
-$manyLayers = array_filter($many['findings'], static fn($f) => isset($f['top_files']));
-expect(count($manyLayers) >= 3, 'control: three layer hotspots exist');
+// Findings rank by the time each adds to the others: a layer hotspot by the part no finding explains,
+// a call by the part that is not sleep already reported on its own.
+$ranks = static fn(array $doc): array => array_map(static fn(array $f): string => $f['kind'] . (isset($f['layer']) ? " {$f['layer']}" : ''),
+    $doc['findings']);
+$unexplained = report(sample(['Sleep' => [1, 1_000_000]], wall: 100_000_000, site: 'tests/A.php:1')
+    . sample(['Sleep' => [1, 2_000_000]], wall: 100_000_000, site: 'tests/B.php:1', file: 'B.php'))['findings'];
+expect(isset($unexplained[0]['top_files']) && $unexplained[1]['site'] === 'tests/B.php:1' && $unexplained[2]['site'] === 'tests/A.php:1',
+    'an unexplained layer outranks smaller located findings');
+$partly = report(sample(['Execute' => [10, 60_000_000], 'Sleep' => [1, 40_000_000]],
+    RUNTIME_ROW . "R\tbody\t10\t10\t25000000\ttests/ReadTest.php:8\t\n", wall: 100_000_000, site: 'tests/Wait.php:3', peak: 10));
+expect($ranks($partly) === ['sleep', 'hotspot pdo', 'repeated_reads'] && $partly['findings'][1]['exposed_ns'] === 60_000_000,
+    'a layer hotspot weighs only what its findings leave unexplained');
+/** One case whose only work is a boundary call; $nested of it is sleep. */
+function boundaryCase(string $event, int $ns, int $nested = 0, string $framework = ''): string
+{
+    $rows = "G\t$event\t1\t" . ($ns - $nested) . "\t$ns\tapp/Observers/UserObserver.php:30\tlaravel/framework\t$nested\n"
+        . ($nested ? "G\tSleep\t1\t$nested\t$nested\n" : '') . ($framework ? "G\t$framework\t1\t100\t100\nG\tExecute\t1\t100\t100\n" : '');
+    $self = 10_000_000 - $ns - ($framework ? 200 : 0);
+    return "T\t10000000\t0\t0\t0\t0\t0\t0\tTest.php\tSample\ttestRun\tapp/Jobs/Retry.php:9\t\nX\t0\t0\t0\t0\t0\t\t\t\t\n"
+        . RUNTIME_ROW . $rows . "G\tCase\t1\t$self\t10000000\n.\n";
+}
+$bus = report(boundaryCase('Bus', 9_000_000, 8_000_000));
+expect($ranks($bus)[0] === 'sleep' && str_starts_with(found($bus, 'hotspot')[0]['advice'], 'Mostly sleep inside these calls'),
+    'sleep inside a job ranks the sleep first');
+$sleepySetup = sample(['Setup' => [1, 2_000_000], 'Sleep' => [1, 6_000_000]], RUNTIME_ROW . "A\t0\t0\t0\t1\t8000000\t6000000\n", 8_000_000);
+$waiting = report(str_repeat($sleepySetup, 3));
+$world = found($waiting, 'repeated_fixture_world')[0];
+expect($ranks($waiting)[0] === 'sleep' && $world['exposed_ns'] === 24_000_000 && $world['nested_sleep_ns'] === 18_000_000
+    && str_starts_with($world['advice'], 'Mostly sleep inside this setup: see the sleep finding.'), 'a sleeping setup ranks after its sleep');
+$sites = '';
+for ($i = 1; $i <= 8; ++$i) {
+    $sites .= sample(['Sleep' => [1, $i * 1_000_000]], wall: 100_000_000, site: "tests/S$i.php:1");
+}
+$many = report($sites);
 ob_start();
-Dawdle\humanFindings($many['findings'], 100_000_000, 0.0);
+Dawdle\humanFindings($many['findings'], 800_000_000, 0.0);
 $shown = ob_get_clean();
-expect(substr_count($shown, 'hotspot ') === 2 && str_contains($shown, '+1 more finding(s)'), 'terminal shows two layer hotspots');
+expect(substr_count($shown, "\n    e.g.") + substr_count($shown, "\n    at ") + substr_count($shown, "\n    top file") === Dawdle\HUMAN_FINDINGS
+    && str_contains($shown, sprintf('+%d more finding(s)', count($many['findings']) - Dawdle\HUMAN_FINDINGS))
+    && strpos($shown, 'hotspot other') < strpos($shown, 'tests/S8.php:1'), 'the terminal shows the first findings in rank order');
 echo "OK: finding order\n";
+
+// Recipes check what the run already shows before suggesting a change.
+$fixtureTrace = static fn(int $cases): string => "W\t1\n" . str_repeat($fixture(7_000_000, 'Isolated'), $cases) . "END\n";
+$isolatedSpool = sys_get_temp_dir() . '/dawdle-isolated-' . getmypid();
+mkdir($isolatedSpool, 0700);
+try {
+    foreach ([1, 2, 3] as $process) {
+        file_put_contents("$isolatedSpool/$process-0.trace", $fixtureTrace(1));
+    }
+    $isolated = found(Dawdle\readSpool($isolatedSpool, 0.0, serial: false), 'repeated_fixture_world')[0];
+    expect($isolated['cases'] === 3 && $isolated['processes'] === 3 && str_contains($isolated['advice'], 'each in its own process')
+        && !str_contains($isolated['advice'], 'seed') && !str_contains($isolated['advice'], 'setUpBeforeClass'),
+        'no build-once recipe across isolated processes');
+    array_map('unlink', glob("$isolatedSpool/*") ?: []);
+    file_put_contents("$isolatedSpool/1-0.trace", $fixtureTrace(3));
+    $shared = found(Dawdle\readSpool($isolatedSpool, 0.0, serial: false), 'repeated_fixture_world')[0];
+    expect($shared['processes'] === 1 && str_contains($shared['advice'], 'setUpBeforeClass()'), 'control: one process can build it once');
+} finally {
+    array_map('unlink', glob("$isolatedSpool/*") ?: []);
+    rmdir($isolatedSpool);
+}
+$schema = static fn(int $body, string $events = 'Kernel', string $packages = '') => findings(sample([$events => [1, 100], 'Direct' => [1, 500]],
+    RUNTIME_ROW . "D\t0\t0\t0\t1\t0\t500\t$body\t\t\tsrc/Schema.php:3\t$packages\n"))['destructive_db_reset'][0];
+$product = $schema(500);
+expect($product['scope'] === 'body' && str_contains($product['advice'], 'The code under test changes the schema')
+    && !str_contains($product['advice'], 'dama'), 'schema changes in the test body are not a reset recipe');
+expect($schema(0)['scope'] === 'setup' && str_contains($schema(0)['advice'], 'With dama/doctrine-test-bundle'), 'setUp resets keep the recipe');
+expect(str_contains($schema(0, packages: 'dama/doctrine-test-bundle doctrine/dbal')['advice'], 'already rolls back'),
+    'no DAMA recipe for statements that went through it');
+$layerAdvice = static fn(string $layer, array $events): string
+    => array_column(report(sample($events + ['Execute' => [1, 1000]]))['findings'], 'advice', 'layer')[$layer];
+$compiled = $layerAdvice('kernel', ['Compile' => [3, 6_000_000], 'Kernel' => [1, 3_000_000]]);
+$booted = $layerAdvice('kernel', ['Kernel' => [1, 8_000_000], 'Compile' => [1, 1_000_000]]);
+expect(str_contains($compiled, 'compiled the container during the cases (0.006 s)') && str_contains($compiled, 'invalidates')
+    && !str_contains($booted, 'cache:warmup') && str_contains($booted, 'already compiled'), 'kernel hint follows compilation');
+expect(str_contains($layerAdvice('laravel_app', ['AppRefresh' => [1, 8_000_000]]), 'WithCachedConfig and WithCachedRoutes'), 'Laravel boot recipe');
+expect(str_contains($layerAdvice('database_reset', ['MigrateFresh' => [2, 8_000_000]]), 'rebuilt the database 2 time(s) with migrate:fresh'),
+    'database reset hint counts the rebuilds');
+$boundary = static fn(string $event, string $framework = 'AppRefresh') => found(report(boundaryCase($event, 5_000_000,
+    framework: $framework)), 'hotspot')[0]['advice'];
+expect(str_contains($boundary('Bus'), 'only suits tests that do not check what the job does'), 'no blanket Bus::fake()');
+expect(!str_contains($boundary('Blade'), 'cache'), 'no view cache claim without evidence');
+expect(str_contains($boundary('Mailer', 'Kernel'), 'with a null transport already set'), 'mail transport may already be null');
+echo "OK: recipes in context\n";
+
+// The summary leads and the per-file metrics close the report, for readers that stop early.
+$keys = array_keys(report(sample(['Sleep' => [1, 1000]])));
+expect($keys === ['frameworks', 'totals', 'findings', 'slowest', 'excluded', 'files'], 'findings right after totals');
+echo "OK: report order\n";
 
 // Worker traces: one file seen by two processes is one file, its cases add up.
 $workerSpool = sys_get_temp_dir() . '/dawdle-workers-' . getmypid();

@@ -2,6 +2,8 @@
 
 declare(strict_types=1);
 
+require_once dirname(__DIR__, 2) . '/src/findings.php';
+
 /**
  * Validates one Dawdle JSON report against what its integration test must produce.
  *
@@ -60,6 +62,11 @@ function validate(string $name, string $raw, int $tests): array
         "$name: findings and frameworks must be lists");
     ensure(array_key_exists('min_ms', $r) && is_numeric($r['min_ms']), "$name: min_ms is missing");
     ensure(($r['runner_exit'] ?? null) === 0 && $r['partial'] === false, "$name: runner exit status");
+    // A reader that stops early still gets the outcome, the totals and the findings, line by line.
+    $keys = array_keys($r);
+    ensure(array_slice($keys, 0, 4) === ['schema', 'php', 'runner_exit', 'runner_ns'] && end($keys) === 'files'
+        && array_search('findings', $keys, true) === array_search('totals', $keys, true) + 1
+        && substr_count($raw, "\n") > 100, "$name: report order and layout");
     ensure(!str_contains($raw, 'canary') && !str_contains($raw, 'eval()'), "$name: sensitive or generated data in the report");
 
     // Advice names APIs such as Http::fake(), so only URLs count as transport metadata.
@@ -79,17 +86,14 @@ function validate(string $name, string $raw, int $tests): array
             "$name: factory scope exceeds total scope",
         );
     }
-    // Located findings rank by suite exposure, then unexplained layers do.
+    // Findings rank by the time each adds to the others: hotspots by what no finding explains.
+    $explained = Dawdle\explained(array_values(array_filter($r['findings'], static fn(array $f): bool => !isset($f['top_files']))));
     $previous = PHP_INT_MAX;
-    $layers = false;
     foreach ($r['findings'] as $f) {
         ensure(!in_array($f['kind'], LAYER_ONLY, true), "$name: layer-only finding {$f['kind']}");
-        if (isset($f['top_files']) && !$layers) {
-            [$layers, $previous] = [true, PHP_INT_MAX];
-        }
-        ensure(!$layers || isset($f['top_files']), "$name: layer hotspots after located findings");
-        ensure($f['exposed_ns'] > 0 && $f['exposed_ns'] <= $previous, "$name: findings ranked by suite exposure");
-        $previous = $f['exposed_ns'];
+        $weight = Dawdle\weight($f, $explained);
+        ensure($f['exposed_ns'] > 0 && $weight >= 0 && $weight <= $previous, "$name: findings ranked by the time they add");
+        $previous = $weight;
         ensure(is_string($f['advice']) && $f['advice'] !== '' && is_string($f['framework']), "$name: {$f['kind']} advice");
         foreach ($f['packages'] ?? [] as $package) {
             ensure(preg_match('~^[a-z0-9_.-]+/[a-z0-9_.-]+$~', $package) === 1, "$name: package $package");
@@ -222,19 +226,25 @@ $checks = [
     },
 
     'DoctrineDiagnosticsTest' => static function (string $raw, string $name): void {
-        $r = validate($name, $raw, 13);
+        $r = validate($name, $raw, 14);
         ensure($r['frameworks'] === ['symfony', 'doctrine'], 'frameworks from hooked events');
         checkStall($r, $name);
         $ddl = examples(found($r, 'destructive_db_reset'));
-        ensure(count($ddl) === 3 && $ddl['testManualDdl']['ddl_ops'] === 5 && empty($ddl['testManualDdl']['finding']['has_subprocesses']),
+        $blocked = $ddl['testRepeatedReadsBesideBlockedDdl'] ?? [];
+        ensure(($blocked['exposed_ns'] ?? 0) >= 250_000_000 && $blocked['ddl_ops'] === 1 && $blocked['finding']['scope'] === 'body'
+            && str_contains($blocked['finding']['advice'], 'The code under test changes the schema'), 'slow DDL is schema work, not a stall');
+        ensure(count($ddl) === 4 && $ddl['testManualDdl']['ddl_ops'] === 5 && empty($ddl['testManualDdl']['finding']['has_subprocesses']),
             'direct and prepared DDL only');
         ensure(siteOf($ddl['testManualDdl']['finding'], $name) && $ddl['testManualDdl']['finding']['packages'] === ['doctrine/dbal'], 'DDL site');
         $truncate = $ddl['testManualTruncateAttempt'];
         ensure($truncate['truncate_ops'] === 1 && !$truncate['ddl_ops'] && siteOf($truncate['finding'], $name), 'TRUNCATE attempt');
         $reads = examples(found($r, 'repeated_reads'));
-        ensure(array_keys($reads) === ['testIndentedStatements'] && $reads['testIndentedStatements']['sql_ops'] === 5, 'indented reads and savepoints');
+        ksort($reads);
+        ensure(array_keys($reads) === ['testIndentedStatements', 'testRepeatedReadsBesideBlockedDdl']
+            && $reads['testIndentedStatements']['sql_ops'] === 5, 'indented reads and savepoints');
+        ensure($reads['testRepeatedReadsBesideBlockedDdl']['exposed_ns'] < 250_000_000, 'repeated reads time only their own statements');
         $child = $ddl['testManualDdlWithChild']['finding'];
-        ensure($child['has_subprocesses'] && str_contains($child['advice'], 'child processes') && !str_contains($child['advice'], 'dama'),
+        ensure($child['has_subprocesses'] && $child['scope'] === 'body' && !str_contains($child['advice'], 'dama'),
             'no blind rollback with a child');
         $debug = array_combine(array_map(static fn(array $f): string => implode(',', $f['collectors']), found($r, 'profiler_in_test')),
             found($r, 'profiler_in_test'));
@@ -251,7 +261,7 @@ $checks = [
         exact($r['totals'], ['QueryEvent' => 4], $name);
         $ddl = found($r, 'destructive_db_reset');
         ensure(count($ddl) === 1 && $ddl[0]['cases'] === 2 && array_column($ddl[0]['examples'], 'ddl_ops') === [3, 3]
-            && $ddl[0]['framework'] === 'laravel' && str_contains($ddl[0]['advice'], 'RefreshDatabase'), 'Laravel direct and prepared DDL');
+            && $ddl[0]['framework'] === 'laravel' && $ddl[0]['scope'] === 'body', 'Laravel direct and prepared DDL');
         $debug = found($r, 'profiler_in_test');
         $log = examples($debug);
         ensure(count($debug) === 1 && $debug[0]['collectors'] === ['LaravelQueryLog'] && $debug[0]['cases'] === 2 && $debug[0]['calls'] === 4
@@ -470,8 +480,13 @@ $checks = [
 
     'MigrationsTest' => static function (string $raw, string $name): void {
         $r = validate($name, $raw, 1);
-        exact($r['totals'], ['DatabaseMigrations' => 1], $name);
+        $t = $r['totals'];
+        exact($t, ['DatabaseMigrations' => 1], $name);
         ensure(!found($r, 'destructive_db_reset'), 'migration trait is not a manual reset');
+        // The reset owns its statements and its command: neither is the application's SQL or process time.
+        ensure($t['sql_ops'] > 0 && calls($t, 'Spawn') > 0 && $t['layers_ns']['pdo'] === 0 && $t['layers_ns']['process'] === 0
+            && $t['layers_ns']['database_reset'] >= 20_000_000 && !found($r, 'hotspot', 'process') && !found($r, 'slow_sql'),
+            'reset work is charged to the reset');
     },
 
     'TruncationTest' => static function (string $raw, string $name): void {
@@ -497,8 +512,13 @@ $checks = [
         exact($t, ['Setup' => 5, 'Teardown' => 5, 'Body' => 5], $name);
         ensure($t['setup_ns'] === $t['events']['Setup']['inclusive_ns'] && $t['setup_ns'] >= 100_000_000, 'inclusive Before time');
         ensure($t['setup_sql_ops'] === 5 && $t['sql_ops'] === 17, 'exclude manual calls, actions and After from setup');
-        $world = found($r, 'repeated_fixture_world')[0]['examples'][0];
+        $worlds = found($r, 'repeated_fixture_world');
+        $world = $worlds[0]['examples'][0];
         ensure($world['shared_cases'] >= 3 && $world['setup_sql_ops'] === 1 && $world['method'] === 'testFixture', 'Before fixture work');
+        // The fixture mostly sleeps: the sleep finding names it first.
+        $ranked = array_column($r['findings'], 'kind');
+        ensure($worlds[0]['nested_sleep_ns'] >= 180_000_000 && str_starts_with($worlds[0]['advice'], 'Mostly sleep inside this setup')
+            && array_search('sleep', $ranked, true) < array_search('repeated_fixture_world', $ranked, true), 'sleep inside setup');
     },
 
     'DoctrineSuiteTest' => static function (string $raw, string $name): void {
@@ -522,6 +542,8 @@ $checks = [
         $x = $world['examples'][0];
         ensure($x['shared_cases'] >= 3 && $x['shared_cases'] <= 4 && $x['setup_sql_ops'] === 1001 && $world['framework'] === 'laravel'
             && str_contains($world['advice'], '$seed = true'), 'Eloquent factory setup');
+        $schema = found($r, 'destructive_db_reset')[0];
+        ensure($schema['scope'] === 'setup' && str_contains($schema['advice'], 'RefreshDatabase'), 'schema built in setUp');
     },
 
     'KernelTest' => static function (string $raw, string $name): void {

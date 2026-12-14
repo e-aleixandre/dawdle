@@ -10,7 +10,7 @@ require_once __DIR__ . '/advice.php';
 const LOCATION = ['layer', 'pattern', 'scope', 'site', 'packages', 'file', 'factory', 'collectors'];
 
 /** Example evidence summed or maximized into the finding itself. */
-const FINDING_SUMS = ['calls', 'retry_sleep_ns', 'nested_sleep_ns', 'stalled_ops'];
+const FINDING_SUMS = ['calls', 'retry_sleep_ns', 'nested_sleep_ns', 'stalled_ops', 'processes'];
 const FINDING_PEAKS = ['peak_select_count', 'max_sql_op_ns', 'max_sleep_ns'];
 
 /** Example cases kept per finding. */
@@ -77,8 +77,8 @@ final class Findings
     }
 
     /**
-     * Ranked findings at or above the suite-wide threshold, plus hotspots on
-     * layers that no finding explains.
+     * Findings at or above the suite-wide threshold, plus hotspots on layers
+     * that no finding explains, ranked by the time each adds to the others.
      * @param array<string, mixed> $totals
      * @param array<string, array<string, mixed>> $files
      * @return list<array<string, mixed>>
@@ -94,10 +94,10 @@ final class Findings
                 $found[] = $g;
             }
         }
-        // A layer total always outweighs any site inside it, so unexplained
-        // layers come after the located findings instead of burying them.
-        usort($found, static fn(array $a, array $b): int => [$b['exposed_ns'], $b['cases']] <=> [$a['exposed_ns'], $a['cases']]);
-        $found = [...$found, ...hotspots($totals, $files, $found, $minNs)];
+        $explained = explained($found);
+        $found = [...$found, ...hotspots($totals, $files, $explained, $minNs)];
+        usort($found, static fn(array $a, array $b): int
+            => [weight($b, $explained), $b['cases'] ?? 0] <=> [weight($a, $explained), $a['cases'] ?? 0]);
         foreach ($found as &$f) {
             $f['advice'] = advice($f, $totals['events'] ?? []);
         }
@@ -192,15 +192,11 @@ function keysInOrder(array $values, array $keys): array
     return $picked;
 }
 
-/**
- * A layer holding a material share of case time without a finding that
- * accounts for at least half of it. Names where the time is, not why.
- * @param array<string, mixed> $totals
- * @param array<string, array<string, mixed>> $files
+/** The time of each layer that located findings account for.
  * @param list<array<string, mixed>> $found
- * @return list<array<string, mixed>>
+ * @return array<string, int>
  */
-function hotspots(array $totals, array $files, array $found, float $minNs): array
+function explained(array $found): array
 {
     $explained = [];
     foreach ($found as $f) {
@@ -208,6 +204,33 @@ function hotspots(array $totals, array $files, array $found, float $minNs): arra
             $explained[$layer] = ($explained[$layer] ?? 0) + $f['exposed_ns'];
         }
     }
+    return $explained;
+}
+
+/**
+ * The time a finding adds to the others, which decides its rank: a layer
+ * hotspot only weighs what no finding explains, and a finding whose time is
+ * mostly sleep inside it ranks after the sleep finding that reports it.
+ * @param array<string, mixed> $f
+ * @param array<string, int> $explained
+ */
+function weight(array $f, array $explained): int
+{
+    return isset($f['top_files'])
+        ? $f['exposed_ns'] - ($explained[$f['layer']] ?? 0)
+        : $f['exposed_ns'] - ($f['nested_sleep_ns'] ?? 0);
+}
+
+/**
+ * A layer holding a material share of case time without a finding that
+ * accounts for at least half of it. Names where the time is, not why.
+ * @param array<string, mixed> $totals
+ * @param array<string, array<string, mixed>> $files
+ * @param array<string, int> $explained
+ * @return list<array<string, mixed>>
+ */
+function hotspots(array $totals, array $files, array $explained, float $minNs): array
+{
     $hotspots = [];
     foreach ($totals['layers_ns'] as $layer => $ns) {
         if ($ns <= 0 || $ns < $minNs || $ns < HOTSPOT_SHARE * $totals['wall_ns'] || 2 * ($explained[$layer] ?? 0) >= $ns) {
@@ -222,7 +245,7 @@ function hotspots(array $totals, array $files, array $found, float $minNs): arra
         $hotspots[] = ['kind' => 'hotspot', 'layer' => $layer, 'exposed_ns' => $ns, 'files' => count($spread),
             'framework' => 'generic', 'top_files' => ranked($spread, 'layer_ns', FINDING_EXAMPLES)];
     }
-    return ranked($hotspots, 'exposed_ns', PHP_INT_MAX);
+    return $hotspots;
 }
 
 /** Frameworks and libraries whose hooks fired anywhere in the run.

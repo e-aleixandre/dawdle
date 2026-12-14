@@ -199,12 +199,24 @@ static void end_case(ns t)
     outside_resume(now());
 }
 
+/* The statements and commands a Laravel reset runs are the reset's own work:
+ * charge them to the innermost reset, not to the application's SQL or processes. */
+static int owner(const struct test_case *c, int g)
+{
+    if (!(is_pdo(g) || g == Spawn || g == Wait || g == Poll) || !resetting())
+        return g;
+    for (unsigned i = c->depth; i-- > 0;)
+        if (is_reset(c->stack[i].group))
+            return c->stack[i].group;
+    return g;
+}
+
 static inline void tick(ns t)
 {
     struct test_case *c = &probe_case;
     struct case_frame *top = &c->stack[c->depth - 1];
     ns d = t - c->prior;
-    c->time.exclusive[top->group] += d;
+    c->time.exclusive[owner(c, top->group)] += d;
     c->prior = t;
     if (is_pdo(top->group))
         top->self += d;

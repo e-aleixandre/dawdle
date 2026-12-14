@@ -89,6 +89,7 @@ struct case_frame {
     int group;
     int factory;     /* Factory/Foundry: slot in probe_factories, -1 when not a logical build. */
     int destructive; /* A schema reset statement, charged to reset_pdo. */
+    int slot;        /* PDO statement frames: the SQL template slot, -1 when unknown. */
     ns start, self;  /* self: exclusive time, kept for PDO frames. */
 };
 
@@ -112,21 +113,31 @@ struct site {
     char packages[PACKAGES_SIZE];
 };
 
-/* Repeated SELECTs within one scope: the body, or one HTTP request. */
+/* Repeated SELECTs within one scope: the body, or one HTTP request. pdo is
+ * the time of the templates read at least REPEATED_READS times there. */
 struct reads {
     unsigned ops, peak, slot;
     ns pdo;
     struct site site;
 };
 
+/* Reads of one template in one scope, and their PDO time. */
+struct template_reads {
+    uint32_t count;
+    ns time;
+};
+
 /* In-process equality tags of SQL templates. Never SQL text or exported hashes. */
+struct sql_slot {
+    uint64_t hash;
+    uint32_t count, factory_count, generation, request_id;
+    struct template_reads body, request;
+};
+
 struct sql_table {
     uint32_t generation; /* Slots of an older generation are free. */
     unsigned calls, distinct, repeats, peak;
-    struct {
-        uint64_t hash;
-        uint32_t count, factory_count, generation, body_reads, request_reads, request_id;
-    } slots[SQL_SLOTS];
+    struct sql_slot slots[SQL_SLOTS];
 };
 
 /* Doctrine change-set scans: visits per scan and entities seen in the previous one. */
@@ -169,12 +180,12 @@ struct evidence {
     } process;
     struct {
         unsigned ddl, truncates, stalls;
-        ns reset_pdo, max_op, stalled;
+        ns reset_pdo, reset_body, max_op, stalled;
         struct site reset_site, stall_site;
     } sql;
     struct {
         unsigned ops, flushes, builds, loads;
-        ns scenario;
+        ns scenario, sleep;
     } setup;
     struct {
         unsigned ops, peak, select_peak;
@@ -220,6 +231,20 @@ struct outside {
 
 extern struct test_case probe_case;
 extern struct outside probe_outside;
+
+/* Laravel's database resets: they own the statements and commands they run. */
+static inline int is_reset(int g)
+{
+    return g == RefreshDatabase || g == DatabaseMigrations || g == DatabaseTruncation || g == MigrateFresh ||
+           g == Migrate || g == Rollback;
+}
+
+static inline int resetting(void)
+{
+    const unsigned *active = probe_case.time.active;
+    return active[RefreshDatabase] || active[DatabaseMigrations] || active[DatabaseTruncation] ||
+           active[MigrateFresh] || active[Migrate] || active[Rollback];
+}
 extern struct evidence probe_evidence;
 extern struct sql_table probe_sql;
 extern struct scans probe_scans;

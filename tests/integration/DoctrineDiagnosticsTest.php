@@ -132,6 +132,18 @@ final class DoctrineDiagnosticsTest extends TestCase
         $db->executeStatement('BEGIN IMMEDIATE');
     }
 
+    public function testRepeatedReadsBesideBlockedDdl(): void
+    {
+        $lock = new SqliteLock();
+        $db = $this->file($lock);
+        for ($i = 0; $i < 5; ++$i) {
+            self::assertSame(1, $db->fetchOne('SELECT 1'));
+        }
+        // Schema work waits like any write, but it is a schema change, not a stalled query.
+        $this->expectException(LockWaitTimeoutException::class);
+        $db->executeStatement('CREATE TABLE blocked (id INTEGER)');
+    }
+
     public function testWriteWithoutContention(): void
     {
         $lock = new SqliteLock();

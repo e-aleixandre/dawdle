@@ -35,10 +35,12 @@ function checkOutput(?string $out): void
     }
 }
 
-/** @param array<string, mixed> $document */
+/** Indented, so line-based tools and readers that stop early still reach the findings.
+ * @param array<string, mixed> $document
+ */
 function emitJson(array $document, string $format, ?string $out): void
 {
-    $json = json_encode($document, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE) . "\n";
+    $json = json_encode($document, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE | JSON_PRETTY_PRINT) . "\n";
     if ($format === 'json') {
         echo $json;
     }

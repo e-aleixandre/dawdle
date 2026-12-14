@@ -48,6 +48,7 @@ static void measurement_rows(void)
         trace_number(ev->setup.builds);
         trace_number(ev->setup.loads);
         trace_number((uint64_t)ev->setup.scenario);
+        trace_number((uint64_t)ev->setup.sleep);
         trace_end_line();
     }
     if (ev->sql.max_op || ev->sql.ddl || ev->sql.truncates) {
@@ -58,6 +59,7 @@ static void measurement_rows(void)
         trace_number(ev->sql.ddl);
         trace_number(ev->sql.truncates);
         trace_number((uint64_t)ev->sql.reset_pdo);
+        trace_number((uint64_t)ev->sql.reset_body);
         site_fields(&ev->sql.stall_site);
         site_fields(&ev->sql.reset_site);
         trace_end_line();

@@ -98,6 +98,6 @@ function mergeReports(array $paths, int $buckets): array
     return ['schema' => SCHEMA, 'php' => count($versions) === 1 ? $versions[0] : 'mixed',
         'scope' => 'Sum of shard case times; runner_ns is the longest runner, assuming simultaneous starts',
         'runner_ns' => $pipeline['critical_path_ns'], 'runner_exit' => $exit, 'min_ms' => $min,
-        'warnings' => $warnings, 'pipeline' => $pipeline] + $summary
-        + ['partial' => $incomplete > 0, 'incomplete_processes' => $incomplete];
+        'partial' => $incomplete > 0, 'incomplete_processes' => $incomplete, 'warnings' => $warnings]
+        + keysInOrder($summary, ['frameworks', 'totals', 'findings']) + ['pipeline' => $pipeline] + $summary;
 }

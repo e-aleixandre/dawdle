@@ -60,9 +60,8 @@ const PEAK_METRICS = ['peak_template_count' => 1, 'factory_peak_template_count' 
 /** Slowest and excluded cases listed in the report. */
 const MAX_LISTED = 10;
 
-/** Located findings, then unexplained layers, shown by human(). */
-const HUMAN_FINDINGS = 5;
-const HUMAN_LAYERS = 2;
+/** Findings shown by human(), in rank order. */
+const HUMAN_FINDINGS = 6;
 
 /** Outside work below this is never summarized in the terminal. */
 const OUTSIDE_MATERIAL_NS = 1_000_000_000;
@@ -287,7 +286,8 @@ function metrics(array $case, array $groups, array $scans, array $context): arra
     }
 
     $operations = ($groups['Execute']['calls'] ?? 0) + ($groups['Direct']['calls'] ?? 0);
-    if (isset($context['scenario']) && ($context['scenario'] > $case['setup'] || $context['setupOps'] > $operations
+    if (isset($context['scenario']) && ($context['scenario'] > $case['setup'] || $context['setupSleep'] > $context['scenario']
+        || $context['setupOps'] > $operations
         || $context['setupFlushes'] > ($groups['Flush']['calls'] ?? 0))) {
         throw new \RuntimeException('Unbalanced setup measurements');
     }
@@ -519,21 +519,21 @@ function readTrace($fp, ?bool &$complete = null, bool $allowEmpty = false, ?Fixt
                     }
                     break;
                 case 'A':
-                    if ($context !== null && $n === 5 && !isset($context['setupOps'])) {
-                        [$setupOps, $setupFlushes, $setupBuilds, $setupLoads, $scenario] = ints($row);
-                        $context += compact('setupOps', 'setupFlushes', 'setupBuilds', 'setupLoads', 'scenario');
+                    if ($context !== null && $n === 6 && !isset($context['setupOps'])) {
+                        [$setupOps, $setupFlushes, $setupBuilds, $setupLoads, $scenario, $setupSleep] = ints($row);
+                        $context += compact('setupOps', 'setupFlushes', 'setupBuilds', 'setupLoads', 'scenario', 'setupSleep');
                         continue 2;
                     }
                     break;
                 case 'D':
-                    if ($context !== null && $n === 10 && !isset($context['maxOp'])) {
-                        [$maxOp, $stalls, $stalled, $ddl, $truncates, $resetPdo] = ints(array_slice($row, 0, 6));
+                    if ($context !== null && $n === 11 && !isset($context['maxOp'])) {
+                        [$maxOp, $stalls, $stalled, $ddl, $truncates, $resetPdo, $resetBody] = ints(array_slice($row, 0, 7));
                         if (($maxOp >= STALL_NS) !== ($stalls > 0) || $stalled < $stalls * STALL_NS
-                            || $stalled > $maxOp * $stalls || ($stalls && $stalled < $maxOp)) {
+                            || $stalled > $maxOp * $stalls || ($stalls && $stalled < $maxOp) || $resetBody > $resetPdo) {
                             throw new \RuntimeException('Inconsistent SQL stall timings');
                         }
-                        [$stallSite, $resetSite] = [location($row[6], $row[7]), location($row[8], $row[9])];
-                        $context += compact('maxOp', 'stalls', 'stalled', 'ddl', 'truncates', 'resetPdo', 'stallSite', 'resetSite');
+                        [$stallSite, $resetSite] = [location($row[7], $row[8]), location($row[9], $row[10])];
+                        $context += compact('maxOp', 'stalls', 'stalled', 'ddl', 'truncates', 'resetPdo', 'resetBody', 'stallSite', 'resetSite');
                         continue 2;
                     }
                     break;
@@ -766,16 +766,13 @@ function humanFindings(array $findings, int $time, float $minMs): void
         printf("No finding above %s ms across the suite.\n", rtrim(rtrim(number_format($minMs, 3, '.', ''), '0'), '.') ?: '0');
         return;
     }
-    $layers = array_filter($findings, static fn(array $f): bool => isset($f['top_files']));
-    $located = array_diff_key($findings, $layers);
-    $shown = array_slice($located, 0, HUMAN_FINDINGS);
-    foreach (array_slice($located, HUMAN_FINDINGS) as $f) {
+    $shown = array_slice($findings, 0, HUMAN_FINDINGS);
+    foreach (array_slice($findings, HUMAN_FINDINGS) as $f) {
         if ($f['kind'] === 'repeated_reads' && $f['peak_select_count'] >= REPEATED_READ_COUNT) {
             $shown[] = $f;
             break;
         }
     }
-    $shown = [...$shown, ...array_slice($layers, 0, HUMAN_LAYERS)];
     echo "Investigate (time at stake across the suite; findings overlap, not savings):\n";
     foreach ($shown as $f) {
         $label = $f['kind'] . (isset($f['layer']) ? " {$f['layer']}" : '') . (isset($f['pattern']) ? " ({$f['pattern']})" : '')

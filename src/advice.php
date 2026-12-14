@@ -46,10 +46,11 @@ const LAYER_HINTS = [
     'body' => "The time is in the test methods' own code. Start with the slowest cases of the top file.",
     'setup' => 'The time is in setUp() code itself. Check what each test rebuilds before it starts.',
     'teardown' => 'The time is in tearDown() code itself. Check what each test cleans up.',
-    'laravel_app' => 'Laravel creates and boots the application for every test. Check what service providers do on boot; '
-        . 'tests that need no container can extend PHPUnit\Framework\TestCase.',
-    'kernel' => 'The Symfony kernel boots and shuts down for each test. Warm the test cache before the run '
-        . '(bin/console cache:warmup --env=test) and avoid extra bootKernel() calls.',
+    'laravel_app' => 'Laravel creates and boots the application for every test. If your Laravel version has them, the '
+        . 'WithCachedConfig and WithCachedRoutes testing traits load config and routes once per process; also check what '
+        . 'service providers do on boot. Tests that need no container can extend PHPUnit\Framework\TestCase.',
+    'kernel' => 'The Symfony kernel boots and shuts down for each test with an already compiled container. Avoid extra '
+        . 'bootKernel() calls, and check what bundles and services do when the container initializes.',
     'autoload' => 'Classes load and compile during the cases. Optimize the autoloader (composer dump-autoload '
         . '--classmap-authoritative); OPcache only helps a CLI run with opcache.file_cache.',
     'managed' => 'Doctrine computes change sets here. Check how many managed entities each flush() scans.',
@@ -124,27 +125,19 @@ function advice(array $f, array $events): string
             'generic' => 'Use the lowest hashing cost in the test environment, for example password_hash() with cost 4. '
                 . 'Never lower production settings.',
         ], $fw),
-        'destructive_db_reset' => !empty($f['has_subprocesses'])
-            ? 'Tables are rebuilt or truncated, and child processes may need committed data: a rolled-back transaction '
-                . 'would hide it from them. Narrow the cleanup to the tables the test writes.'
-            : pick([
-                'laravel' => 'Tests rebuild or truncate tables. RefreshDatabase migrates once per process and rolls back a transaction '
-                    . 'after each test; DatabaseMigrations, DatabaseTruncation and schema changes in setUp() redo the work every test.',
-                'symfony' => 'Tests rebuild or truncate tables. With dama/doctrine-test-bundle, each test rolls back a transaction '
-                    . "and Foundry's ResetDatabase resets the schema only once.",
-                'doctrine' => 'Tests rebuild or truncate tables. Create the schema once, then wrap each test in a transaction '
-                    . '(beginTransaction() in setUp(), rollBack() in tearDown()) where the code under test allows it.',
-                'generic' => 'Tests rebuild or truncate tables. Roll back a transaction per test instead, where the code under test allows it.',
-            ], $fw),
+        'destructive_db_reset' => resetAdvice($f),
         'growing_managed_set' => 'Every flush() scans a growing set of managed entities. Flush in batches and clear() the '
             . 'EntityManager between them, then check the test still verifies the same thing.',
         'heavy_identity_map' => 'Repeated flush() calls rescan a large unit of work. Remove redundant flushes, or clear() '
             . 'the entities the test no longer needs.',
-        'repeated_fixture_world' => 'Several cases build the same setup. ' . pick([
-            'laravel' => 'If they only read it, seed it once: with RefreshDatabase, protected bool $seed = true seeds during the one-time migration.',
-            'foundry' => 'If they only read it, build it once in a Foundry Story or in setUpBeforeClass().',
-            'generic' => 'If they only read it, build it once in setUpBeforeClass().',
-        ], $fw) . (!empty($f['has_subprocesses']) ? ' Child processes may need committed data.' : ''),
+        'repeated_fixture_world' => nestedSleep($f, 'this setup') . (($f['processes'] ?? 0) >= $f['cases']
+            ? 'Several cases build the same setup, each in its own process, so it cannot be built once for all of them. '
+                . 'Make the setup itself cheaper.'
+            : 'Several cases build the same setup. ' . pick([
+                'laravel' => 'If they only read it, seed it once: with RefreshDatabase, protected bool $seed = true seeds during the one-time migration.',
+                'foundry' => 'If they only read it, build it once in a Foundry Story or in setUpBeforeClass().',
+                'generic' => 'If they only read it, build it once in setUpBeforeClass().',
+            ], $fw) . (!empty($f['has_subprocesses']) ? ' Child processes may need committed data.' : '')),
         'over_booted_test' => 'These tests boot the application or reset the database, but run no SQL, request or process. ' . pick([
             'laravel' => 'If they need no container, extend PHPUnit\Framework\TestCase instead of Tests\TestCase.',
             'symfony' => 'If they need no container, extend PHPUnit\Framework\TestCase instead of KernelTestCase.',
@@ -163,6 +156,44 @@ function advice(array $f, array $events): string
         'hotspot' => hotspotAdvice($f, $events),
         default => '',
     };
+}
+
+/** Points to the sleep finding when sleep is most of a finding's time.
+ * @param array<string, mixed> $f
+ */
+function nestedSleep(array $f, string $where): string
+{
+    return 2 * ($f['nested_sleep_ns'] ?? 0) >= $f['exposed_ns'] ? "Mostly sleep inside $where: see the sleep finding. " : '';
+}
+
+/** Schema work in setUp() or tearDown() is a reset the test chooses; in the body, the code under test does it.
+ * @param array<string, mixed> $f
+ */
+function resetAdvice(array $f): string
+{
+    if ($f['scope'] === 'body') {
+        return 'The code under test changes the schema or truncates tables during the test, and no rolled-back '
+            . 'transaction undoes that: MySQL and MariaDB commit at each such statement. Where tests only need the '
+            . 'resulting schema, create it once before them.';
+    }
+    if (!empty($f['has_subprocesses'])) {
+        return 'Tables are rebuilt or truncated, and child processes may need committed data: a rolled-back transaction '
+            . 'would hide it from them. Narrow the cleanup to the tables the test writes.';
+    }
+    // The statements ran through DAMA's connection, so it is installed and they bypass its transaction.
+    $dama = in_array('dama/doctrine-test-bundle', $f['packages'] ?? [], true)
+        ? 'Tests rebuild or truncate tables although dama/doctrine-test-bundle already rolls back each test. Check '
+            . 'whether each test needs the statements at this site.'
+        : 'Tests rebuild or truncate tables. With dama/doctrine-test-bundle, each test rolls back a transaction '
+            . "and Foundry's ResetDatabase resets the schema only once.";
+    return pick([
+        'laravel' => 'Tests rebuild or truncate tables. RefreshDatabase migrates once per process and rolls back a transaction '
+            . 'after each test; DatabaseMigrations, DatabaseTruncation and schema changes in setUp() redo the work every test.',
+        'symfony' => $dama,
+        'doctrine' => 'Tests rebuild or truncate tables. Create the schema once, then wrap each test in a transaction '
+            . '(beginTransaction() in setUp(), rollBack() in tearDown()) where the code under test allows it.',
+        'generic' => 'Tests rebuild or truncate tables. Roll back a transaction per test instead, where the code under test allows it.',
+    ], $f['framework']);
 }
 
 /** @param array<string, mixed> $f */
@@ -239,7 +270,8 @@ function profilerAdvice(array $collectors): string
 {
     $steps = [];
     if (in_array('SymfonyProfiler', $collectors, true)) {
-        $steps[] = 'Set framework.profiler.collect: false under when@test; a test that reads the profiler can call $client->enableProfiler().';
+        $steps[] = 'If the profiler collects for every test, set framework.profiler.collect: false under when@test; '
+            . 'tests that read it call $client->enableProfiler().';
     }
     if (array_intersect(['DoctrineDebug', 'DoctrineLogger'], $collectors)) {
         $steps[] = 'Turn off DBAL logging and profiling for tests (doctrine.dbal.logging and profiling: false under when@test).';
@@ -260,26 +292,35 @@ function hotspotAdvice(array $f, array $events): string
     $layer = $f['layer'];
     if (isset($f['top_files'])) {
         $migrating = $events['DatabaseMigrations']['calls'] ?? 0;
+        $fresh = $events['MigrateFresh']['calls'] ?? 0;
+        $compiling = $events['Compile']['inclusive_ns'] ?? 0;
         $hint = match (true) {
             $layer === 'database_reset' && $migrating > 0 => "$migrating case(s) use DatabaseMigrations, which runs every migration "
                 . 'before each test. RefreshDatabase migrates once per process and rolls back each test; '
                 . 'php artisan schema:dump also shortens migrations.',
+            $layer === 'database_reset' && $fresh > 0 => "Laravel rebuilt the database $fresh time(s) with migrate:fresh, which "
+                . 'drops every table and migrates again. Check what makes a process rebuild more than once; '
+                . 'php artisan schema:dump shortens each rebuild.',
             $layer === 'database_reset' => 'Laravel resets the database here. Check how often migrations run; php artisan schema:dump shortens them.',
+            $layer === 'kernel' && 2 * $compiling >= $f['exposed_ns'] => sprintf('Symfony compiled the container during the cases '
+                . '(%.3f s). Warm the test cache before the run (bin/console cache:warmup --env=test); if it is warm, find what '
+                . 'invalidates it between boots: in debug mode, a change to any file the container tracks.', $compiling / 1e9),
             default => LAYER_HINTS[$layer] ?? FAMILY_HINTS[LAYER_FAMILIES[$layer] ?? ''] ?? 'Start with the top file and its slowest cases.',
         };
         return 'No specific cause found. ' . $hint;
     }
-    $nested = 2 * ($f['nested_sleep_ns'] ?? 0) >= $f['exposed_ns'] ? 'Mostly sleep inside these calls: see the sleep finding. ' : '';
-    return $nested . match ($layer) {
+    return nestedSleep($f, 'these calls') . match ($layer) {
         'redis' => 'Prefer an isolated key prefix and targeted deletes over FLUSHDB or KEYS, and check round trips at the site.',
         'crypto_kdf' => 'Keys are generated or derived at the site. Use precomputed test keys or cheaper parameters in tests.',
         'mailer' => pick([
-            'laravel' => 'If delivery is not under test, call Mail::fake().',
-            'symfony' => 'If delivery is not under test, set MAILER_DSN=null://null in .env.test.',
-            'generic' => 'If delivery is not under test, use a null transport in tests.',
+            'laravel' => 'Messages are built and sent here. If the tests do not check them, Mail::fake() skips both.',
+            'symfony' => 'Messages are built and sent here. If delivery is not under test, set MAILER_DSN=null://null in .env.test; '
+                . 'with a null transport already set, the time is in building the messages.',
+            'generic' => 'Messages are built and sent here. If delivery is not under test, use a null transport in tests.',
         ], $f['framework']),
-        'blade' => 'Views compile and render here. Check whether the compiled view cache is cleared between tests.',
-        'bus' => 'Jobs run inline here. If their work is not under test, use Bus::fake() or Queue::fake().',
+        'blade' => 'Views render here, usually for a response the test requests. Start with the views of the slowest example.',
+        'bus' => 'Jobs dispatched here run inline, so the test waits for their work. Start with the job of the slowest example; '
+            . 'Bus::fake() or Queue::fake() only suits tests that do not check what the job does.',
         'filesystem_scan' => 'Directories are scanned here. Build the file list once per suite instead of per test.',
         'process' => in_array('laravel/framework', $f['packages'] ?? [], true)
             ? 'The case starts or waits for a command. If the command is not under test, use Process::fake().'

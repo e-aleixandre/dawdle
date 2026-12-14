@@ -125,7 +125,9 @@ function databaseLeads(array $m, array $context, array &$leads): void
             'stalled_ops' => $m['stalled_sql_ops'], 'total_sql_ops' => timedSqlCalls($m['sql_ops'], $m['events'])];
     }
     if ($m['reset_pdo_ns']) {
-        $leads['destructive_db_reset'] = $reset + ['exposed_ns' => $m['reset_pdo_ns'], 'ddl_ops' => $m['ddl_ops'],
+        // In the test body, the code under test changes the schema; in setUp or tearDown, the test resets it.
+        $scope = 2 * $context['resetBody'] >= $m['reset_pdo_ns'] ? 'body' : 'setup';
+        $leads['destructive_db_reset'] = ['scope' => $scope] + $reset + ['exposed_ns' => $m['reset_pdo_ns'], 'ddl_ops' => $m['ddl_ops'],
             'truncate_ops' => $m['truncate_ops'], 'has_subprocesses' => $m['spawns'] > 0 || isset($m['events']['Wait'])];
     }
     if ($m['layers_ns']['profiler']) {

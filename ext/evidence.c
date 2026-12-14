@@ -18,13 +18,6 @@ static struct site boundary_sites[BOUNDARIES];
 
 #define ACTIVE(g) probe_case.time.active[g]
 
-/* The first query inside a factory can trigger an unrelated lazy schema reset. */
-static inline int resetting(void)
-{
-    return ACTIVE(RefreshDatabase) || ACTIVE(DatabaseMigrations) || ACTIVE(DatabaseTruncation) ||
-           ACTIVE(MigrateFresh) || ACTIVE(Migrate) || ACTIVE(Rollback);
-}
-
 /* A tiny fixture should not inherit the cost of starting the application. */
 static inline int building_scenario(void)
 {
@@ -32,6 +25,7 @@ static inline int building_scenario(void)
            !ACTIVE(AppBoot) && !ACTIVE(LazyRefresh) && !ACTIVE(DatabaseTransactions) && !resetting();
 }
 
+/* The first query inside a factory can trigger an unrelated lazy schema reset. */
 static inline int factory_work(void)
 {
     return ACTIVE(Factory) && !resetting();
@@ -149,18 +143,26 @@ zval *declared_property(zend_execute_data *e, const char *name)
     return OBJ_PROP(Z_OBJ(e->This), pi->offset);
 }
 
+/* A template's reads in this scope: a new request starts them at zero. */
+static struct template_reads *scoped(const struct reads *r, unsigned slot)
+{
+    struct sql_slot *s = &probe_sql.slots[slot];
+    if (r != &probe_evidence.reads.request)
+        return &s->body;
+    if (s->request_id != probe_evidence.reads.request_id) {
+        s->request_id = probe_evidence.reads.request_id;
+        s->request = (struct template_reads){0};
+    }
+    return &s->request;
+}
+
 static void app_read(zend_execute_data *e, struct reads *r, unsigned slot)
 {
-    struct reads *request = &probe_evidence.reads.request;
-    unsigned hits;
-    if (r == request) {
-        if (probe_sql.slots[slot].request_id != probe_evidence.reads.request_id) {
-            probe_sql.slots[slot].request_id = probe_evidence.reads.request_id;
-            probe_sql.slots[slot].request_reads = 0;
-        }
-        hits = ++probe_sql.slots[slot].request_reads;
-    } else
-        hits = ++probe_sql.slots[slot].body_reads;
+    struct template_reads *t = scoped(r, slot);
+    unsigned hits = ++t->count;
+    /* From now on the template is a repeated read, and so are its earlier calls. */
+    if (hits == REPEATED_READS)
+        r->pdo += t->time;
     if (hits <= r->peak)
         return;
     r->peak = hits;
@@ -172,44 +174,71 @@ static void app_read(zend_execute_data *e, struct reads *r, unsigned slot)
     }
 }
 
-/* Store only bounded, in-process equality tags. Never export SQL or its hashes. */
-static void sql_template(zend_execute_data *e, zend_string *query, int select)
+/* The PDO time of one statement call counts for its template's reads. */
+static void read_time(struct reads *r, unsigned slot, ns op)
+{
+    struct template_reads *t = scoped(r, slot);
+    t->time += op;
+    if (t->count >= REPEATED_READS)
+        r->pdo += op;
+}
+
+/* The slot of a template: its own, a new one when insert is set, or -1. The
+ * table is at most half full, so every probe ends. */
+static int template_slot(uint64_t hash, int insert)
 {
     struct sql_table *t = &probe_sql;
-    uint64_t hash = ZSTR_HASH(query);
-    t->calls++;
     for (unsigned slot = hash % SQL_SLOTS;; slot = (slot + 1) % SQL_SLOTS) {
-        if (t->slots[slot].generation != t->generation) {
-            if (t->distinct == MAX_SQL_TEMPLATES) {
-                probe_case.clipped = 1;
-                return;
-            }
-            ++t->distinct;
-            t->slots[slot].generation = t->generation;
-            t->slots[slot].count = 0;
-            t->slots[slot].factory_count = 0;
-            t->slots[slot].body_reads = t->slots[slot].request_id = 0;
-            t->slots[slot].hash = hash;
-        } else if (t->slots[slot].hash != hash)
+        struct sql_slot *s = &t->slots[slot];
+        if (s->generation == t->generation) {
+            if (s->hash == hash)
+                return (int)slot;
             continue;
-        unsigned n = ++t->slots[slot].count;
-        if (n > 1)
-            t->repeats++;
-        if (n > t->peak)
-            t->peak = n;
-        if (factory_work()) {
-            unsigned hits = ++t->slots[slot].factory_count;
-            if (hits > probe_evidence.factory.peak)
-                probe_evidence.factory.peak = hits;
-            if (select && hits > probe_evidence.factory.select_peak)
-                probe_evidence.factory.select_peak = hits;
-        } else if (select) {
-            struct reads *r = app_scope();
-            if (r)
-                app_read(e, r, slot);
         }
-        return;
+        if (!insert)
+            return -1;
+        if (t->distinct == MAX_SQL_TEMPLATES) {
+            probe_case.clipped = 1;
+            return -1;
+        }
+        ++t->distinct;
+        *s = (struct sql_slot){.hash = hash, .generation = t->generation};
+        return (int)slot;
     }
+}
+
+/* The template of a prepared statement, from its declared query string. */
+static int statement_slot(zval *query)
+{
+    return query && Z_TYPE_P(query) == IS_STRING ? template_slot(ZSTR_HASH(Z_STR_P(query)), 0) : -1;
+}
+
+/* Store only bounded, in-process equality tags. Never export SQL or its hashes. */
+static int sql_template(zend_execute_data *e, zend_string *query, int select)
+{
+    struct sql_table *t = &probe_sql;
+    t->calls++;
+    int slot = template_slot(ZSTR_HASH(query), 1);
+    if (slot < 0)
+        return slot;
+    struct sql_slot *s = &t->slots[slot];
+    unsigned n = ++s->count;
+    if (n > 1)
+        t->repeats++;
+    if (n > t->peak)
+        t->peak = n;
+    if (factory_work()) {
+        unsigned hits = ++s->factory_count;
+        if (hits > probe_evidence.factory.peak)
+            probe_evidence.factory.peak = hits;
+        if (select && hits > probe_evidence.factory.select_peak)
+            probe_evidence.factory.select_peak = hits;
+    } else if (select) {
+        struct reads *r = app_scope();
+        if (r)
+            app_read(e, r, (unsigned)slot);
+    }
+    return slot;
 }
 
 /* Bound prefix work even on malformed or heavily indented statements. */
@@ -261,8 +290,9 @@ static int sql_begin(int g, zend_execute_data *e, struct case_frame *f)
         if (g == Direct && (!strncasecmp(sql, "SAVEPOINT ", 10) || !strncasecmp(sql, "RELEASE SAVEPOINT ", 18) ||
                             !strncasecmp(sql, "ROLLBACK TO ", 12)))
             return Transaction;
-        sql_template(e, Z_STR_P(z), keyword(sql, "SELECT"));
-    }
+        f->slot = sql_template(e, Z_STR_P(z), keyword(sql, "SELECT"));
+    } else if (g == Execute)
+        f->slot = statement_slot(z);
     if (g == Prepare)
         return g;
     f->destructive = manual_reset(e, q);
@@ -281,6 +311,15 @@ static void sql_end(const struct case_frame *f, zend_execute_data *e)
     struct evidence *ev = &probe_evidence;
     /* Do not mistake time in observed callbacks (e.g. a SQLite UDF) for a lock. */
     ns op = f->self;
+    /* Schema work is slow by nature: it is a reset, never a stall. */
+    if (f->destructive) {
+        ev->sql.reset_pdo += op;
+        if (ACTIVE(Body))
+            ev->sql.reset_body += op;
+        return;
+    }
+    if (resetting())
+        return;
     if (op > ev->sql.max_op)
         ev->sql.max_op = op;
     if (op >= STALL_NS) {
@@ -288,8 +327,6 @@ static void sql_end(const struct case_frame *f, zend_execute_data *e)
         ev->sql.stalled += op;
         first_site(e, &ev->sql.stall_site);
     }
-    if (f->destructive)
-        ev->sql.reset_pdo += op;
 }
 
 static int persistent_foundry(zend_string *name)
@@ -485,8 +522,11 @@ int evidence_enter(int g, zend_execute_data *e, struct case_frame *f)
         probe_scans.epoch++;
     }
     f->destructive = 0;
+    f->slot = -1;
     if (g == Direct || g == Prepare || g == Execute)
         g = sql_begin(g, e, f);
+    else if (g == Fetch)
+        f->slot = statement_slot(declared_property(e, "queryString"));
     if (building_scenario())
         setup_work(g);
     switch (g) {
@@ -519,17 +559,13 @@ int evidence_enter(int g, zend_execute_data *e, struct case_frame *f)
 /* Time passes in the innermost open frame. */
 void evidence_tick(int g, ns d)
 {
-    if (is_pdo(g)) {
-        if (factory_work())
-            probe_evidence.factory.pdo += d;
-        else {
-            struct reads *r = app_scope();
-            if (r)
-                r->pdo += d;
-        }
-    }
-    if (building_scenario())
+    if (is_pdo(g) && factory_work())
+        probe_evidence.factory.pdo += d;
+    if (building_scenario()) {
         probe_evidence.setup.scenario += d;
+        if (g == Sleep)
+            probe_evidence.setup.sleep += d;
+    }
 }
 
 /* A frame closes, after its group's inclusive time is settled. */
@@ -539,6 +575,11 @@ void evidence_leave(const struct case_frame *f, zend_execute_data *e, ns elapsed
     int g = f->group;
     if (g == Prepare || g == Direct || g == Execute || g == Transaction)
         sql_end(f, e);
+    if (f->slot >= 0) {
+        struct reads *r = app_scope();
+        if (r)
+            read_time(r, (unsigned)f->slot, f->self);
+    }
     if (g == Sleep)
         sleep_end(e, elapsed);
     /* Multi-cURL waits between exec calls. Keep the existing Poll layer intact. */

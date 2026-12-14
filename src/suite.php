@@ -96,12 +96,13 @@ final class FixtureSeries
             $identity['case_index'] += $this->offset;
             $framework = stack('factories', $m['events']);
             $patterns[$pattern] = $identity + ['framework' => $framework === 'generic' ? stack('app', $m['events']) : $framework,
-                'shared_cases' => 0, 'processes' => 0, 'exposed_ns' => 0, 'phase' => 'setup',
+                'shared_cases' => 0, 'processes' => 0, 'exposed_ns' => 0, 'nested_sleep_ns' => 0, 'phase' => 'setup',
                 'setup_sql_ops' => $m['setup_sql_ops'], 'setup_flushes' => $m['setup_flushes'], 'has_subprocesses' => false];
         }
         $entry = &$patterns[$pattern];
         ++$entry['shared_cases'];
         $entry['exposed_ns'] += $setup;
+        $entry['nested_sleep_ns'] += $context['setupSleep'];
         if (($this->seen[$file][$pattern] ?? null) !== $this->process) {
             $this->seen[$file][$pattern] = $this->process;
             ++$entry['processes'];
