@@ -191,7 +191,7 @@ A finding has one `kind` and a location. Cases that share both are one finding, 
 - **`examples`:** up to three contributing cases, by exposure, descending. Each has `file`, `method`, `case_index` (1-based, in trace order including exclusions), its own `exposed_ns` and the kind's extra evidence for that case. Dataset values are never recorded.
 - **`framework`:** `laravel`, `symfony`, `doctrine`, `foundry` or `generic`: the one the finding's own cases use, not just the one the suite has. It picks the wording of `advice`.
 - **`advice`:** a next step, concrete for that framework. See [Advice](#advice).
-- Findings are ordered by `exposed_ns` descending, then `cases` descending. Findings overlap: **never add them up as savings**.
+- Located findings come first, ordered by `exposed_ns` descending, then `cases` descending. Layer [hotspots](#hotspot) follow, ordered the same way: a layer total always outweighs the sites inside it, so it would otherwise bury them. Findings overlap: **never add them up as savings**.
 - Counters that add up across cases are also on the finding itself: `calls`, `retry_sleep_ns`, `nested_sleep_ns` and `stalled_ops` are sums; `peak_select_count`, `max_sql_op_ns` and `max_sleep_ns` are maxima; `has_subprocesses` is true if any case had one. All other per-case evidence (such as `scans` or `ddl_ops`) is in `examples`.
 
 ### `--min-ms`
@@ -205,9 +205,9 @@ One exception: **`repeated_reads` is always reported when one identical SELECT r
 `site` and `packages` say where a call came from, without vendor paths:
 
 - `site`: `file:line` of the first **application** frame that led to the call, within 64 frames, skipping eval and generated Doctrine proxy paths. It is relative to the working directory. Absent when no application frame is found.
-- `packages`: the Composer packages (`vendor/name`) the call went through between the call and that application frame, innermost first, without repeats. For `Http::get()` in your code, `packages` could be `["guzzlehttp/guzzle", "laravel/framework"]`: the request goes through Guzzle, inside Laravel's client, called from `site`. Only package names are recorded: never vendor paths, files or lines. Absent when the call came straight from application code.
+- `packages`: the Composer packages (`vendor/name`) the call went through between the call and that application frame, innermost first, without repeats. For `Http::get()` in your code, `packages` could be `["guzzlehttp/guzzle", "laravel/framework"]`: the request goes through Guzzle, inside Laravel's client, called from `site`. Only Composer package names are recorded: never vendor paths, files or lines. A vendor directory that is not a Composer name (`vendor/bin/.phpunit`) gives no package. Absent when the call came straight from application code.
 
-The first call of the case supplies `site` and `packages`; it is not necessarily the slowest call.
+The first call of the case supplies `site` and `packages`; it is not necessarily the slowest call. A call made entirely inside vendor code keeps its packages until a later call in the case reaches an application caller; that caller then replaces the vendor-only site.
 
 ### Kinds
 
@@ -244,7 +244,7 @@ Notes by kind:
 A `hotspot` names where time went when no diagnosis explains it. Two forms:
 
 - **A located call.** Boundary calls (`redis`, `crypto_kdf`, `mailer`, `blade`, `bus`, `filesystem_scan`) and child process waits and spawns (`process`) are grouped by `layer`, `site` and `packages`. Exposure is the inclusive time of the calls, so it can include time that also appears under `sleep` or `outbound_http` (`nested_sleep_ns`; see [Infrastructure boundaries](#infrastructure-boundaries)). Evidence: `calls` and `nested_sleep_ns` on the finding; `flush_or_keys_ops` (`redis`) or `spawns` (`process`) in the examples. Like any finding, they appear only when their suite-wide total passes `--min-ms`; the `site` is absent when no application frame was found.
-- **A layer.** A layer (`layer`, no `site`) becomes a hotspot when all hold: it takes at least **10% of case time**; it reaches `--min-ms`; and the findings that belong to that layer explain **less than half** of it. `exposed_ns` is the layer's total, `files` the files with time in it, and `top_files` the three with most (`file`, `layer_ns`, `tests`). `advice` starts with **"No specific cause found."** followed by where to start for that layer. The layer hotspot is recomputed when [reports are merged](merge.md).
+- **A layer.** A layer (`layer`, no `site`) becomes a hotspot when all hold: it takes at least **10% of case time**; it reaches `--min-ms`; and the findings that belong to that layer explain **less than half** of it. A kind counts against every layer it can explain, whatever the framework: `sleep` (`sleep`), `outbound_http` (`outbound_http`), `slow_sql`, `repeated_reads` and `destructive_db_reset` (`pdo`), `lazy_loading` (`eloquent`, `orm`), `factory_cascade` (`factory`, `foundry`), `password_hashing` (`hasher`), `growing_managed_set` and `heavy_identity_map` (`managed`), `over_booted_test` (`laravel_app`, `kernel`, `database_reset`), `kernel_reboot_churn` (`laravel_app`, `kernel`), `profiler_in_test` (`profiler`) and `gc_thrashing` (`gc`). A Foundry cascade or a Laravel reboot churn therefore leaves no "no cause found" hotspot beside it. `exposed_ns` is the layer's total, `files` the files with time in it, and `top_files` the three with most (`file`, `layer_ns`, `tests`). `advice` starts with **"No specific cause found."** followed by where to start for that layer. The layer hotspot is recomputed when [reports are merged](merge.md).
 
 A located hotspot counts as an explanation for its layer, so a heavy `redis` site does not also produce a layer hotspot of the same size.
 
@@ -257,12 +257,12 @@ A located hotspot counts as an explanation for its layer, so a heavy `redis` sit
 | `password_hashing` | `BCRYPT_ROUNDS=4` in `phpunit.xml` (factory scope: hash once with `static::$password ??=`) | `when@test` in `security.yaml`, `algorithm: auto`, `cost: 4`, `time_cost: 3`, `memory_cost: 10` | lowest cost in the test environment |
 | `repeated_reads`, `lazy_loading` | eager loading with `with()` / `load()`; `Model::preventLazyLoading()` | `JOIN FETCH` or `addSelect` | load items in one query |
 | `factory_cascade` | `for()` or `recycle()` | pass created objects, or build once in a Foundry Story | create shared rows once |
-| `destructive_db_reset` | `RefreshDatabase` | `dama/doctrine-test-bundle`; Foundry `ResetDatabase` | roll back a transaction per test |
-| `sleep` (fixed, no library) | `Sleep::fake()` | `MockClock` through `ClockInterface` | inject a clock or sleeper |
+| `destructive_db_reset` | `RefreshDatabase` | with a Symfony kernel: `dama/doctrine-test-bundle`; Foundry `ResetDatabase`. Doctrine alone: create the schema once, `beginTransaction()` in `setUp()` and `rollBack()` in `tearDown()` | roll back a transaction per test |
+| `sleep` (fixed, no library) | `Sleep::fake()` (also when the sleep runs inside `laravel/framework`) | `MockClock` through `ClockInterface` (also inside `symfony/clock`) | inject a clock or sleeper |
 | `outbound_http` | `Http::fake()` | `MockHttpClient` | Guzzle `MockHandler`, or stub the transport |
 | `profiler_in_test` | do not enable the query log | `framework.profiler.collect: false`; DBAL logging off | |
 
-Advice is guidance, not a prescription. A `sleep` inside a library, or `outbound_http` through a package, names the package that owns the call, because the fix is usually to configure or replace that client. The client for `outbound_http` comes from `packages`, not from the framework. Child processes, polling and retry back-off have their own advice: check the failing request or the condition being waited for first.
+Advice is guidance, not a prescription. A `sleep` inside a library, or `outbound_http` through a package, names the innermost package that is not just an HTTP transport (Guzzle and its `psr7` and `promises` parts), because the fix is usually to configure or replace that client: with `guzzlehttp/guzzle` and `aws/aws-sdk-php` in `packages`, the advice names `aws/aws-sdk-php`. A transport alone gets the Guzzle `MockHandler` advice. The client for `outbound_http` comes from `packages`, not from the framework. Child processes, polling and retry back-off have their own advice: check the failing request or the condition being waited for first.
 
 ### From `dawdle/1`
 
@@ -301,7 +301,8 @@ Per-case thresholds are gone with the lists: a case no longer needs `min_ms` on 
 - Each finding keeps only its three heaviest examples; metrics are aggregated per file while reading, in a single pass.
 - Paths are reported relative to the working directory. Reports contain no SQL
   text, SQL hashes, parameters, URLs, credentials or dataset values. Findings
-  name Composer packages, never vendor paths.
+  name Composer packages, never vendor paths. A private package's name
+  (`acme/internal`) therefore appears in the local report: review it before sharing.
 
 ### Runtime and waits
 
@@ -516,7 +517,7 @@ The CLI prints, in this order:
 
 1. The valid case count, time inside cases, total runner time and exit status; warnings about exclusions, clipping, partial runs or missing PDO coverage.
 2. Up to five layers by time, then material work outside cases (see [Outside cases](#outside-cases)) and the three slowest tests. This is Level 1.
-3. `Investigate`: up to five findings by exposure. Each line has the kind, its weight in seconds and as a share of case time, and its spread (`N cases in M files`). Below it: the place (`at site in package`, the factory, the file, or the top file of a layer hotspot, always with an example `file::method (#case)`), then the advice.
-4. The heaviest `repeated_reads` with ten or more identical SELECTs, if it is not already among the five, because those matter even when they are fast. Further findings are counted (`+N more finding(s) in the JSON report`), not listed.
+3. `Investigate`: up to five located findings by exposure, then up to two layer hotspots. Each line has the kind, its weight in seconds and as a share of case time, and its spread (`N cases in M files`). Below it: the place (`at site in package`, the factory, the file, or the top file of a layer hotspot, always with an example `file::method (#case)`), then the advice.
+4. The heaviest `repeated_reads` with ten or more identical SELECTs, if it is not already among the five, because those matter even when they are fast (it is listed with the located findings, before the layer hotspots). Further findings are counted (`+N more finding(s) in the JSON report`), not listed.
 
 With no finding it prints `No finding above N ms across the suite.` The share is of case time; findings overlap, so shares can add up to more than 100%.

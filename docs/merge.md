@@ -86,6 +86,8 @@ report.
   when files are shared between inputs.
 - **Layer hotspots are recomputed** from the merged totals and files, not
   added: a layer can become (or stop being) a hotspot once all shards are combined.
+- **Shard text is sanitized in the terminal.** Reports can come from other checkouts, so control
+  characters in sites, packages, methods or advice print as `?`; the saved JSON keeps them as read.
 - **The highest `min_ms` applies** to the merged totals. Each shard already dropped the findings
   below its own `min_ms`, so a cause that was just below the threshold in every
   shard is missing even if its sum would pass. Use the same `--min-ms` (or zero) on every shard

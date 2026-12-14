@@ -88,7 +88,11 @@ zero for the calculation.
 - `findings`: list of changes by descending absolute exposure delta. Each has
   the finding's `kind` and location fields (`layer`, `pattern`, `scope`, `site`,
   `packages`, `file`, `factory`, `collectors`, when present), `status`, an
-  `exposed_ns` metric and, unless it is a layer hotspot, a `cases` metric.
+  `exposed_ns` metric and a `cases` metric.
+
+Layer hotspots (findings with `top_files`) are not compared: a layer crossing the
+hotspot share is not a change of its own, and its time is already in the
+`layers_ns` changes.
 
 Findings are suite totals, so they match by **kind and location**, not by test:
 the same `password_hashing` at the same `site` in both reports is one change,
