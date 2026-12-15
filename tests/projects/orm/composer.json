@@ -20,7 +20,8 @@
         "twig/twig": "^3.0",
         "symfony/validator": "^7.4",
         "symfony/serializer": "^6.4",
-        "symfony/messenger": "^6.4"
+        "symfony/messenger": "^6.4",
+        "doctrine/migrations": "3.9.9"
     },
     "config": {"platform": {"php": "8.2.26"}}
 }
