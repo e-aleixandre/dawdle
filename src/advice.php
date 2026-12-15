@@ -11,8 +11,8 @@ const FRAMEWORK_EVENTS = [
         'DatabaseTransactions', 'MigrateFresh', 'Migrate', 'Rollback', 'SchemaLoad', 'Connection', 'QueryEvent', 'LaravelQueryLog', 'Blade', 'Bus'],
     'symfony' => ['Kernel', 'InitContainer', 'Compile', 'BuildContainer', 'Hasher', 'Validator', 'Serializer', 'Messenger', 'SymfonyProfiler'],
     'doctrine' => ['Managed', 'Scan', 'Insert', 'Recompute', 'Write', 'Flush', 'Clear', 'Read', 'Hydrate', 'Metadata', 'DBAL',
-        'DoctrineLazyLoad', 'DoctrineDebug', 'DoctrineLogger', 'DataFixtures'],
-    'foundry' => ['Foundry'],
+        'DoctrineLazyLoad', 'DoctrineDebug', 'DoctrineLogger', 'DataFixtures', 'SchemaTool', 'OrmPurge', 'DoctrineMigrate'],
+    'foundry' => ['Foundry', 'FoundryReset'],
     'cakephp' => ['CakeTable', 'CakeQuery', 'CakeConnection', 'CakeFixture'],
 ];
 
@@ -35,7 +35,7 @@ const FINDING_LAYERS = [
     'heavy_identity_map' => ['managed', 'scan_other'],
     'repeated_fixture_world' => ['setup', 'factory', 'foundry', 'eloquent', 'orm', 'pdo'],
     'over_booted_test' => ['laravel_app', 'kernel', 'database_reset'], 'kernel_reboot_churn' => ['laravel_app', 'kernel'],
-    'profiler_in_test' => ['profiler'], 'gc_thrashing' => ['gc'],
+    'profiler_in_test' => ['profiler'], 'gc_thrashing' => ['gc'], 'memory_retention' => ['gc'],
 ];
 
 /** Packages that carry HTTP for another client: the client is the next package out. */
@@ -81,6 +81,30 @@ const FAMILY_HINTS = [
         . 'Compare sql_ops by file, starting with the top file.',
     'fixtures' => 'Building fixtures takes this time. Check how many rows each test creates, starting with the top file.',
 ];
+
+/** Laravel's own database reset events. */
+const LARAVEL_RESETS = ['LazyRefresh', 'RefreshDatabase', 'DatabaseMigrations', 'DatabaseTruncation', 'DatabaseTransactions',
+    'MigrateFresh', 'Migrate', 'Rollback', 'SchemaLoad'];
+
+/** What rebuilds the database outside Laravel: Foundry's reset first, since it runs the others.
+ * @param array<string, mixed> $events
+ */
+function doctrineResetHint(array $events): string
+{
+    $times = static fn(string $event): int => $events[$event]['calls'] ?? 0;
+    $rollback = 'then roll back each test\'s data (dama/doctrine-test-bundle does it for Doctrine).';
+    return match (true) {
+        $times('FoundryReset') > 0 => "Foundry's ResetDatabase rebuilds the database here. Install dama/doctrine-test-bundle so "
+            . 'Foundry builds the schema once and each test rolls back its changes.',
+        $times('DoctrineMigrate') > 0 => sprintf('Doctrine Migrations ran %d time(s) during the cases. Migrate once before the '
+            . 'run, %s', $times('DoctrineMigrate'), $rollback),
+        $times('SchemaTool') > 0 => sprintf("Doctrine's SchemaTool created or dropped the schema %d time(s) during the cases. "
+            . 'Create it once, in the test bootstrap or setUpBeforeClass(), %s', $times('SchemaTool'), $rollback),
+        $times('OrmPurge') > 0 => sprintf("Doctrine's fixture purger emptied the tables %d time(s) during the cases. Load the "
+            . 'fixtures once, %s', $times('OrmPurge'), $rollback),
+        default => 'The database is reset here. Check how often the schema is rebuilt.',
+    };
+}
 
 /** The framework a recipe should target, from the events of one case.
  * @param array<string, mixed> $events
@@ -157,8 +181,8 @@ function advice(array $f, array $events, ?string $project = null): string
         'profiler_in_test' => profilerAdvice($f['collectors'] ?? []),
         'gc_thrashing' => 'The cycle collector runs often for little gain. Look for large object graphs that stay alive '
             . 'between cases (static caches, registries); do not disable GC.',
-        'memory_retention' => 'Memory grows across cases. Look for static caches and references that survive tearDown() '
-            . 'before suspecting a leak.',
+        'memory_retention' => 'Memory grows across the cases of this file and is not released, while the cycle collector '
+            . 'runs. Look for static caches and references that survive tearDown() before suspecting a leak.',
         'hotspot' => hotspotAdvice($f, $events, $project),
         default => '',
     };
@@ -440,8 +464,9 @@ function hotspotAdvice(array $f, array $events, ?string $project = null): string
             $layer === 'database_reset' && $fresh > 0 => "Laravel rebuilt the database $fresh time(s) with migrate:fresh, which "
                 . 'drops every table and migrates again. Once per process or worker is expected: check what makes one '
                 . 'rebuild more often' . ($dumped ? '.' : '; php artisan schema:dump shortens each rebuild.'),
-            $layer === 'database_reset' => 'Laravel resets the database here. Check how often migrations run'
-                . ($dumped ? '.' : '; php artisan schema:dump shortens them.'),
+            $layer === 'database_reset' && array_intersect_key($events, array_flip(LARAVEL_RESETS)) !== [] => 'Laravel resets the '
+                . 'database here. Check how often migrations run' . ($dumped ? '.' : '; php artisan schema:dump shortens them.'),
+            $layer === 'database_reset' => doctrineResetHint($events),
             $layer === 'kernel' && $compiling > 0 => containerHint($events['BuildContainer']['calls'] ?? 0, $compiling),
             $layer === 'laravel_app' => laravelBootHint($events, $f['exposed_ns'], $project),
             $layer === 'gc' && $collections > 0 && 2 * $kernels >= $collections => 'Symfony starts a kernel at least once for '

@@ -20,8 +20,10 @@ ZEND_TLS int trace_fd = -1;
 static struct {
     pid_t owner; /* A forked copy inherits the descriptor but never writes. */
     int workers;
+    int bare; /* The trace holds only its header: it can still be discarded. */
     size_t used;
     char buffer[16384];
+    char name[64];
 } trace;
 
 /* Accept only the directory the controller created for this run. */
@@ -106,22 +108,23 @@ int trace_owned(void)
 }
 
 /* The directory is pinned at startup. Create nothing for PHP helpers or the
- * coordinator. PID reuse is harmless: never append to an earlier process's trace. */
+ * coordinator. PID reuse is harmless: never append to an earlier process's trace.
+ * The spool stays open until the first record, so a trace that never gets one
+ * can be discarded. */
 void trace_open(void)
 {
-    if (spool_fd < 0)
+    if (spool_fd < 0 || trace_fd >= 0)
         return;
-    char name[64];
     trace.owner = getpid();
     for (unsigned i = 0; i < 1024; ++i) {
-        snprintf(name, sizeof name, "%ld-%u.trace", (long)trace.owner, i);
-        trace_fd = openat(spool_fd, name, O_CREAT | O_EXCL | O_WRONLY | O_CLOEXEC, 0600);
+        snprintf(trace.name, sizeof trace.name, "%ld-%u.trace", (long)trace.owner, i);
+        trace_fd = openat(spool_fd, trace.name, O_CREAT | O_EXCL | O_WRONLY | O_CLOEXEC, 0600);
         if (trace_fd >= 0 || errno != EEXIST)
             break;
     }
-    close(spool_fd);
-    spool_fd = -1;
     if (trace_fd < 0) {
+        close(spool_fd);
+        spool_fd = -1;
         fprintf(stderr, "Dawdle: cannot create the trace file; check TMPDIR.\n");
         return;
     }
@@ -129,6 +132,25 @@ void trace_open(void)
     trace_number(1); /* Private framing version. */
     trace_end_line();
     trace_flush();
+    if (trace_fd < 0) {
+        /* The header did not reach the disk: give up, as for a trace that cannot be created. */
+        close(spool_fd);
+        spool_fd = -1;
+        return;
+    }
+    trace.bare = 1;
+}
+
+/* An isolation parent that hands off its first case would otherwise leave a
+ * trace without cases, counted as a stopped process if a signal ends it. */
+void trace_discard(void)
+{
+    if (!trace.bare || !trace_owned())
+        return;
+    close(trace_fd);
+    trace_fd = -1;
+    trace.bare = 0;
+    unlinkat(spool_fd, trace.name, 0);
 }
 
 void trace_close(void)
@@ -170,6 +192,11 @@ static inline void put(char c)
 
 void trace_tag(char tag)
 {
+    if (trace.bare) {
+        trace.bare = 0;
+        close(spool_fd);
+        spool_fd = -1;
+    }
     put(tag);
 }
 

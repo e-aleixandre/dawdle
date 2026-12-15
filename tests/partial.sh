@@ -73,6 +73,24 @@ if php -n -r 'if (!extension_loaded("pcntl") && function_exists("dl")) @dl("pcnt
     wait "$controller" || rc=$?
     test "$rc" = 15 || { cat "$out/stderr" >&2; echo "Expected exit 15, got $rc" >&2; exit 1; }
     partial 15
+
+    # An isolation parent stopped while a child runs a case: only that child stopped inside a case.
+    rm -f "$out/ready"
+    STOP_READY="$out/ready" "$cli" --format=json --min-ms 0 $stop --process-isolation >"$out/stdout" 2>"$out/stderr" &
+    controller=$!
+    tries=0
+    while [ ! -s "$out/ready" ]; do
+        tries=$((tries + 1))
+        test "$tries" -lt 300 || { kill "$controller"; cat "$out/stderr" >&2; exit 1; }
+        sleep 0.1
+    done
+    child=$(cat "$out/ready")
+    kill -TERM "$controller"
+    rc=0
+    wait "$controller" || rc=$?
+    kill -TERM "$child" 2>/dev/null || true
+    test "$rc" = 15 || { cat "$out/stderr" >&2; echo "Expected exit 15, got $rc" >&2; exit 1; }
+    partial 15
 else
     echo 'SKIP: the controller PHP has no pcntl; process group interruption not tested' >&2
 fi

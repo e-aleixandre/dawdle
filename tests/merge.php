@@ -113,13 +113,15 @@ try {
     $b['php'] = '8.4.0';
     $b['runner_exit'] = 17;
     $b['totals']['invalid_tests'] = $b['totals']['clipped_tests'] = 1;
+    $b['totals']['clipped_limits'] = ['sql_templates' => 1];
     $b['excluded'][] = ['file' => 'Skipped.php', 'method' => 'testSkipped', 'reason' => 'fiber', 'case_index' => 2];
     $b['min_ms'] = 3000;
     $warn = [write('partial.json', $b), $paths[0], $paths[2]];
     $partial = merged($warn);
     check($partial['runner_exit'] === 17 && $partial['php'] === 'mixed' && $partial['min_ms'] === 3000
         && array_column($partial['findings'][0]['examples'], 'case_index') === [3, 4, 1] && $partial['excluded'][0]['case_index'] === 2
-        && $partial['slowest'][0]['case_index'] === 3, 'partial data, exclusions and minimum exposure');
+        && $partial['slowest'][0]['case_index'] === 3 && $partial['totals']['clipped_limits'] === ['sql_templates' => 1],
+        'partial data, exclusions and minimum exposure');
     [$rc, $out] = offline('merge', $warn);
     foreach (['PHP versions', 'runner_exit', 'invalid_tests', 'clipped_tests', 'min_ms'] as $label) {
         check($rc === 0 && str_contains($out, $label) && str_contains(implode(' ', $partial['warnings']), $label), "warning: $label");

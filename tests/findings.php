@@ -67,21 +67,35 @@ expect(isset(findings($low, 5)['gc_thrashing']) && !report($low, 5.01)['findings
 expect(!isset(findings(sample($gc, runtimeRow(0, 300)))['gc_thrashing']), 'efficient collections');
 expect(isset(findings(sample(['GC' => [10, 100]], runtimeRow(0, 5000)))['gc_thrashing']), 'frequent GC');
 
-$large = sample([], runtimeRow(4 << 20));
-$small = sample([], runtimeRow(2 << 20));
-expect(!findings($large) && !findings(sample() . $large, 11), 'warm-up and min_ms');
-expect(findings(sample() . $large)['memory_retention'][0]['examples'][0]['retained_over'] === 'case', 'case retention');
+// Memory: net retention per file once its cases are in, weighed by the cycle collector's time in them.
+$collecting = static fn(int $growth, string $file = 'Test.php'): string => sample(['GC' => [1, 1_000_000]], runtimeRow($growth), file: $file);
+$large = $collecting(4 << 20);
+$small = $collecting(2 << 20);
+expect(!findings($large), 'warm-up');
+$case = findings(sample() . $large, 1000)['memory_retention'][0] ?? [];
+expect(($case['examples'][0]['retained_over'] ?? '') === 'case' && $case['exposed_ns'] === 1_000_000, 'case retention, whatever min_ms');
 $series = sample() . str_repeat($small, 8);
-$file = findings($series, 80)['memory_retention'][0];
+$file = findings($series)['memory_retention'][0];
 $witness = $file['examples'][0];
-expect($file['file'] === 'Test.php' && $file['cases'] === 8 && $witness['retained_over'] === 'file'
-    && $witness['retained_bytes'] === 16 << 20 && $witness['case_index'] === 2, 'file retention');
+expect($file['file'] === 'Test.php' && $file['cases'] === 8 && $file['exposed_ns'] === 8_000_000 && $witness['retained_over'] === 'file'
+    && $witness['retained_bytes'] === 16 << 20 && $witness['case_retained_bytes'] === 2 << 20 && $witness['case_index'] === 2, 'file retention');
 expect(!findings($series . sample([], runtimeRow(-1))), 'signed release cancels growth');
+// A block that the next case releases is not retained: the file decides, not the case that grew.
+expect(!isset(findings(sample() . $collecting(5 << 20) . $collecting(-(5 << 20)))['memory_retention']), 'released by a later case');
+// Without collector time, nothing measures a cost: the bytes stay in the file metrics.
+$quiet = report(sample() . sample([], runtimeRow(20 << 20)));
+expect(!found($quiet, 'memory_retention') && $quiet['files']['Test.php']['mem_retained_bytes'] === 20 << 20, 'no GC, no finding');
 $retained = findings(sample() . str_repeat($large, 4))['memory_retention'];
-expect(count($retained) === 1 && $retained[0]['cases'] === 4 && $retained[0]['exposed_ns'] === 40_000_000
-    && count($retained[0]['examples']) === Dawdle\FINDING_EXAMPLES
-    && array_unique(array_column($retained[0]['examples'], 'retained_over')) === ['case'], 'one finding per file, no file duplicate');
-expect(isset(findings(sample() . str_repeat($large, 4), 11)['memory_retention']), 'case retention summed over the suite');
+expect(count($retained) === 1 && $retained[0]['cases'] === 4 && $retained[0]['exposed_ns'] === 4_000_000
+    && $retained[0]['examples'][0]['retained_over'] === 'case' && $retained[0]['examples'][0]['retained_bytes'] === 16 << 20,
+    'one finding per file');
+// 16 MiB kept while waiting 20 s on SQL weighs its 2 ms of GC, below a 5 s sleep elsewhere.
+$waiting = sample(['Execute' => [1, 20_000_000_000], 'GC' => [1, 2_000_000]], runtimeRow(16 << 20), wall: 21_000_000_000,
+    file: 'Retains.php');
+$kinds = array_column(report(sample(file: 'Warm.php') . $waiting . sample(['Sleep' => [1, 5_000_000_000]], wall: 6_000_000_000,
+    file: 'Sleeps.php'))['findings'], 'exposed_ns', 'kind');
+expect($kinds['memory_retention'] === 2_000_000 && array_search('sleep', array_keys($kinds), true)
+    < array_search('memory_retention', array_keys($kinds), true), 'retention does not outrank a real bottleneck');
 
 $fixed = findings(sample(['Sleep' => [1, 1000]]))['sleep'][0];
 $poll = findings(sample(['Sleep' => [5, 1000]]))['sleep'][0];
@@ -105,6 +119,9 @@ foreach (['Request', 'Direct', 'Prepare', 'Connection', 'Spawn'] as $activity) {
 expect(isset(findings(sample(['RefreshDatabase' => [1, 500]]))['over_booted_test']), 'unused database reset');
 expect(isset(findings(sample(['AppRefresh' => [5, 500]]))['kernel_reboot_churn']), 'repeated Laravel refresh');
 expect(!isset(findings(sample(['InitContainer' => [4, 500]]))['kernel_reboot_churn']), 'below churn threshold');
+// A clipped table only silences the findings that read it: reboots count no SQL template or scan.
+$clip = static fn(string $cases, int $tables): string => (string) preg_replace('/^(T\t\d+\t)0\t/m', "\${1}$tables\t", $cases);
+expect(isset(findings($clip(sample(['AppRefresh' => [5, 500]]), 7))['kernel_reboot_churn']), 'clipped tables keep reboot churn');
 
 $heavy = ['visits' => 200, 'revisited' => 160, 'ns' => 10];
 $three = array_fill(0, 3, $heavy);
@@ -120,6 +137,7 @@ $cases = $two . $fixture(6_999_999) . $fixture(7_000_000, 'Other') . $fixture(7_
 expect(!findings($cases), 'do not pool unrelated classes, patterns or light setups');
 $cases .= $fixture(7_000_000);
 $world = findings($cases, 21)['repeated_fixture_world'][0] ?? [];
+expect(isset(findings($clip($cases, 1), 21)['repeated_fixture_world']), 'clipped SQL templates keep fixture worlds');
 expect(($world['cases'] ?? 0) === 3 && $world['file'] === 'Test.php' && $world['examples'][0]['shared_cases'] === 3
     && !findings($cases, 21.1), 'combined setup exposure');
 $bootSetup = sample(['Setup' => [1, 200_000], 'AppRefresh' => [1, 9_000_000]], RUNTIME_ROW . "A\t0\t0\t1\t0\t200000\t0\n", 9_200_000);
@@ -538,6 +556,13 @@ expect(str_contains($resetHotspot($migrating, 6_000_000_000), 'schema:dump') && 
     && !str_contains($resetHotspot($migrating, 1_000_000_000), 'fsync'), 'a long reset may be the server writing');
 $dumped = $resetHotspot($migrating + ['SchemaLoad' => ['calls' => 2, 'inclusive_ns' => 5_000_000_000]], 1_000_000_000);
 expect(!str_contains($dumped, 'schema:dump') && str_contains($dumped, 'migrate:fresh'), 'a loaded schema dump is not advised again');
+// Outside Laravel the advice names what rebuilt the database, Foundry first since it runs the others.
+$rebuilt = static fn(array $events): string => $resetHotspot(array_map(static fn(int $calls): array => ['calls' => $calls,
+    'inclusive_ns' => 2_000_000_000], $events), 1_000_000_000);
+expect(str_contains($rebuilt(['FoundryReset' => 4, 'SchemaTool' => 8]), 'dama/doctrine-test-bundle')
+    && str_contains($rebuilt(['SchemaTool' => 8]), 'SchemaTool created or dropped the schema 8 time(s)')
+    && str_contains($rebuilt(['DoctrineMigrate' => 3]), 'Migrations ran 3 time(s)') && str_contains($rebuilt(['OrmPurge' => 5]), 'purger')
+    && !str_contains($rebuilt(['SchemaTool' => 8]), 'artisan'), 'Doctrine and Foundry reset recipes');
 $gc = static fn(array $events): string => Dawdle\advice(['kind' => 'hotspot', 'layer' => 'gc', 'framework' => 'generic',
     'exposed_ns' => 1, 'top_files' => []], $events + ['GC' => ['calls' => 10, 'inclusive_ns' => 1]]);
 expect(str_contains($gc(['InitContainer' => ['calls' => 5, 'inclusive_ns' => 1]]), 'ensureKernelShutdown()')

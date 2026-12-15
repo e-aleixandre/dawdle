@@ -4,7 +4,13 @@ declare(strict_types=1);
 
 namespace Dawdle;
 
-/** Signed deltas let a later cleanup cancel earlier growth. Keep one witness per file. */
+/**
+ * Net memory each file keeps across its eligible cases, decided once all of
+ * them are in: signed deltas let a later cleanup cancel earlier growth. Its
+ * time is the cycle collector's in those cases, the only cost of retained
+ * memory that Dawdle measures. One finding per file; its largest contributor
+ * is the example.
+ */
 final class MemorySeries
 {
     private const CASE_BYTES = 4 * 1024 * 1024;
@@ -15,42 +21,36 @@ final class MemorySeries
 
     /** @param array{file:string, method:string, case_index:int} $identity
      * @param array<string, mixed> $m
-     * @param array<string, array<string, mixed>> $leads
      */
-    public function observe(array $identity, array $m, array &$leads): void
+    public function observe(array $identity, array $m): void
     {
         if ($identity['case_index'] === 1 || isset($m['events']['Compile']) || ($m['events']['Autoload']['calls'] ?? 0) >= 50) {
             return;
         }
         $bytes = $m['mem_retained_bytes'];
-        $file = $identity['file'];
-        $this->files[$file] ??= ['retained_bytes' => 0, 'peak_mem_bytes' => 0, 'exposed_ns' => 0, 'largest' => 0, 'cases' => 0];
-        $series = &$this->files[$file];
+        $this->files[$identity['file']] ??= ['retained_bytes' => 0, 'peak_mem_bytes' => 0, 'gc_ns' => 0, 'largest' => 0, 'cases' => 0];
+        $series = &$this->files[$identity['file']];
         $series['retained_bytes'] += $bytes;
-        $series['exposed_ns'] += $m['wall_ns'];
+        $series['gc_ns'] += $m['layers_ns']['gc'];
         $series['peak_mem_bytes'] = max($series['peak_mem_bytes'], $m['peak_mem_bytes']);
         ++$series['cases'];
         if ($bytes > $series['largest']) {
             $series['largest'] = $bytes;
             $series['witness'] = $identity;
         }
-        if ($bytes >= self::CASE_BYTES) {
-            $series['reported'] = true;
-            $leads['memory_retention'] = ['file' => $file, 'retained_over' => 'case', 'exposed_ns' => $m['wall_ns'], 'retained_bytes' => $bytes,
-                'peak_mem_bytes' => $m['peak_mem_bytes']];
-        }
     }
 
-    /** Files whose cases each grew too little to qualify, but together did. The largest contributor is the example. */
+    /** A file qualifies when one case grew by 4 MiB and the file still keeps that much, or the file keeps 16 MiB. */
     public function finish(Findings $findings): void
     {
         foreach ($this->files as $file => $series) {
-            if (!isset($series['reported']) && $series['retained_bytes'] >= self::FILE_BYTES) {
-                $identity = $series['witness'];
-                $cases = $series['cases'];
-                unset($series['witness'], $series['largest'], $series['cases']);
-                $findings->observe('memory_retention', ['file' => $file], 'generic', $identity, ['retained_over' => 'file'] + $series, $cases);
+            $over = $series['largest'] >= self::CASE_BYTES ? 'case' : 'file';
+            if ($series['retained_bytes'] < ($over === 'case' ? self::CASE_BYTES : self::FILE_BYTES) || !$series['gc_ns']) {
+                continue;
             }
+            $findings->observe('memory_retention', ['file' => $file], 'generic', $series['witness'], ['retained_over' => $over,
+                'exposed_ns' => $series['gc_ns'], 'retained_bytes' => $series['retained_bytes'], 'case_retained_bytes' => $series['largest'],
+                'peak_mem_bytes' => $series['peak_mem_bytes']], $series['cases']);
         }
     }
 }
@@ -82,7 +82,7 @@ final class FixtureSeries
     public function observe(array $identity, string $class, array $m, array $context): void
     {
         $setup = (int) $context['scenario'];
-        if ($m['clipped_tests'] || !$setup || $setup * 10 < $m['wall_ns'] * 7) {
+        if (!$setup || $setup * 10 < $m['wall_ns'] * 7) {
             return;
         }
         $pattern = implode(':', [$class, $m['setup_sql_ops'], $m['setup_flushes'], $context['setupBuilds'], $context['setupLoads']]);
@@ -159,10 +159,7 @@ function heavyMap(array $scans): ?array
  */
 function suiteLeads(array $m, array $scans, array &$leads): void
 {
-    if ($m['clipped_tests']) {
-        return;
-    }
-    if ($scans && !$m['growth_ns'] && ($map = heavyMap($scans)) !== null) {
+    if ($scans && !clipped($m, CLIP_SCANS) && !$m['growth_ns'] && ($map = heavyMap($scans)) !== null) {
         $leads['heavy_identity_map'] = $map;
     }
     $events = $m['events'];

@@ -68,6 +68,19 @@ final class CallSiteTest extends TestCase
         self::assertSame(30, $i);
     }
 
+    public function testBoundaryAtItsSlowestCall(): void
+    {
+        // The first calls are fast; the site is the slow one after them.
+        $fast = hash_pbkdf2('sha256', 'secret', 'salt', 1);
+        $slow = hash_pbkdf2('sha256', 'secret', 'salt', 200_000); // site: kdf
+        // As slow again: similar calls keep the site that came first.
+        $again = hash_pbkdf2('sha256', 'secret', 'salt', 200_000);
+        exec('true');
+        exec('sleep 0.2'); // site: process
+        self::assertSame($slow, $again);
+        self::assertNotSame($fast, $slow);
+    }
+
     public function testLazyLoadAtTheCostliestLine(): void
     {
         $db = DriverManager::getConnection(['driver' => 'pdo_sqlite', 'memory' => true]);

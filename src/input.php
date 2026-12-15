@@ -142,6 +142,11 @@ function readReport(string $path, string $side): stdClass
     if ((!$t->tests && !$t->invalid_tests) || $t->clipped_tests > $t->tests) {
         throw new RuntimeException("$error consistent case counts.");
     }
+    // Present only when some case clipped: the cases each bounded table clipped.
+    if (isset($t->clipped_limits) && (!$t->clipped_limits instanceof stdClass
+        || array_filter((array) $t->clipped_limits, static fn(mixed $n): bool => !counter($n) || $n > $t->clipped_tests))) {
+        throw new RuntimeException("$error totals.clipped_limits.");
+    }
     validateLayers($t, $error);
     foreach (['tests', 'wall_ns', 'sql_ops'] as $key) {
         $sum = 0;

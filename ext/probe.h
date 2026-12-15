@@ -24,7 +24,8 @@ typedef int64_t ns;
     X(Sleep) X(Poll) X(Spawn) X(Wait) X(GC) X(AppRefresh) \
     X(AppBootstrap) X(AppBoot) X(ConfigReload) X(RouteReload) X(LazyRefresh) X(RefreshDatabase) \
     X(DatabaseMigrations) X(DatabaseTransactions) \
-    X(MigrateFresh) X(Migrate) X(Rollback) X(SchemaLoad) X(Connection) X(EloquentModel) X(EloquentBuilder) \
+    X(MigrateFresh) X(Migrate) X(Rollback) X(SchemaLoad) X(SchemaTool) X(OrmPurge) X(DoctrineMigrate) X(FoundryReset) \
+    X(Connection) X(EloquentModel) X(EloquentBuilder) \
     X(LazyLoad) X(Factory) X(FactoryItem) X(LaravelHash) X(Bcrypt) X(Argon) \
     X(PasswordHash) X(PasswordVerify) X(FactoryBcrypt) X(FactoryArgon) X(FactoryHash) X(MockCreate) \
     X(MockExpect) X(MockVerify) X(MockCheck) X(ProphecyCreate) X(ProphecyExpect) X(ProphecyVerify) \
@@ -95,11 +96,19 @@ struct case_frame {
     ns start, self;  /* self: exclusive time, kept for PDO frames. */
 };
 
+/* The bounded tables a case can overflow. Counts that depend on a full table
+ * are lower bounds; the others stay exact. */
+enum clip {
+    CLIP_SQL = 1,      /* MAX_SQL_TEMPLATES distinct statements */
+    CLIP_SCANS = 2,    /* MAX_SCANS change-set scans, or entity handles from MAX_HANDLES */
+    CLIP_FACTORIES = 4 /* MAX_FACTORIES factory classes, or a class name over 255 bytes */
+};
+
 /* The TestCase::run invocation being timed. */
 struct test_case {
     int running;
     const char *invalid; /* Reason for excluding this case, never the suite. */
-    int clipped;         /* A bounded table overflowed: some counts are lower bounds. */
+    unsigned clipped;    /* enum clip bits of the tables that overflowed. */
     unsigned depth;
     struct case_frame stack[MAX_DEPTH];
     struct accounts time;
@@ -108,11 +117,17 @@ struct test_case {
 };
 
 /* Where a call came from: the nearest application caller (file:line) and the
- * Composer packages it went through to get there, innermost first. Fixed once
- * the application caller is known; until then, the last vendor-only call's. */
+ * Composer packages it went through to get there, innermost first. */
 struct site {
     char where[SITE_SIZE];
     char packages[PACKAGES_SIZE];
+};
+
+/* The site of the slowest call of a kind (see slowest_site); a call that reaches
+ * application code wins over any call made entirely inside vendor code. */
+struct slowest {
+    ns elapsed;
+    struct site site;
 };
 
 /* Repeated SELECTs within one scope: the body, or one HTTP request. pdo is
@@ -178,12 +193,12 @@ struct evidence {
     } sleep;
     struct {
         unsigned commands;
-        struct site site;
+        struct slowest site;
     } process;
     struct {
         unsigned ddl, truncates, stalls;
         ns reset_pdo, reset_body, max_op, stalled;
-        struct site reset_site, stall_site;
+        struct slowest reset_site, stall_site;
     } sql;
     struct {
         unsigned ops, flushes, builds, loads;
@@ -233,8 +248,10 @@ struct outside {
 extern struct test_case probe_case;
 extern struct outside probe_outside;
 
-/* Laravel's database resets: they own the statements and commands they run. */
-#define RESET_GROUPS(X) X(RefreshDatabase) X(DatabaseMigrations) X(DatabaseTruncation) X(MigrateFresh) X(Migrate) X(Rollback)
+/* Database resets of Laravel, Doctrine and Foundry: they own the statements and commands they run. */
+#define RESET_GROUPS(X)                                                                                          \
+    X(RefreshDatabase) X(DatabaseMigrations) X(DatabaseTruncation) X(MigrateFresh) X(Migrate) X(Rollback)        \
+    X(SchemaTool) X(OrmPurge) X(DoctrineMigrate) X(FoundryReset)
 #define RESET_CASE(name) case name:
 #define RESET_ACTIVE(name) || probe_case.time.active[name]
 

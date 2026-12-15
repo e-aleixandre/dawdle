@@ -26,6 +26,12 @@ const REPEATED_READS = 5;
 /** Shortest library sleep that can count as retry back-off, mirrored by RETRY_SLEEP_NS. */
 const RETRY_SLEEP_NS = 1_000_000;
 
+/** Bounded tables a case can overflow, mirrored by enum clip, and their names in clipped_limits. */
+const CLIP_SQL = 1;
+const CLIP_SCANS = 2;
+const CLIP_FACTORIES = 4;
+const CLIP_LIMITS = [CLIP_SQL => 'sql_templates', CLIP_SCANS => 'managed_scans', CLIP_FACTORIES => 'factory_classes'];
+
 /** Boundary layers whose calls are located by their caller site. */
 const BOUNDARIES = [
     'outbound_http' => ['OutboundHttp'], 'redis' => ['Redis'], 'crypto_kdf' => ['CryptoKdf'],
@@ -44,7 +50,8 @@ const LAYERS = [
     'hasher' => ['Hasher', 'LaravelHash', 'Bcrypt', 'Argon', 'PasswordHash', 'PasswordVerify', 'FactoryBcrypt', 'FactoryArgon', 'FactoryHash'],
     'twig' => ['Twig'], 'framework' => ['Serializer', 'Validator', 'Messenger'],
     'laravel_app' => ['AppRefresh', 'AppBootstrap', 'AppBoot', 'ConfigReload', 'RouteReload'],
-    'database_reset' => ['LazyRefresh', 'RefreshDatabase', 'DatabaseMigrations', 'DatabaseTruncation', 'DatabaseTransactions', 'MigrateFresh', 'Migrate', 'Rollback', 'SchemaLoad'],
+    'database_reset' => ['LazyRefresh', 'RefreshDatabase', 'DatabaseMigrations', 'DatabaseTruncation', 'DatabaseTransactions', 'MigrateFresh', 'Migrate', 'Rollback', 'SchemaLoad',
+        'SchemaTool', 'OrmPurge', 'DoctrineMigrate', 'FoundryReset'],
     'eloquent' => ['EloquentModel', 'EloquentBuilder', 'LazyLoad'], 'connection' => ['Connection', 'QueryEvent'],
     'factory' => ['Factory', 'FactoryItem'], 'faker' => ['Faker'],
     'mockery' => ['MockCreate', 'MockExpect', 'MockVerify', 'MockCheck'], 'prophecy' => ['ProphecyCreate', 'ProphecyExpect', 'ProphecyVerify'],
@@ -261,6 +268,14 @@ function timedSqlCalls(int $operations, array $events): int
     return $operations + ($events['Prepare']['calls'] ?? 0) + ($events['Transaction']['calls'] ?? 0);
 }
 
+/** Whether a case's counts that depend on one bounded table are lower bounds.
+ * @param array<string, mixed> $m Metrics of one case.
+ */
+function clipped(array $m, int $limit): bool
+{
+    return isset($m['clipped_limits'][CLIP_LIMITS[$limit]]);
+}
+
 /**
  * @param array<string, mixed> $case
  * @param array<string, array{calls:int, exclusive:int, inclusive:int}> $groups
@@ -275,11 +290,17 @@ function metrics(array $case, array $groups, array $scans, array $context): arra
         throw new \RuntimeException('Unbalanced timing');
     }
     $visits = array_sum(array_column($scans, 'visits'));
-    $clipped = (bool) $case['clipped'];
-    if (!$clipped && ($visits !== ($groups['Managed']['calls'] ?? 0) || array_sum(array_column($scans, 'ns')) !== $layers['managed'] + $layers['scan_other'])) {
+    $limits = [];
+    foreach (CLIP_LIMITS as $bit => $limit) {
+        if ($case['clipped'] & $bit) {
+            $limits[$limit] = 1;
+        }
+    }
+    $scansClipped = isset($limits[CLIP_LIMITS[CLIP_SCANS]]);
+    if (!$scansClipped && ($visits !== ($groups['Managed']['calls'] ?? 0) || array_sum(array_column($scans, 'ns')) !== $layers['managed'] + $layers['scan_other'])) {
         throw new \RuntimeException('Unbalanced scan measurements; rebuild the native module.');
     }
-    $growth = $clipped ? 0 : growthTime($scans);
+    $growth = $scansClipped ? 0 : growthTime($scans);
     $events = eventTimes($groups);
     if ($context['selectPeak'] > $context['factoryPeak'] || $context['factoryPeak'] > $case['peak'] || $context['factoryPdo'] > $layers['pdo']) {
         throw new \RuntimeException('Unbalanced factory measurements');
@@ -323,8 +344,8 @@ function metrics(array $case, array $groups, array $scans, array $context): arra
         'factory_sql_ops' => (int) $context['factoryOps'], 'factory_peak_template_count' => (int) $context['factoryPeak'],
         'factory_peak_select_count' => (int) $context['selectPeak'], 'factory_pdo_ns' => (int) $context['factoryPdo'],
         'factory_hash_ns' => ($groups['FactoryBcrypt']['exclusive'] ?? 0) + ($groups['FactoryArgon']['exclusive'] ?? 0) + ($groups['FactoryHash']['exclusive'] ?? 0),
-        'clipped_tests' => (int) $clipped,
-    ];
+        'clipped_tests' => (int) ($limits !== []),
+    ] + ($limits !== [] ? ['clipped_limits' => $limits] : []);
 }
 
 /** Adds metrics $m into $target: sums, except peaks which take the maximum.
@@ -374,14 +395,14 @@ function diagnostics(array &$m, array &$leads, ?array $factory, array $classes):
             || $factory['cascade_scan_ns'] > min($factory['cascade_ns'], $m['layers_ns']['managed'] + $m['layers_ns']['scan_other'])) {
             throw new \RuntimeException('Unbalanced factory profile');
         }
-        if ($nested && !$m['clipped_tests'] && ($top !== array_sum(array_column($classes, 'top_level'))
+        if ($nested && !clipped($m, CLIP_FACTORIES) && ($top !== array_sum(array_column($classes, 'top_level'))
             || $nested !== array_sum(array_column($classes, 'nested')))) {
             throw new \RuntimeException('Unbalanced factory classes');
         }
         $counts = ['top_level' => $top, 'nested' => $nested, 'calls' => $top + $nested];
         $m['factory_profile'] = $counts + $factory;
-        // Two hidden calls: a chain of at least three, or repeated children.
-        if ($nested >= 2) {
+        // Two hidden calls: a chain of at least three, or repeated children. A clipped class table cannot name the root.
+        if ($nested >= 2 && !clipped($m, CLIP_FACTORIES)) {
             $roots = array_filter($classes, static fn(array $c): bool => $c['top_level'] > 0);
             uasort($roots, static fn(array $a, array $b): int => $b['inclusive_ns'] <=> $a['inclusive_ns']);
             $leads['factory_cascade'] = ['factory' => (string) (array_key_first($roots) ?? '<unknown>')] + $counts
@@ -389,9 +410,9 @@ function diagnostics(array &$m, array &$leads, ?array $factory, array $classes):
                     'by_class' => $classes];
         }
     }
-    if ($m['clipped_tests']) {
-        // Infrastructure timings are independent of ORM and factory counter limits.
-        $leads = array_intersect_key($leads, BOUNDARIES);
+    if (clipped($m, CLIP_SQL)) {
+        // Statements past the template table are not counted: a scoped read count is only a lower bound.
+        unset($leads['request_reads'], $leads['body_reads']);
     }
 }
 
@@ -496,7 +517,7 @@ function readTrace($fp, ?bool &$complete = null, bool $allowEmpty = false, ?Fixt
                     }
                     break;
                 case 'T':
-                    if ($case === null && $n === 12 && in_array($row[1], ['0', '1'], true)) {
+                    if ($case === null && $n === 12 && preg_match('/^[0-7]$/D', $row[1])) {
                         [$wall, $clipped, $sql, $duplicate, $peak, $setup, $http] = ints(array_slice($row, 0, 7));
                         [$file, $class, $method] = array_slice($row, 7, 3);
                         $sleepSite = location($row[10], $row[11]);
@@ -656,7 +677,7 @@ function readTrace($fp, ?bool &$complete = null, bool $allowEmpty = false, ?Fixt
             if (isset($context['setupOps'])) {
                 $fixtures->observe($identity, $case['class'], $m, $context);
             }
-            $memory->observe($identity, $m, $leads);
+            $memory->observe($identity, $m);
             caseFindings($findings, $identity, $m, $groups, $context, $leads);
             $case = $context = null;
         }
@@ -709,6 +730,22 @@ function humanOutside(array $outside, int $cases, bool $workers): void
     }
 }
 
+/** Which limits clipped, and what that leaves out, since each table feeds its own findings.
+ * @param array<string, mixed> $totals
+ */
+function humanClipped(array $totals): void
+{
+    $excluded = ['sql_templates' => ['scoped and factory repeated reads', 'over 4,096 distinct SQL statements'],
+        'managed_scans' => ['managed-set growth and heavy identity maps', 'over 32,768 Doctrine scans or 262,144 object handles'],
+        'factory_classes' => ['factory cascades', 'over 64 factory classes or a class name over 255 bytes']];
+    $limits = [];
+    foreach ($totals['clipped_limits'] ?? [] as $limit => $cases) {
+        [$findings, $table] = $excluded[$limit] ?? ['some findings', $limit];
+        $limits[] = sprintf('%s (%s, %d case(s))', $findings, $table, $cases);
+    }
+    printf("WARNING: counters clipped for %d case(s)%s.\n", $totals['clipped_tests'], $limits ? '; left out there: ' . implode('; ', $limits) : '');
+}
+
 /** @param array<string, mixed> $doc */
 function human(array $doc): void
 {
@@ -752,7 +789,7 @@ function human(array $doc): void
         printf("  %-18s %8.3f s %5.1f%%\n", $k, $v / 1e9, 100 * $v / max(1, $time));
     }
     if ($a['clipped_tests']) {
-        printf("WARNING: counters clipped for %d case(s); growth, scoped reads, lazy loading, factory cascades and suite patterns are excluded there.\n", $a['clipped_tests']);
+        humanClipped($a);
     }
     if (isset($doc['outside'])) {
         humanOutside($doc['outside'], $time, isset($doc['workers']));

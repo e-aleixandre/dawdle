@@ -310,6 +310,9 @@ $checks = [
         ensure(count($entries) === 1 && $entries[0]['examples'][0]['retained_over'] === 'file' && $entries[0]['cases'] === 9
             && $entries[0]['examples'][0]['retained_bytes'] >= (16 << 20) && str_ends_with($entries[0]['file'], "$name.php"),
             'sub-threshold allocations accumulate across cases');
+        // Weighed by the collector's time in the eligible cases, not by their wall time.
+        $gc = $r['files'][$entries[0]['file']]['layers_ns']['gc'];
+        ensure($entries[0]['exposed_ns'] > 0 && $entries[0]['exposed_ns'] <= $gc, 'retention weighs its GC time');
     },
 
     'RuntimeTest' => static function (string $raw, string $name): void {
@@ -317,11 +320,9 @@ $checks = [
         $t = $r['totals'];
         ensure($t['gc_collected'] >= 200 && $t['gc_calls'] >= 6, 'GC collection counts');
         ensure(array_keys(examples(found($r, 'gc_thrashing'))) === ['testLowYield'], 'GC yield control');
-        $retained = examples(found($r, 'memory_retention'));
-        ensure(array_keys($retained) === ['testRetainedAfterTeardown'] && $retained['testRetainedAfterTeardown']['retained_over'] === 'case',
-            'teardown control');
-        $bytes = $retained['testRetainedAfterTeardown']['retained_bytes'];
-        ensure($bytes > (4 << 20) && $t['mem_retained_bytes'] < $bytes && $t['peak_mem_bytes'] > $bytes, 'memory boundaries');
+        // The next case releases the block one case retained: the file keeps nothing.
+        ensure(!found($r, 'memory_retention') && $t['mem_retained_bytes'] < (4 << 20) && $t['peak_mem_bytes'] > (5 << 20),
+            'a later release cancels retention');
         $sleep = examples(found($r, 'sleep'));
         ensure($sleep['testFixedDelay']['finding']['pattern'] === 'fixed' && $sleep['testFixedDelay']['max_sleep_ns'] > 0, 'fixed delay');
         ensure($sleep['testPollDatabase']['finding']['pattern'] === 'polling' && $sleep['testPollDatabase']['calls'] === 2, 'SQL polling');
@@ -440,7 +441,14 @@ $checks = [
 
     // Sleeps and lazy loads at their costliest line; SQL past the DBAL middleware that carried it.
     'CallSiteTest' => static function (string $raw, string $name): void {
-        $r = validate($name, $raw, 3);
+        $r = validate($name, $raw, 4);
+        // Boundaries and processes name their slowest call, not the first one.
+        $located = static fn(string $layer): array => array_values(array_filter(found($r, 'hotspot', $layer),
+            static fn(array $f): bool => !isset($f['top_files'])));
+        $kdf = $located('crypto_kdf');
+        ensure(count($kdf) === 1 && $kdf[0]['site'] === markedSite($name, 'kdf') && $kdf[0]['calls'] === 3, 'slowest boundary call');
+        $process = $located('process');
+        ensure(count($process) === 1 && $process[0]['site'] === markedSite($name, 'process'), 'slowest process wait');
         $sleep = found($r, 'sleep');
         ensure(count($sleep) === 1 && $sleep[0]['site'] === markedSite($name, 'sleep') && $sleep[0]['calls'] === 31, 'costliest sleep line');
         $lazy = found($r, 'lazy_loading');
@@ -623,7 +631,19 @@ $checks = [
         ensure($x['scans'] === 6 && $x['peak_visits'] === 1000 && $x['revisit_pct'] == 100, 'Doctrine plateau');
         ensure(!found($r, 'growing_managed_set'), 'plateau is not growth');
         $world = found($r, 'repeated_fixture_world')[0]['examples'][0];
-        ensure($world['shared_cases'] >= 3 && $world['setup_flushes'] === 1 && $world['setup_sql_ops'] === 1001, 'Doctrine fixture work');
+        // The schema SchemaTool creates in setUp is the reset's own work, not the fixture's.
+        ensure($world['shared_cases'] >= 3 && $world['setup_flushes'] === 1 && $world['setup_sql_ops'] === 1000, 'Doctrine fixture work');
+        ensure(!found($r, 'destructive_db_reset') && $r['totals']['layers_ns']['database_reset'] > 0, 'SchemaTool is a reset');
+    },
+
+    'DoctrineResetTest' => static function (string $raw, string $name): void {
+        $r = validate($name, $raw, 5);
+        $t = $r['totals'];
+        exact($t, ['SchemaTool' => 6, 'OrmPurge' => 1, 'DoctrineMigrate' => 2, 'FoundryReset' => 1], $name);
+        ensure($t['layers_ns']['database_reset'] > 0 && $t['ddl_ops'] === 1 && $t['truncate_ops'] === 0, "$name: resets own their DDL");
+        $ddl = found($r, 'destructive_db_reset');
+        ensure(count($ddl) === 1 && array_keys(examples($ddl)) === ['testManualDdl'], "$name: only hand-written DDL is manual");
+        ensure(in_array('foundry', $r['frameworks'], true) && in_array('doctrine', $r['frameworks'], true), "$name: frameworks");
     },
 
     'RepeatedReadTimeTest' => static function (string $raw, string $name): void {
@@ -697,6 +717,7 @@ $checks = [
         $t = $r['totals'];
         ensure($t['sql_template_calls'] === 24097 && $t['sql_ops'] === 24097 && $t['sql_repeats'] === 1, "$name: statement counts");
         ensure(!found($r, 'repeated_reads'), "$name: clipped counters make no scoped reads");
+        ensure($t['clipped_limits'] === ['sql_templates' => 1], "$name: only the SQL template table clipped");
     },
     // Only Composer names are packages: vendor/bin/.tool is not one, and vendor/acme/sleeper is.
     'VendorPathTest' => static function (string $raw, string $name): void {

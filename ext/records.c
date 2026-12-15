@@ -39,7 +39,7 @@ static void measurement_rows(void)
     trace_number((uint64_t)ev->sleep.max);
     trace_number(ev->sleep.sql_between);
     trace_number(ev->process.commands);
-    site_fields(&ev->process.site);
+    site_fields(&ev->process.site.site);
     trace_end_line();
     if (ev->setup.ops || ev->setup.flushes || ev->setup.builds || ev->setup.loads) {
         trace_tag('A');
@@ -60,8 +60,8 @@ static void measurement_rows(void)
         trace_number(ev->sql.truncates);
         trace_number((uint64_t)ev->sql.reset_pdo);
         trace_number((uint64_t)ev->sql.reset_body);
-        site_fields(&ev->sql.stall_site);
-        site_fields(&ev->sql.reset_site);
+        site_fields(&ev->sql.stall_site.site);
+        site_fields(&ev->sql.reset_site.site);
         trace_end_line();
     }
 }
@@ -88,7 +88,7 @@ static void profile_rows(void)
     trace_number((uint64_t)ev->factory.cascade_scan);
     trace_end_line();
     /* Per-class rows only explain a cascade, and only when complete. */
-    for (unsigned i = 0; !probe_case.clipped && ev->factory.nested && i < ev->factory.classes; ++i) {
+    for (unsigned i = 0; !(probe_case.clipped & CLIP_FACTORIES) && ev->factory.nested && i < ev->factory.classes; ++i) {
         const struct factory_class *c = &probe_factories[i];
         trace_tag('C');
         trace_text(c->ce ? ZSTR_VAL(c->ce->name) : "<anonymous>");
@@ -108,7 +108,7 @@ static void group_row(int g, const struct accounts *a)
     trace_number((uint64_t)a->inclusive[g]);
 }
 
-/* Boundary groups carry their first caller, nested sleep and own evidence. */
+/* Boundary groups carry their slowest call's caller, nested sleep and own evidence. */
 static void boundary_fields(int g)
 {
     const struct evidence *ev = &probe_evidence;

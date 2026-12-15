@@ -15,7 +15,7 @@ struct sql_table probe_sql;
 struct scans probe_scans;
 struct factory_class probe_factories[MAX_FACTORIES];
 /* Cleared on a boundary's first call in each case, not when the case begins. */
-static struct site boundary_sites[BOUNDARIES];
+static struct slowest boundary_sites[BOUNDARIES];
 
 /* Sleeps and outermost lazy loads add up by application caller, so a case
  * names the line that took its time, not its first call. Callers past the
@@ -204,10 +204,28 @@ void first_site(zend_execute_data *e, struct site *site)
         locate(e, site, 0);
 }
 
-static void first_sql_site(zend_execute_data *e, struct site *site)
+/* A later call takes the site only when it took twice as long, and at least a
+ * millisecond more: calls of similar cost keep one site in every case instead
+ * of the one that timing noise made slowest, so their cases stay one finding. */
+#define SLOWER 2
+#define SLOWER_BY_NS 1000000
+
+/* Called as a call ends, while its callers are still on the stack. Only a call
+ * that could take the place walks them: a much slower one, or any while no
+ * call has reached application code yet. */
+static void slowest_site(zend_execute_data *e, struct slowest *s, ns elapsed, int skip_transport)
 {
-    if (!site->where[0])
-        locate(e, site, 1);
+    int app = s->site.where[0] != 0;
+    int slower = elapsed >= SLOWER * s->elapsed && elapsed >= s->elapsed + SLOWER_BY_NS;
+    if (app && !slower)
+        return;
+    struct site found;
+    locate(e, &found, skip_transport);
+    int found_app = found.where[0] != 0;
+    if (found_app > app || (found_app == app && (slower || !s->elapsed))) {
+        s->elapsed = elapsed;
+        s->site = found;
+    }
 }
 
 /* The row of a call's application caller, located on its first call; -1 when the table is full. */
@@ -329,7 +347,7 @@ static int template_slot(uint64_t hash, int insert)
         if (!insert)
             return -1;
         if (t->distinct == MAX_SQL_TEMPLATES) {
-            probe_case.clipped = 1;
+            probe_case.clipped |= CLIP_SQL;
             return -1;
         }
         ++t->distinct;
@@ -390,7 +408,7 @@ static inline int keyword(const char *q, const char *word)
 }
 
 /* Schema work issued by hand, outside a framework reset. */
-static int manual_reset(zend_execute_data *e, const char *q)
+static int manual_reset(const char *q)
 {
     struct evidence *ev = &probe_evidence;
     if (resetting() || ACTIVE(LazyRefresh))
@@ -401,7 +419,6 @@ static int manual_reset(zend_execute_data *e, const char *q)
         ev->sql.ddl++;
     else
         return 0;
-    first_sql_site(e, &ev->sql.reset_site);
     return 1;
 }
 
@@ -426,7 +443,7 @@ static int sql_begin(int g, zend_execute_data *e, struct case_frame *f)
         f->slot = statement_slot(z);
     if (g == Prepare)
         return g;
-    f->destructive = manual_reset(e, q);
+    f->destructive = manual_reset(q);
     if (factory_work())
         probe_evidence.factory.ops++;
     else {
@@ -447,6 +464,7 @@ static void sql_end(const struct case_frame *f, zend_execute_data *e)
         ev->sql.reset_pdo += op;
         if (ACTIVE(Body))
             ev->sql.reset_body += op;
+        slowest_site(e, &ev->sql.reset_site, op, 1);
         return;
     }
     if (resetting())
@@ -456,7 +474,7 @@ static void sql_end(const struct case_frame *f, zend_execute_data *e)
     if (op >= STALL_NS) {
         ev->sql.stalls++;
         ev->sql.stalled += op;
-        first_sql_site(e, &ev->sql.stall_site);
+        slowest_site(e, &ev->sql.stall_site, op, 1);
     }
 }
 
@@ -515,7 +533,7 @@ static int factory_begin(int g, zend_execute_data *e)
         ++i;
     if (i == ev->factory.classes) {
         if (i == MAX_FACTORIES || (ce && ZSTR_LEN(ce->name) > 255)) {
-            probe_case.clipped = 1;
+            probe_case.clipped |= CLIP_FACTORIES;
             return MAX_FACTORIES;
         }
         probe_factories[i] = (struct factory_class){.ce = ce};
@@ -614,14 +632,12 @@ int evidence_boot_work(zend_execute_data *e)
     return 0;
 }
 
-/* The outermost call of a boundary, before it is counted. */
+/* The outermost call of a boundary, before it is counted. Its site is located when it ends. */
 void evidence_boundary(int g, zend_execute_data *e)
 {
     struct evidence *ev = &probe_evidence;
-    struct site *site = &boundary_sites[g - FIRST_BOUNDARY];
     if (!probe_case.time.calls[g])
-        *site = (struct site){0};
-    first_site(e, site);
+        boundary_sites[g - FIRST_BOUNDARY] = (struct slowest){0};
     if (g == Redis)
         ev->redis_sweeps += redis_sweep(e);
     if (g == OutboundHttp) {
@@ -636,7 +652,7 @@ void evidence_boundary(int g, zend_execute_data *e)
 
 const struct site *evidence_boundary_site(int g)
 {
-    return &boundary_sites[g - FIRST_BOUNDARY];
+    return &boundary_sites[g - FIRST_BOUNDARY].site;
 }
 
 /* Sleep wrappers and locks also live in vendor code, so only an HTTP client
@@ -741,13 +757,6 @@ int evidence_enter(int g, zend_execute_data *e, struct case_frame *f)
             f->site = timed_site(&sleep_sites, e);
             sleep_begin();
             break;
-        case Spawn:
-        case Wait:
-        case Poll:
-            /* A reset's own commands are not the application's processes. */
-            if (!resetting())
-                first_site(e, &ev->process.site);
-            break;
     }
     return g;
 }
@@ -781,6 +790,11 @@ void evidence_leave(const struct case_frame *f, zend_execute_data *e, ns elapsed
     }
     if (g == Sleep)
         sleep_end(e, elapsed);
+    if (is_boundary(g) && !ACTIVE(g))
+        slowest_site(e, &boundary_sites[g - FIRST_BOUNDARY], elapsed, 0);
+    /* A reset's own commands are not the application's processes. */
+    if ((g == Spawn || g == Wait || g == Poll) && !resetting())
+        slowest_site(e, &ev->process.site, elapsed, 0);
     /* Multi-cURL waits between exec calls. Keep the existing Poll layer intact. */
     if (g == Poll && ev->http.multi && !ACTIVE(OutboundHttp) &&
         zend_string_equals_literal(e->func->common.function_name, "curl_multi_select"))
@@ -798,7 +812,7 @@ void evidence_leave(const struct case_frame *f, zend_execute_data *e, ns elapsed
     if (g == Scan && !ACTIVE(Scan)) {
         struct scans *s = &probe_scans;
         if (s->count >= MAX_SCANS)
-            probe_case.clipped = 1;
+            probe_case.clipped |= CLIP_SCANS;
         else {
             s->runs[s->count].visits = s->visits;
             s->runs[s->count].repeated = s->repeated;
@@ -826,9 +840,9 @@ int evidence_scan_visit(zend_execute_data *e)
             s->seen[h].epoch = s->epoch;
             s->seen[h].address = (uintptr_t)o;
         } else
-            probe_case.clipped = 1;
+            probe_case.clipped |= CLIP_SCANS;
     } else
-        probe_case.clipped = 1;
+        probe_case.clipped |= CLIP_SCANS;
     return Managed;
 }
 

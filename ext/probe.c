@@ -199,8 +199,9 @@ static void end_case(ns t)
     outside_resume(now());
 }
 
-/* The statements and commands a Laravel reset runs are the reset's own work:
- * charge them to the innermost reset, not to the application's SQL or processes. */
+/* The statements and commands a database reset runs (Laravel, Doctrine or
+ * Foundry) are the reset's own work: charge them to the innermost reset, not
+ * to the application's SQL or processes. */
 static int owner(const struct test_case *c, int g)
 {
     if (!(is_pdo(g) || g == Spawn || g == Wait || g == Poll) || !resetting())
@@ -310,7 +311,8 @@ void probe_run(zend_execute_data *e)
 }
 
 /* Observe the actual handoff, not configuration flags: XML, attributes and
- * CLI options all reach this point. Only the child executes the test. */
+ * CLI options all reach this point. Only the child executes the test. A parent
+ * that hands off its first case before writing anything leaves no trace. */
 void probe_park_case(void)
 {
     struct test_case *c = &probe_case;
@@ -319,6 +321,7 @@ void probe_park_case(void)
     if (trace_workers()) {
         parked = c->stack[0].frame;
         c->depth = c->running = 0;
+        trace_discard();
     } else
         c->invalid = "process_isolation";
 }

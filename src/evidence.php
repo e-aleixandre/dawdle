@@ -89,7 +89,7 @@ function caseFindings(Findings $findings, array $identity, array $m, array $grou
             $emit('repeated_reads', ['scope' => $scope] + $where, $orm, $evidence);
         }
     }
-    if (!$m['clipped_tests'] && $m['factory_peak_select_count'] >= REPEATED_READS) {
+    if (!clipped($m, CLIP_SQL) && $m['factory_peak_select_count'] >= REPEATED_READS) {
         $emit('repeated_reads', ['scope' => 'factory'], stack('factories', $events), ['exposed_ns' => $m['factory_pdo_ns'],
             'peak_select_count' => $m['factory_peak_select_count'], 'sql_ops' => $m['factory_sql_ops']]);
     }
@@ -97,8 +97,7 @@ function caseFindings(Findings $findings, array $identity, array $m, array $grou
         ['exposed_ns' => $m['growth_ns'], 'scans' => $m['scans'], 'visits' => $m['visits']]);
     $frameworks = ['lazy_loading' => isset($events['LazyLoad']) ? 'laravel' : 'doctrine', 'factory_cascade' => stack('factories', $events),
         'slow_sql' => 'generic', 'destructive_db_reset' => stack('reset', $events), 'profiler_in_test' => 'generic',
-        'heavy_identity_map' => 'doctrine', 'kernel_reboot_churn' => $app, 'over_booted_test' => $app,
-        'memory_retention' => 'generic'];
+        'heavy_identity_map' => 'doctrine', 'kernel_reboot_churn' => $app, 'over_booted_test' => $app];
     foreach (array_intersect_key($leads, $frameworks) as $kind => $lead) {
         [$where, $evidence] = located($lead);
         if ($kind === 'heavy_identity_map') {

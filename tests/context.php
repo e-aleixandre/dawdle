@@ -50,9 +50,23 @@ try {
         || $above(analyze($f, 0.000501)) !== []) {
         throw new RuntimeException('Scoped leads must respect min_ms and missing sites');
     }
-    file_put_contents($f, str_replace("1000\t0", "1000\t1", $trace));
-    if ($above(analyze($f, 0.0)) !== []) {
-        throw new RuntimeException('Clipped case produced scoped leads');
+    // Each bounded table only silences the findings that depend on it.
+    foreach ([1 => ['lazy_loading', 'factory_cascade'], 2 => $diagnosed, 4 => ['repeated_reads', 'lazy_loading'],
+        7 => ['lazy_loading']] as $bits => $kept) {
+        file_put_contents($f, str_replace("1000\t0", "1000\t$bits", $trace));
+        $r = analyze($f, 0.0);
+        $kinds = $above($r);
+        sort($kinds);
+        sort($kept);
+        if ($kinds !== $kept || $r['totals']['clipped_tests'] !== 1 || count($r['totals']['clipped_limits']) !== substr_count(decbin($bits), '1')) {
+            throw new RuntimeException("Clipped tables $bits silenced unrelated findings");
+        }
+    }
+    file_put_contents($f, str_replace("1000\t0", "1000\t8", $trace));
+    try {
+        analyze($f);
+        throw new LogicException('Unknown clipped table accepted');
+    } catch (RuntimeException) {
     }
     foreach ([$read . $read, "R\tsetup\t6\t6\t500\t\t\n", "R\tbody\t7\t6\t500\t\t\n", "R\tbody\t6\t6\t501\t\t\n",
         "R\tbody\t6\t6\t500\t\n", "L\t500\t\n",

@@ -20,6 +20,15 @@ const FINDING_EXAMPLES = 3;
 /** Identical SELECTs in one scope that are reported whatever their time: N+1 queries are cheap on a local database. */
 const REPEATED_READ_COUNT = 10;
 
+/** Findings that a count or a size qualifies on its own: they are reported whatever their time.
+ * @param array<string, mixed> $g
+ */
+function counted(array $g): bool
+{
+    return ($g['kind'] === 'repeated_reads' && ($g['peak_select_count'] ?? 0) >= REPEATED_READ_COUNT)
+        || $g['kind'] === 'memory_retention';
+}
+
 /** A layer is a hotspot from this share of case time, unless findings already explain half of it. */
 const HOTSPOT_SHARE = .10;
 
@@ -89,8 +98,7 @@ final class Findings
     {
         $found = [];
         foreach ($this->groups as $g) {
-            $counted = $g['kind'] === 'repeated_reads' && ($g['peak_select_count'] ?? 0) >= REPEATED_READ_COUNT;
-            if ($g['exposed_ns'] > 0 && ($g['exposed_ns'] >= $minNs || $counted)) {
+            if ($g['exposed_ns'] > 0 && ($g['exposed_ns'] >= $minNs || counted($g))) {
                 $g['files'] = count($g['file_set']) + $g['other_files'];
                 unset($g['file_set'], $g['other_files']);
                 $found[] = $g;

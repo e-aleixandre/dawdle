@@ -261,6 +261,15 @@ static const struct rule methods[] = {
     {"PDOStatement", "execute", 0, Execute},
     {"PDOStatement", "fetch", NAME_PREFIX, Fetch},
 
+    /* Doctrine resets: they own the statements they run. */
+    {"Doctrine\\ORM\\Tools\\SchemaTool", "createSchema", 0, SchemaTool},
+    {"Doctrine\\ORM\\Tools\\SchemaTool", "dropSchema", 0, SchemaTool},
+    {"Doctrine\\ORM\\Tools\\SchemaTool", "dropDatabase", 0, SchemaTool},
+    {"Doctrine\\ORM\\Tools\\SchemaTool", "updateSchema", 0, SchemaTool},
+    {"Doctrine\\Common\\DataFixtures\\Purger\\ORMPurger", "purge", 0, OrmPurge},
+    {"Doctrine\\Migrations\\DbalMigrator", "migrate", 0, DoctrineMigrate},
+    {"Doctrine\\Migrations\\Metadata\\Storage\\TableMetadataStorage", "ensureInitialized", 0, DoctrineMigrate},
+
     /* Doctrine. initialize() is also called for already hydrated JOIN FETCH results. */
     {"Doctrine\\ORM\\PersistentCollection", "doInitialize", 0, DoctrineLazyLoad},
     {"Doctrine\\ORM\\Persisters\\Entity\\BasicEntityPersister", "loadById", 0, PROXY_LOAD},
@@ -299,23 +308,18 @@ static const struct rule methods[] = {
     {"Fidry\\AliceDataFixtures\\", NULL, SCOPE_PREFIX, Alice},
     {"Nelmio\\Alice\\", NULL, SCOPE_PREFIX, Alice},
     {"Hautelook\\AliceBundle\\", NULL, SCOPE_PREFIX, Alice},
+    /* Foundry 2's resetters, behind both its ResetDatabase trait and attribute; global stories are fixtures. */
+    {"Zenstruck\\Foundry\\ORM\\ResetDatabase\\", "resetBefore", SCOPE_PREFIX | NAME_PREFIX, FoundryReset},
+    {"Zenstruck\\Foundry\\Mongo\\MongoSchemaResetter", "resetBefore", NAME_PREFIX, FoundryReset},
     {"Zenstruck\\Foundry\\", "create", SCOPE_PREFIX, Foundry},
     {"Zenstruck\\Foundry\\", "createOne", SCOPE_PREFIX, Foundry},
     {"Zenstruck\\Foundry\\", "createMany", SCOPE_PREFIX, Foundry},
     {"Zenstruck\\Foundry\\", "flushAfter", SCOPE_PREFIX, Foundry},
     {"Zenstruck\\Foundry\\", "save", SCOPE_PREFIX, Foundry},
+    /* Magic formatters go through format(); the Generator's own methods delegate to Faker\Core. */
     {"Faker\\Generator", "format", 0, Faker},
-    {"Faker\\Generator", "numberBetween", 0, Faker},
-    {"Faker\\Generator", "random", NAME_PREFIX, Faker},
-    {"Faker\\Generator", "mimeType", 0, Faker},
-    {"Faker\\Generator", "fileExtension", 0, Faker},
-    {"Faker\\Generator", "filePath", 0, Faker},
-    {"Faker\\Generator", "blood", NAME_PREFIX, Faker},
-    {"Faker\\Generator", "ean13", 0, Faker},
-    {"Faker\\Generator", "ean8", 0, Faker},
-    {"Faker\\Generator", "isbn10", 0, Faker},
-    {"Faker\\Generator", "isbn13", 0, Faker},
-    {"Faker\\Generator", "semver", 0, Faker},
+    {"Faker\\Provider\\", NULL, SCOPE_PREFIX | NOT_MAGIC, Faker},
+    {"Faker\\Core\\", NULL, SCOPE_PREFIX | NOT_MAGIC, Faker},
 
     /* Mocks */
     {"Mockery\\Container", "mock", 0, MockCreate},

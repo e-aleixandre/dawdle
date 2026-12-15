@@ -18,8 +18,10 @@ int trace_off(void);
 int trace_writing(void);
 /* The trace is open and belongs to this process, not to a forked copy. */
 int trace_owned(void);
-/* Create this process's trace in the pinned spool, once, on its first case. */
+/* Create this process's trace in the pinned spool on its first case. */
 void trace_open(void);
+/* Remove the trace while it holds only its header; a later case creates it again. */
+void trace_discard(void);
 void trace_close(void);
 
 /* Records are lines of tab-separated fields; control bytes become '?'. */

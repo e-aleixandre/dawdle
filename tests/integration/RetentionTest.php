@@ -21,6 +21,12 @@ final class RetentionTest extends TestCase
         self::assertNotEmpty(self::$cache[$key]);
     }
 
+    /** Suites often collect cycles between tests: the collector's time is what the retained memory costs here. */
+    protected function tearDown(): void
+    {
+        gc_collect_cycles();
+    }
+
     public static function cases(): iterable
     {
         foreach (range(1, 10) as $key) {
