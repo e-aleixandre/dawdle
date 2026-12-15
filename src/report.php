@@ -543,9 +543,10 @@ function ranked(array $entries, string $by, int $limit = MAX_LISTED): array
  * @param resource $fp The reader owns this stream and closes it on every exit.
  * @param-out bool $complete Whether the process reached its footer without stopping inside a case.
  * @param FixtureSeries|null $fixtures A series shared across processes; the caller finishes it.
+ * @param DatasetSeries|null $datasets Likewise, for the rows of parametrized tests.
  * @return array<string, mixed> Totals, files and case lists, with findings still unranked.
  */
-function readTrace($fp, ?bool &$complete = null, bool $allowEmpty = false, ?FixtureSeries $fixtures = null): array
+function readTrace($fp, ?bool &$complete = null, bool $allowEmpty = false, ?FixtureSeries $fixtures = null, ?DatasetSeries $datasets = null): array
 {
     $files = $total = $groups = $scans = $slowest = $excluded = $leads = $hooks = [];
     $findings = new Findings();
@@ -555,6 +556,7 @@ function readTrace($fp, ?bool &$complete = null, bool $allowEmpty = false, ?Fixt
     $memory = new MemorySeries();
     $shared = $fixtures !== null;
     $fixtures ??= new FixtureSeries();
+    $datasets ??= new DatasetSeries();
     $done = false;
     $index = $invalid = 0;
     $layerOf = eventLayers();
@@ -754,6 +756,7 @@ function readTrace($fp, ?bool &$complete = null, bool $allowEmpty = false, ?Fixt
                 $fixtures->observe($identity, $case['class'], $m, $context);
             }
             $memory->observe($identity, $m);
+            $datasets->observe($identity, $m);
             caseFindings($findings, $identity, $m, $groups, $context, $leads);
             $case = $context = null;
         }
@@ -777,6 +780,7 @@ function readTrace($fp, ?bool &$complete = null, bool $allowEmpty = false, ?Fixt
     $memory->finish($findings);
     if (!$shared) {
         $fixtures->finish($findings);
+        $datasets->finish($findings);
     }
     return ['totals' => $total, 'files' => $files, 'slowest' => ranked($slowest, 'wall_ns'), 'excluded' => $excluded,
         'findings' => $findings] + ($outside !== null ? ['outside' => $outside] : []);

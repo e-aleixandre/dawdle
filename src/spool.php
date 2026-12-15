@@ -19,7 +19,7 @@ function createSpool(string $dir): array
  * @param-out bool $complete Whether the process finished its run.
  * @return array<string, mixed>
  */
-function processReport(string $path, ?FixtureSeries $fixtures, ?bool &$complete): array
+function processReport(string $path, ?FixtureSeries $fixtures, ?DatasetSeries $datasets, ?bool &$complete): array
 {
     if (is_link($path) || !is_file($path) || !($fp = @fopen($path, 'rb'))) {
         throw new RuntimeException('Unreadable trace.');
@@ -36,7 +36,7 @@ function processReport(string $path, ?FixtureSeries $fixtures, ?bool &$complete)
     }
     // A PHPUnit isolation parent may hand off every case.
     $complete = false;
-    return readTrace($fp, $complete, allowEmpty: true, fixtures: $fixtures);
+    return readTrace($fp, $complete, allowEmpty: true, fixtures: $fixtures, datasets: $datasets);
 }
 
 /**
@@ -62,12 +62,14 @@ function readSpool(string $dir, float $minMs, bool $serial, ?string $project = n
     $aggregate = new Aggregate();
     // With one process per isolated case, a fixture can only repeat across traces.
     $fixtures = new FixtureSeries();
+    $datasets = new DatasetSeries();
     $workers = $incomplete = 0;
     foreach ($names as $name) {
         $complete = false;
         try {
             $fixtures->beginProcess($aggregate->observedCases());
-            $report = processReport("$dir/$name", $single ? null : $fixtures, $complete);
+            $datasets->beginProcess($aggregate->observedCases());
+            $report = processReport("$dir/$name", $single ? null : $fixtures, $single ? null : $datasets, $complete);
         } catch (RuntimeException $e) {
             throw new RuntimeException("Invalid trace ($name): " . $e->getMessage(), previous: $e);
         }
@@ -86,6 +88,7 @@ function readSpool(string $dir, float $minMs, bool $serial, ?string $project = n
     }
     if (!$single) {
         $fixtures->finish($aggregate->findings());
+        $datasets->finish($aggregate->findings());
     }
     $scope = $single ? ['scope' => 'TestCase::run in the serial runner process'] : ['workers' => $workers,
         'scope' => 'Sum of TestCase::run times across workers; runner_ns is elapsed time of the outer command'];

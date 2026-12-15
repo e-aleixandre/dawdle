@@ -54,6 +54,13 @@ try {
         'case_index' => 1, 'exposed_ns' => 40_000_000, 'by_class' => ['Post' => ['top_level' => 1, 'nested' => 0, 'calls' => 1,
             'inclusive_ns' => 60_000_000, 'nested_ns' => 0], 'User' => ['top_level' => 0, 'nested' => 2, 'calls' => 2,
             'inclusive_ns' => 40_000_000, 'nested_ns' => 40_000_000, 'annotation' => 'private_canary']]]]);
+    // The rows of one data set that two shards ran add up; the advice is written again from the sums.
+    $rows = static fn(int $cases, string $file): array => ['cases' => $cases, 'wall_ns' => $cases * 10_000_000, 'body_sql_ops' => 0, 'body_requests' => 0]
+        + finding('dataset_churn', $cases * 8_000_000, ['site' => 'tests/RulesTest.php::testRules'],
+            [['file' => $file, 'method' => 'testRules', 'case_index' => 1, 'exposed_ns' => $cases * 8_000_000, 'wall_ns' => $cases * 10_000_000,
+                'body_sql_ops' => 0, 'body_requests' => 0]], 'laravel');
+    $a['findings'][] = $rows(10, 'A.php');
+    $c['findings'][] = $rows(15, 'C.php');
     // Hotspots on whole layers depend on the merged totals: recomputed, never added.
     $a['findings'][] = ['kind' => 'hotspot', 'layer' => 'sleep', 'exposed_ns' => 19_000_000_000, 'files' => 3, 'framework' => 'generic',
         'advice' => 'No specific cause found.', 'top_files' => [['file' => 'A.php', 'layer_ns' => 8_000_000_000, 'tests' => 1]]];
@@ -95,6 +102,11 @@ try {
     check($classes['Post']['examples'][0]['by_class']['User'] === ['top_level' => 0, 'nested' => 2, 'calls' => 2,
         'inclusive_ns' => 40_000_000, 'nested_ns' => 40_000_000] && $classes['Post']['examples'][0]['by_class']['Post']['nested_ns'] === 0,
         'nested_ns survives the merge');
+    $dataset = array_values(array_filter($doc['findings'], static fn(array $f): bool => $f['kind'] === 'dataset_churn'));
+    check(count($dataset) === 1 && $dataset[0]['site'] === 'tests/RulesTest.php::testRules' && $dataset[0]['cases'] === 25
+        && $dataset[0]['exposed_ns'] === 200_000_000 && $dataset[0]['wall_ns'] === 250_000_000 && $dataset[0]['body_sql_ops'] === 0
+        && $dataset[0]['framework'] === 'laravel' && str_contains($dataset[0]['advice'], 'runs 25 rows and spends 80% of their time'),
+        'the rows of a data set add up across shards');
     check(!array_filter($doc['findings'], static fn(array $f): bool => isset($f['top_files'])), 'layer hotspots recomputed');
     $o = $doc['outside'];
     check($o['wall_ns'] === 5_000_000_000 && $o['layers_ns']['process'] === 5_000_000_000 && $o['spawns'] === 2

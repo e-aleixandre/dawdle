@@ -1,5 +1,9 @@
 # Changelog
 
+## [Unreleased]
+
+- New `dataset_churn` finding: a parametrized test (PHPUnit data providers, Pest `->with()`) of 10 or more rows whose app boot, database reset, setUp and tearDown take at least 60% of their time, located as `<file>::<method>` with `wall_ns`, `body_sql_ops` and `body_requests`. Its advice moves rows that need no SQL or request to `PHPUnit\Framework\TestCase`, and otherwise checks input rules with `Validator::make()` or `ValidatorInterface` beside one functional test of the endpoint. It explains no layer, so hotspots and boot findings keep their own. Additive in `dawdle/2`: `wall_ns`, `body_sql_ops` and `body_requests` are new finding counters that `merge` sums and `diff` ignores.
+
 ## [0.4.0] - 2026-12-15
 
 - A clipped counter only silences the findings that read it. `clipped` is now a set of bounded tables, and the new `clipped_limits` (in `totals` and `files`, only when some case clipped) counts the cases that overflowed each: `sql_templates` (4,096 distinct SQL statements) leaves out scoped and factory `repeated_reads`; `managed_scans` (32,768 Doctrine scans, or object handles from 262,144) leaves out `growing_managed_set` and `heavy_identity_map`; `factory_classes` (64 classes, or a name over 255 bytes) leaves out `factory_cascade`. `lazy_loading`, `kernel_reboot_churn`, `over_booted_test`, `repeated_fixture_world` and the rest are no longer dropped for an unrelated limit. `clipped_tests` keeps its meaning, and the terminal warning names the limits.

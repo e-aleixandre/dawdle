@@ -11,7 +11,7 @@ const LOCATION = ['layer', 'pattern', 'scope', 'site', 'packages', 'file', 'fact
 
 /** Example evidence summed or maximized into the finding itself. */
 const FINDING_SUMS = ['calls', 'retry_sleep_ns', 'nested_sleep_ns', 'nested_scan_ns', 'nested_hash_ns', 'nested_reset_ns', 'stalled_ops', 'processes',
-    'ddl_ops', 'truncate_ops', 'phase_ns', 'unused_db_cases'];
+    'ddl_ops', 'truncate_ops', 'phase_ns', 'unused_db_cases', 'wall_ns', 'body_sql_ops', 'body_requests'];
 const FINDING_PEAKS = ['peak_select_count', 'max_sql_op_ns', 'max_sleep_ns', 'spawns_in_case'];
 
 /** Example cases kept per finding. */
@@ -227,6 +227,10 @@ function explained(array $found, array $layers, array $files = []): array
     foreach ($found as $f) {
         // A shared child's builds are nested factory time, which a root cascade, when the case has one, already explains.
         if ($f['kind'] === 'factory_cascade' && ($f['scope'] ?? null) === 'child') {
+            continue;
+        }
+        // Wrapper time of a method's rows is the boot, reset and hook layers' own, which their findings and hotspots already explain.
+        if ($f['kind'] === 'dataset_churn') {
             continue;
         }
         // A lifecycle hook measures the time of its own code, which is in the layer its scope names.

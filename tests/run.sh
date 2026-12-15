@@ -58,13 +58,13 @@ echo 'OK: compiler, reusable private cache, phpize, spool validation'
 integration() {
     case $1 in
         orm) tests='PrepareTest RuntimeTest RetentionTest RecoveryTest FiberTest FiberResetTest DepthTest ObservationTest AdapterTest ToolsTest KernelTest ComponentsTest DoctrineSuiteTest DoctrineDiagnosticsTest DoctrineReadsTest FoundryCascadeTest FlushCascadeTest CallSiteTest SqlFloodTest RepeatedReadTimeTest DoctrineResetTest' ;;
-        modern) tests='HookTest IsolationTest EcosystemTest LazyDatabaseTest MigrationsTest SchemaDumpTest TruncationTest LaravelSuiteTest LaravelBootTest LaravelCachedConfigTest LaravelCachedBootTest LaravelDiagnosticsTest CakeOrmTest PestFileTest LaravelReadsTest LazyFiberTest LaravelCascadeTest InfrastructureTest TransportTest VendorPathTest SideEffectsTest IsolatedFixtureTest Lifecycle SharedReset HookTable PestLifecycle SharedChild' ;;
+        modern) tests='HookTest IsolationTest EcosystemTest LazyDatabaseTest MigrationsTest SchemaDumpTest TruncationTest LaravelSuiteTest LaravelBootTest LaravelCachedConfigTest LaravelCachedBootTest LaravelDiagnosticsTest CakeOrmTest PestFileTest LaravelReadsTest LazyFiberTest LaravelCascadeTest InfrastructureTest TransportTest VendorPathTest SideEffectsTest IsolatedFixtureTest Lifecycle SharedReset HookTable PestLifecycle SharedChild DatasetChurn PestDatasetChurn' ;;
     esac
     for test in $tests; do
         runner=vendor/bin/phpunit
         directory=
         # Pest 4 requires its test directory to exist.
-        case $test in PestFileTest|PestLifecycle) runner=vendor/bin/pest directory=--test-directory=../../integration ;; esac
+        case $test in PestFileTest|PestLifecycle|PestDatasetChurn) runner=vendor/bin/pest directory=--test-directory=../../integration ;; esac
         # A directory runs several test files that share hooks.
         target=../../integration/$test.php
         if [ -d "../../integration/$test" ]; then target=../../integration/$test; fi

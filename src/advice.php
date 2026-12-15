@@ -184,6 +184,7 @@ function advice(array $f, array $events, ?string $project = null): string
         'memory_retention' => 'Memory grows across the cases of this file and is not released, while the cycle collector '
             . 'runs. Look for static caches and references that survive tearDown() before suspecting a leak.',
         'shared_lifecycle' => lifecycleAdvice($f, $events),
+        'dataset_churn' => datasetAdvice($f),
         'hotspot' => hotspotAdvice($f, $events, $project),
         default => '',
     };
@@ -224,6 +225,34 @@ function lifecycleAdvice(array $f, array $events): string
     return $mostly . $runs . ($unused
         ? sprintf('; in %d of those cases it runs SQL and the test itself then runs no SQL, request or process. %s', $unused, ucfirst($narrow))
         : ". If only some of them need what it prepares, $narrow Data the tests only read can be built once.");
+}
+
+/**
+ * A parametrized test whose rows mostly rebuild the app, reset the database or run hooks. Without
+ * SQL or requests in the rows' bodies nothing needs the framework; with them, the rows are
+ * still the same endpoint, so only a smoke test has to go through it.
+ * @param array<string, mixed> $f
+ */
+function datasetAdvice(array $f): string
+{
+    $share = $f['wall_ns'] > 0 ? (int) round(100 * $f['exposed_ns'] / $f['wall_ns']) : 0;
+    $lead = sprintf('This test runs %d rows and spends %d%% of their time on work each row repeats: application boot, database reset, setUp() and tearDown(). ',
+        $f['cases'], $share);
+    if (($f['body_requests'] ?? 0) === 0 && ($f['body_sql_ops'] ?? 0) === 0) {
+        return $lead . 'The rows run no SQL or request: ' . pick([
+            'laravel' => 'extend PHPUnit\Framework\TestCase instead of Tests\TestCase.',
+            'symfony' => 'extend PHPUnit\Framework\TestCase instead of KernelTestCase or WebTestCase.',
+            'generic' => 'extend PHPUnit\Framework\TestCase if they need no framework, and build in setUpBeforeClass() what they only read.',
+        ], $f['framework']);
+    }
+    return $lead . pick([
+        'laravel' => 'If the rows only check input rules, run them against Validator::make() without an HTTP request or database per row, '
+            . 'and keep one functional test of the endpoint. Rows that only read, and change no state between them, can be asserted together in one test.',
+        'symfony' => 'If the rows only check input rules, run them against ValidatorInterface without a kernel boot or database per row, '
+            . 'and keep one functional test of the endpoint. Rows that only read, and change no state between them, can be asserted together in one test.',
+        'generic' => 'If the rows only check input rules, validate them without a request or database per row, and keep one '
+            . 'functional test of the endpoint. Rows that only read, and change no state between them, can be asserted together in one test.',
+    ], $f['framework']);
 }
 
 /** A cascade that mostly flushes gains little from creating fewer related objects.

@@ -618,6 +618,23 @@ $checks = [
         ensure($after['scope'] === 'teardown' && $after['cases'] === 4 && $after['nested_sleep_ns'] >= 8_000_000, "$name: afterEach");
     },
 
+    // Rows of one data set share a method: PHPUnit names the case without its data and Pest runs every row through one generated method.
+    'DatasetChurn' => static function (string $raw, string $name): void {
+        $r = validate($name, $raw, 33);
+        $churn = found($r, 'dataset_churn');
+        ensure(count($churn) === 1 && $churn[0]['site'] === '../../integration/DatasetChurn/ChurnTest.php::testRowsRepeatTheSetUp'
+            && $churn[0]['cases'] === 12 && $churn[0]['files'] === 1 && $churn[0]['body_sql_ops'] === 0 && $churn[0]['body_requests'] === 0
+            && $churn[0]['exposed_ns'] * 10 >= 6 * $churn[0]['wall_ns'] && $churn[0]['examples'][0]['case_index'] === 1
+            && str_contains($churn[0]['advice'], 'runs 12 rows'), "$name: twelve rows repeat the setUp, nine rows and heavy bodies do not");
+    },
+    'PestDatasetChurn' => static function (string $raw, string $name): void {
+        $r = validate($name, $raw, 12);
+        $churn = found($r, 'dataset_churn');
+        ensure($r['totals']['pest_tests'] === 12 && count($churn) === 1 && $churn[0]['cases'] === 12
+            && str_ends_with($churn[0]['site'], '/PestDatasetChurn/ChurnTest.php::__pest_evaluable_it_repeats_the_setup_for_every_row')
+            && $churn[0]['exposed_ns'] * 10 >= 6 * $churn[0]['wall_ns'], "$name: every Pest row groups under one method");
+    },
+
     // Positive: growing identity map, repeated SQL, sleeps and GC. Negative: the flat dataset adds no growth case.
     'ObservationTest' => static function (string $raw, string $name): void {
         $r = validate($name, $raw, 2);

@@ -284,6 +284,13 @@ try {
         'advice' => 'No specific cause found.', 'top_files' => [['file' => 'a.php', 'layer_ns' => 300 * $ms, 'tests' => 1]]];
     check(changes([], [$hotspot]) === [] && changes([$hotspot], []) === [], 'layer hotspots are not finding changes');
     check(array_keys(changes([$hotspot], [$hotspot, at(1, 20 * $ms)])) === ['sleep||a.php:1'], 'located findings still compare beside a hotspot');
+    // A data set is identified by its method, whatever its row count: fewer rows are a change, not a new finding.
+    $churn = static fn(int $ns, int $cases): array => ['cases' => $cases] + finding('dataset_churn', $ns, ['site' => 'a.php::testRows'],
+        [['file' => 'a.php', 'method' => 'testRows', 'case_index' => 1, 'exposed_ns' => $ns]]);
+    $moved = changes([$churn(80 * $ms, 20)], [$churn(40 * $ms, 10)]);
+    check(array_keys($moved) === ['dataset_churn||a.php::testRows'] && $moved['dataset_churn||a.php::testRows']['status'] === 'decreased' && $moved['dataset_churn||a.php::testRows']['cases']['delta'] === -10
+        && $moved['dataset_churn||a.php::testRows']['exposed_ns']['delta'] === -40 * $ms, 'a data set matches by its method');
+    check(array_column(changes([], [$churn(40 * $ms, 10)]), 'status') === ['new'], 'a new data set');
     // Fields that advice and summaries read must be there.
     $noPattern = finding('sleep', 20 * $ms, ['site' => 'a.php:1']);
     $noExamples = finding('sleep', 20 * $ms, ['pattern' => 'fixed', 'site' => 'a.php:1'], []);

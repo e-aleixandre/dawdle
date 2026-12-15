@@ -20,7 +20,7 @@ function expect(bool $ok, string $test): void
  * @param array<string, array{int, int}> $events Event => [calls, exclusive time].
  */
 function sample(array $events = [], string $context = RUNTIME_ROW, int $setup = 0, string $class = 'Sample', int $wall = 10_000_000,
-    string $site = '', string $packages = '', string $file = 'Test.php', int $peak = 0, string $hash = "\t"): string
+    string $site = '', string $packages = '', string $file = 'Test.php', int $peak = 0, string $hash = "\t", string $method = 'testRun'): string
 {
     $self = $wall;
     $rows = '';
@@ -28,7 +28,7 @@ function sample(array $events = [], string $context = RUNTIME_ROW, int $setup = 
         $self -= $time;
         $rows .= "G\t$name\t$calls\t$time\t$time\n";
     }
-    return "T\t$wall\t0\t0\t0\t$peak\t$setup\t0\t$file\t$class\ttestRun\t$site\t$packages\nX\t0\t0\t0\t0\t0\t$hash\t\t\n"
+    return "T\t$wall\t0\t0\t0\t$peak\t$setup\t0\t$file\t$class\t$method\t$site\t$packages\nX\t0\t0\t0\t0\t0\t$hash\t\t\n"
         . $context . $rows . "G\tCase\t1\t$self\t$wall\n.\n";
 }
 
@@ -737,3 +737,78 @@ try {
     rmdir($workerSpool);
 }
 echo "OK: worker findings\n";
+
+// Dataset churn: the rows of one method that mostly rebuild the app, reset the database or run hooks.
+$row = static fn(int $overhead = 7_000_000, array $more = [], string $file = 'tests/RulesTest.php', string $method = 'testRules', int $wall = 10_000_000): string
+    => sample(['AppRefresh' => [1, $overhead]] + $more, file: $file, method: $method, wall: $wall);
+$rows = static fn(int $n, mixed ...$args): string => str_repeat($row(...$args), $n);
+$churn = found(report($rows(10)), 'dataset_churn');
+expect(count($churn) === 1 && $churn[0]['site'] === 'tests/RulesTest.php::testRules' && $churn[0]['cases'] === 10
+    && $churn[0]['exposed_ns'] === 70_000_000 && $churn[0]['wall_ns'] === 100_000_000 && $churn[0]['body_sql_ops'] === 0
+    && $churn[0]['body_requests'] === 0 && $churn[0]['framework'] === 'laravel' && $churn[0]['files'] === 1
+    && $churn[0]['examples'][0]['case_index'] === 1 && Dawdle\weight($churn[0], []) === 70_000_000,
+    'ten rows that spend most of their time in the wrapper');
+expect(str_contains($churn[0]['advice'], 'runs 10 rows and spends 70% of their time')
+    && str_contains($churn[0]['advice'], 'The rows run no SQL or request: extend PHPUnit\Framework\TestCase instead of Tests\TestCase.'),
+    'dataset advice without SQL or requests');
+expect(!found(report($rows(9)), 'dataset_churn'), 'nine rows are not a data set');
+expect(!found(report($rows(10, 5_900_000)), 'dataset_churn') && found(report($rows(10, 6_000_000)), 'dataset_churn'), 'sixty percent of the time');
+expect(!found(report(str_repeat(sample(file: 'tests/RulesTest.php', method: '?'), 10)), 'dataset_churn'), 'an unnamed method groups nothing');
+expect(!found(report($rows(10), 70.1), 'dataset_churn') && found(report($rows(10), 70), 'dataset_churn'), 'dataset churn respects min_ms');
+// Rows are grouped by file and method: two files or two methods that share ten rows do not make one data set.
+expect(!found(report($rows(5) . $rows(5, 7_000_000, [], 'tests/OtherTest.php') . $rows(5, 7_000_000, [], 'tests/RulesTest.php', 'testOther')),
+    'dataset_churn'), 'rows of other files or methods are not counted');
+// Only the wrapper counts: setUp work like SQL, a sleep or hashing is its own layer and is never in the overhead.
+$sleepy = found(report($rows(10, 7_000_000, ['Sleep' => [1, 2_000_000]], wall: 20_000_000)), 'dataset_churn');
+expect(!$sleepy, 'a sleep in the rows is not wrapper time');
+$wrapped = found(report(str_repeat(sample(['Setup' => [1, 3_000_000], 'Teardown' => [1, 1_000_000], 'Kernel' => [1, 1_000_000],
+    'LazyRefresh' => [1, 1_000_000], 'AppRefresh' => [1, 1_000_000], 'Execute' => [2, 1_000_000], 'Request' => [1, 1_000_000]],
+    file: 'tests/RulesTest.php', method: 'testRules'), 10)), 'dataset_churn')[0];
+expect($wrapped['exposed_ns'] === 70_000_000 && $wrapped['body_sql_ops'] === 20 && $wrapped['body_requests'] === 10
+    && str_contains($wrapped['advice'], 'Validator::make() without an HTTP request or database per row')
+    && str_contains($wrapped['advice'], 'keep one functional test of the endpoint'), 'wrapper layers and a Laravel body');
+$recipes = [
+    ['Kernel', 'ValidatorInterface without a kernel boot or database per row'],
+    ['Setup', 'validate them without a request or database per row'],
+];
+foreach ($recipes as [$event, $text]) {
+    $trace = str_repeat(sample([$event => [1, 7_000_000], 'Execute' => [1, 1_000_000]], method: 'testRules'), 10);
+    $advice = found(report($trace), 'dataset_churn')[0]['advice'];
+    expect(str_contains($advice, $text), "dataset advice for $event");
+}
+expect(str_contains(found(report(str_repeat(sample(['Kernel' => [1, 7_000_000]], method: 'testRules'), 10)), 'dataset_churn')[0]['advice'],
+    'extend PHPUnit\Framework\TestCase instead of KernelTestCase or WebTestCase.')
+    && str_contains(found(report(str_repeat(sample(['Teardown' => [1, 7_000_000]], method: 'testRules'), 10)), 'dataset_churn')[0]['advice'],
+    'extend PHPUnit\Framework\TestCase if they need no framework, and build in setUpBeforeClass() what they only read.'), 'dataset advice without a body');
+// It locates rows by method and never claims the layers' time: hotspots and the boot findings keep theirs.
+$report = report($rows(10, 7_000_000, ['Kernel' => [1, 1_000_000]]));
+expect(Dawdle\explained(found($report, 'dataset_churn'), ['laravel_app' => 70_000_000]) === [], 'dataset churn explains no layer time');
+// The boot findings and the layer hotspots keep reporting what they locate: the data set is another view of the same time.
+expect(found($report, 'over_booted_test') && found($report, 'dataset_churn'), 'dataset churn beside over_booted_test');
+$setUp = report(str_repeat(sample(['Setup' => [1, 7_000_000], 'Execute' => [1, 1_000_000]], file: 'tests/RulesTest.php', method: 'testRules'), 10));
+expect($setUp['findings'][0]['kind'] === 'dataset_churn' && in_array('setup', array_column(found($setUp, 'hotspot'), 'layer'), true),
+    'dataset churn leaves the setup hotspot');
+// Worker traces split a data set: its rows add up across processes, and the shard keeps it.
+$dataSpool = sys_get_temp_dir() . '/dawdle-dataset-' . getmypid();
+mkdir($dataSpool, 0700);
+try {
+    foreach ([1, 2] as $worker) {
+        file_put_contents("$dataSpool/$worker-0.trace", "W\t1\n" . $rows(6) . "END\n");
+    }
+    $split = Dawdle\readSpool($dataSpool, 0.0, serial: false);
+    $joined = found($split, 'dataset_churn')[0];
+    expect($joined['cases'] === 12 && $joined['exposed_ns'] === 84_000_000 && $joined['wall_ns'] === 120_000_000
+        && $joined['examples'][0]['case_index'] === 1, 'dataset rows add up across workers');
+    $merged = new Dawdle\Findings();
+    $shard = Dawdle\shardFinding(json_decode(json_encode($joined), flags: JSON_THROW_ON_ERROR));
+    $merged->import([$shard], 0);
+    $merged->import([$shard], 12);
+    $again = $merged->report(0.0, ['layers_ns' => ['laravel_app' => 1], 'wall_ns' => 1], [])[0];
+    expect($again['kind'] === 'dataset_churn' && $again['cases'] === 24 && $again['exposed_ns'] === 168_000_000
+        && $again['wall_ns'] === 240_000_000 && $again['body_sql_ops'] === 0 && str_contains($again['advice'], 'runs 24 rows and spends 70%'),
+        'a merge adds the rows of a data set');
+} finally {
+    array_map('unlink', glob("$dataSpool/*") ?: []);
+    rmdir($dataSpool);
+}
+echo "OK: dataset churn\n";

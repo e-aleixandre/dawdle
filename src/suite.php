@@ -128,6 +128,66 @@ final class FixtureSeries
     }
 }
 
+/**
+ * Rows of one parametrized test, grouped by file and method: the trace names a
+ * case without its data set. A method qualifies when its rows spend most of
+ * their time booting the app, resetting the database or in setUp and tearDown,
+ * which a row repeats whatever its data. Layers are exclusive, so a row's
+ * sleeps, hashing and SQL are never in its overhead. A shared series also
+ * groups the rows that workers ran apart.
+ */
+final class DatasetSeries
+{
+    /** Rows that make a data set, and the share of their time that must be overhead, in tenths. */
+    private const ROWS = 10;
+    private const OVERHEAD_TENTHS = 6;
+    private const WRAPPER_LAYERS = ['laravel_app', 'kernel', 'database_reset', 'setup', 'teardown'];
+
+    /** @var array<string, array<string, mixed>> */
+    private array $methods = [];
+    private int $offset = 0;
+
+    /** Following cases come from another trace whose indices start after $offset. */
+    public function beginProcess(int $offset): void
+    {
+        $this->offset = $offset;
+    }
+
+    /** @param array{file:string, method:string, case_index:int} $identity
+     * @param array<string, mixed> $m
+     */
+    public function observe(array $identity, array $m): void
+    {
+        if ($identity['method'] === '?') {
+            return;
+        }
+        $key = $identity['file'] . '::' . $identity['method'];
+        $identity['case_index'] += $this->offset;
+        $this->methods[$key] ??= ['identity' => $identity, 'framework' => 'generic', 'cases' => 0, 'wall_ns' => 0, 'exposed_ns' => 0,
+            'body_sql_ops' => 0, 'body_requests' => 0];
+        $entry = &$this->methods[$key];
+        ++$entry['cases'];
+        $entry['wall_ns'] += $m['wall_ns'];
+        $entry['exposed_ns'] += array_sum(array_intersect_key($m['layers_ns'], array_flip(self::WRAPPER_LAYERS)));
+        $entry['body_sql_ops'] += max(0, $m['sql_ops'] - $m['setup_sql_ops']);
+        $entry['body_requests'] += $m['events']['Request']['calls'] ?? 0;
+        if ($entry['framework'] === 'generic') {
+            $entry['framework'] = stack('app', $m['events']);
+        }
+    }
+
+    public function finish(Findings $findings): void
+    {
+        foreach ($this->methods as $site => $entry) {
+            if ($entry['cases'] < self::ROWS || $entry['exposed_ns'] * 10 < self::OVERHEAD_TENTHS * $entry['wall_ns']) {
+                continue;
+            }
+            $evidence = array_diff_key($entry, ['identity' => 1, 'framework' => 1, 'cases' => 1]);
+            $findings->observe('dataset_churn', ['site' => $site], $entry['framework'], $entry['identity'], $evidence, $entry['cases']);
+        }
+    }
+}
+
 /** Keep the costliest contiguous run of heavy revisits, not isolated spikes.
  * @param list<array{visits:int, revisited:int, ns:int}> $scans
  * @return array<string, int|float>|null
