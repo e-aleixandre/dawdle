@@ -76,7 +76,7 @@ function validate(string $name, string $raw, int $tests): array
     $t = $r['totals'];
     ensure($t['tests'] === $tests, "$name: expected $tests cases, got {$t['tests']}");
     ensure($t['invalid_tests'] === (in_array($name, ['RecoveryTest', 'IsolationTest', 'DepthTest'], true) ? 1 : 0), "$name: invalid cases");
-    ensure($t['clipped_tests'] === ($name === 'SqlFloodTest' ? 1 : 0), "$name: clipped cases");
+    ensure($t['clipped_tests'] === (in_array($name, ['SqlFloodTest', 'HookTable'], true) ? 1 : 0), "$name: clipped cases");
     ensure(array_sum(array_column($r['files'], 'tests')) === $t['tests'], "$name: file inventory");
     foreach ([$t, ...array_values($r['files'])] as $v) {
         ensure(array_sum($v['layers_ns']) === $v['wall_ns'], "$name: layers do not add up to wall time");
@@ -520,6 +520,13 @@ $checks = [
         ensure($t['events']['Sleep']['inclusive_ns'] === $t['layers_ns']['sleep'], "$name: sleep time");
     },
 
+    // Each hook keeps the part of the statement that ran while it was open, so both cases stay valid.
+    'FiberResetTest' => static function (string $raw, string $name): void {
+        $r = validate($name, $raw, 2);
+        $resets = found($r, 'destructive_db_reset');
+        ensure(count($resets) === 1 && $resets[0]['examples'][0]['ddl_ops'] === 1, "$name: the suspended reset");
+    },
+
     // A base class and a trait that every file of a directory runs, Testbench calling the trait's setUp and tearDown.
     'Lifecycle' => static function (string $raw, string $name): void {
         $r = validate($name, $raw, 4);
@@ -544,6 +551,32 @@ $checks = [
         $rank = static fn(string $kind, ?string $site = null): int|false => array_search(true, array_map(static fn(array $f): bool
             => $f['kind'] === $kind && ($site === null || ($f['site'] ?? null) === $site), $r['findings']), true);
         ensure($rank('sleep') !== false && $rank('shared_lifecycle', $unseed['site']) > $rank('sleep'), "$name: a hook ranks after the sleep inside it");
+        ensure($unseed['nested_reset_ns'] === 0 && $base['nested_reset_ns'] === 0, "$name: hooks without a manual reset keep their weight");
+    },
+
+    // A shared tearDown that rebuilds a table: the reset finding ranks first, the hook only on what is left.
+    'SharedReset' => static function (string $raw, string $name): void {
+        $r = validate($name, $raw, 4);
+        $hooks = found($r, 'shared_lifecycle');
+        $resets = found($r, 'destructive_db_reset');
+        $site = markedSite('SharedReset/ResetsTables', 'reset');
+        ensure(count($hooks) === 1 && $hooks[0]['site'] === $site && $hooks[0]['scope'] === 'teardown' && $hooks[0]['cases'] === 4
+            && $hooks[0]['files'] === 2, "$name: the shared tearDown");
+        ensure(count($resets) === 1 && $resets[0]['cases'] === 4 && $resets[0]['examples'][0]['ddl_ops'] === 2, "$name: the manual reset");
+        $hook = $hooks[0];
+        // The rebuild is most of the hook, and exactly part of the reset: the hook keeps its exposure, not its weight.
+        ensure($hook['nested_reset_ns'] <= $resets[0]['exposed_ns'] && 10 * $hook['nested_reset_ns'] >= 9 * $hook['exposed_ns']
+            && $hook['nested_reset_ns'] < $hook['exposed_ns'], "$name: the reset inside the hook");
+        $kinds = array_column($r['findings'], 'kind');
+        ensure(array_search('destructive_db_reset', $kinds, true) < array_search('shared_lifecycle', $kinds, true)
+            && \Dawdle\weight($hook, []) < \Dawdle\weight($resets[0], []) / 5, "$name: the reset ranks before the hook");
+    },
+
+    // 64 setUp hooks fit one case's table; one more clips that case only, and only for shared hooks.
+    'HookTable' => static function (string $raw, string $name): void {
+        $r = validate($name, $raw, 2);
+        ensure($r['totals']['clipped_limits'] === ['lifecycle_hooks' => 1] && $r['totals']['events']['Setup']['calls'] >= 129,
+            "$name: one case past the hook table");
     },
 
     // Two root factories of two files create the same child: it is one shared dependency, beside each root's cascade.

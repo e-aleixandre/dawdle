@@ -213,8 +213,8 @@ A finding has one `kind` and a location. Cases that share both are one finding, 
 - **`examples`:** up to three contributing cases, by exposure, descending. Each has `file`, `method`, `case_index` (1-based, in trace order including exclusions), its own `exposed_ns` and the kind's extra evidence for that case. Dataset values are never recorded.
 - **`framework`:** `laravel`, `symfony`, `doctrine`, `foundry` or `generic`: the one the finding's own cases use, not just the one the suite has. It picks the wording of `advice`.
 - **`advice`:** a next step, concrete for that framework. See [Advice](#advice).
-- Findings are ranked by the time each adds to the others, then by `cases`. For most findings that is `exposed_ns`. A layer [hotspot](#hotspot) weighs only the part of its layer that the other findings do not explain, so it ranks among the located findings instead of burying them or being buried. A finding with `nested_sleep_ns` weighs `exposed_ns` minus that sleep, which the `sleep` finding already reports, so a job or a setup that mostly sleeps ranks after the sleep. Likewise, a `factory_cascade` weighs without its `nested_scan_ns`, the Doctrine flush scans inside its builds, which `growing_managed_set`, `heavy_identity_map` or the `managed` and `scan_other` layers report. `exposed_ns` itself is never reduced. Findings overlap: **never add them up as savings**.
-- Counters that add up across cases are also on the finding itself: `calls`, `retry_sleep_ns`, `nested_sleep_ns`, `nested_scan_ns`, `stalled_ops` and `processes` are sums; `peak_select_count`, `max_sql_op_ns`, `max_sleep_ns` and `spawns_in_case` are maxima; `has_subprocesses` is true if any case had one. All other per-case evidence (such as `scans` or `ddl_ops`) is in `examples`.
+- Findings are ranked by the time each adds to the others, then by `cases`. For most findings that is `exposed_ns`. A layer [hotspot](#hotspot) weighs only the part of its layer that the other findings do not explain, so it ranks among the located findings instead of burying them or being buried. A finding with `nested_sleep_ns` weighs `exposed_ns` minus that sleep, which the `sleep` finding already reports, so a job or a setup that mostly sleeps ranks after the sleep. Likewise, a `factory_cascade` weighs without its `nested_scan_ns`, the Doctrine flush scans inside its builds, which `growing_managed_set`, `heavy_identity_map` or the `managed` and `scan_other` layers report, and a `shared_lifecycle` hook without its `nested_hash_ns` and `nested_reset_ns`, which `password_hashing` and `destructive_db_reset` report. `exposed_ns` itself is never reduced. Findings overlap: **never add them up as savings**.
+- Counters that add up across cases are also on the finding itself: `calls`, `retry_sleep_ns`, `nested_sleep_ns`, `nested_scan_ns`, `nested_hash_ns`, `nested_reset_ns`, `stalled_ops` and `processes` are sums; `peak_select_count`, `max_sql_op_ns`, `max_sleep_ns` and `spawns_in_case` are maxima; `has_subprocesses` is true if any case had one. All other per-case evidence (such as `scans` or `ddl_ops`) is in `examples`.
 
 ### `--min-ms`
 
@@ -254,7 +254,7 @@ Layer time is already in [Level 1](#two-levels). A finding exists only for a dia
 | `profiler_in_test` | `collectors` | profiler layer | example: `calls` |
 | `gc_thrashing` | none: one per suite | GC layer | example: `gc_calls`, `gc_collected`, `collected_per_call`, `peak_mem_bytes` |
 | `memory_retention` | `file` | cycle collector (`gc` layer) time in the file's eligible cases | example: `retained_over` (`case` or `file`), `retained_bytes` (net, whole file), `case_retained_bytes` (the example case), `peak_mem_bytes` |
-| `shared_lifecycle` | `scope` (`setup` or `teardown`), `site` (the hook's declaration) | net time of a setUp or tearDown hook that cases of 2+ files run | `phase_ns` (its own code, in the `setup` or `teardown` layer), `nested_sleep_ns`, `nested_hash_ns`, `unused_db_cases` (`setup`); example: `sql_ops` |
+| `shared_lifecycle` | `scope` (`setup` or `teardown`), `site` (the hook's declaration) | net time of a setUp or tearDown hook that cases of 2+ files run | `phase_ns` (its own code, in the `setup` or `teardown` layer), `nested_sleep_ns`, `nested_hash_ns`, `nested_reset_ns`, `unused_db_cases` (`setup`); example: `sql_ops` |
 | `hotspot` | `layer`, and `site`, `packages` for a located call | see below | `calls`, `nested_sleep_ns` (located calls); `top_files` (layers) |
 
 Notes by kind:
@@ -331,7 +331,7 @@ Per-case thresholds are gone with the lists: a case no longer needs `min_ms` on 
   scans or object handles from 262,144 (`managed_scans`): `growing_managed_set`
   and `heavy_identity_map`. Past 64 factory classes, or a class name over 255
   bytes (`factory_classes`): `factory_cascade`, whose root class is unknown
-  (`factory_profile` keeps the counts). Past 16 distinct lifecycle hooks in
+  (`factory_profile` keeps the counts). Past 64 distinct lifecycle hooks in
   one case (`lifecycle_hooks`): `shared_lifecycle`. Every other finding stays.
 - `process` measures selected waits and spawn calls in the current case, not child execution time. In worker mode a child running cases can contribute its own trace.
 - Each finding keeps only its three heaviest examples; metrics are aggregated per file while reading, in a single pass.
@@ -420,8 +420,10 @@ Check caches, pending GC and references surviving teardown before inferring a le
   only when cases of at least two files run it: a hook of one file is that
   file's own setup, as `repeated_fixture_world` reports. `unused_db_cases`
   counts the `setup` cases where the hook ran SQL and the test body then ran
-  no SQL statement, request or process. The finding ranks without the sleep
-  and password hashing inside it (`nested_sleep_ns`, `nested_hash_ns`), and
+  no SQL statement, request or process. The finding ranks without the sleep,
+  password hashing and manual schema resets (`TRUNCATE`, `DROP`, `CREATE`,
+  `ALTER`) inside it (`nested_sleep_ns`, `nested_hash_ns`, `nested_reset_ns`),
+  which `sleep`, `password_hashing` and `destructive_db_reset` report, and
   explains only `phase_ns` of its layer, so a hook whose time is SQL leaves the
   `pdo` layer to its own findings. Hooks called by hand from a test body, or
   inside a fiber, are not followed. `dawdle merge` only sees what each shard

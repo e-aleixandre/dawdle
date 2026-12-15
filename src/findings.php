@@ -10,7 +10,7 @@ require_once __DIR__ . '/advice.php';
 const LOCATION = ['layer', 'pattern', 'scope', 'site', 'packages', 'file', 'factory', 'collectors'];
 
 /** Example evidence summed or maximized into the finding itself. */
-const FINDING_SUMS = ['calls', 'retry_sleep_ns', 'nested_sleep_ns', 'nested_scan_ns', 'nested_hash_ns', 'stalled_ops', 'processes',
+const FINDING_SUMS = ['calls', 'retry_sleep_ns', 'nested_sleep_ns', 'nested_scan_ns', 'nested_hash_ns', 'nested_reset_ns', 'stalled_ops', 'processes',
     'ddl_ops', 'truncate_ops', 'phase_ns', 'unused_db_cases'];
 const FINDING_PEAKS = ['peak_select_count', 'max_sql_op_ns', 'max_sleep_ns', 'spawns_in_case'];
 
@@ -241,13 +241,15 @@ function explained(array $found, array $layers, array $files = []): array
 }
 
 /**
- * A located finding's time without the sleep, Doctrine flush scans and password
- * hashing inside it, which the sleep, managed-set and hashing findings or layers report.
+ * A located finding's time without the sleep, Doctrine flush scans, password
+ * hashing and manual schema resets inside it, which the sleep, managed-set,
+ * hashing and destructive_db_reset findings or layers report.
  * @param array<string, mixed> $f
  */
 function ownTime(array $f): int
 {
-    return $f['exposed_ns'] - ($f['nested_sleep_ns'] ?? 0) - ($f['nested_scan_ns'] ?? 0) - ($f['nested_hash_ns'] ?? 0);
+    return $f['exposed_ns'] - ($f['nested_sleep_ns'] ?? 0) - ($f['nested_scan_ns'] ?? 0) - ($f['nested_hash_ns'] ?? 0)
+        - ($f['nested_reset_ns'] ?? 0);
 }
 
 /**

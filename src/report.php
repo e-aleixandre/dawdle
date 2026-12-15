@@ -428,20 +428,20 @@ function diagnostics(array &$m, array &$leads, ?array $factory, array $classes):
 }
 
 /**
- * One hook of a case: scope, site, then its net, own, sleep and hashing time, statements and unused flag.
+ * One hook of a case: scope, site, then its net, own, sleep, hashing and manual reset time, statements and unused flag.
  * @param list<string> $row
  * @return array<string, mixed>
  */
 function lifecycleRow(array $row, int $wall): array
 {
     [$scope, $site] = $row;
-    [$net, $own, $sleep, $hash, $ops, $unused] = ints(array_slice($row, 2));
-    if (!in_array($scope, ['setup', 'teardown'], true) || $site === '' || $unused > 1 || !$net || $own + $sleep + $hash > $net
+    [$net, $own, $sleep, $hash, $reset, $ops, $unused] = ints(array_slice($row, 2));
+    if (!in_array($scope, ['setup', 'teardown'], true) || $site === '' || $unused > 1 || !$net || $own + $sleep + $hash + $reset > $net
         || $net > $wall || ($unused && ($scope !== 'setup' || !$ops))) {
         throw new \RuntimeException('Invalid lifecycle hook measurements');
     }
     return ['scope' => $scope] + location($site, '') + ['exposed_ns' => $net, 'phase_ns' => $own, 'nested_sleep_ns' => $sleep,
-        'nested_hash_ns' => $hash, 'sql_ops' => $ops] + ($scope === 'setup' ? ['unused_db_cases' => $unused] : []);
+        'nested_hash_ns' => $hash, 'nested_reset_ns' => $reset, 'sql_ops' => $ops] + ($scope === 'setup' ? ['unused_db_cases' => $unused] : []);
 }
 
 /**
@@ -453,7 +453,7 @@ function addHook(array &$hooks, array $hook): void
 {
     $key = "{$hook['scope']} {$hook['site']}";
     if (isset($hooks[$key])) {
-        foreach (['exposed_ns', 'phase_ns', 'nested_sleep_ns', 'nested_hash_ns', 'sql_ops'] as $field) {
+        foreach (['exposed_ns', 'phase_ns', 'nested_sleep_ns', 'nested_hash_ns', 'nested_reset_ns', 'sql_ops'] as $field) {
             $hook[$field] += $hooks[$key][$field];
         }
         if (isset($hook['unused_db_cases'])) {
@@ -655,7 +655,7 @@ function readTrace($fp, ?bool &$complete = null, bool $allowEmpty = false, ?Fixt
                     }
                     break;
                 case 'H':
-                    if ($case !== null && $context !== null && $n === 8) {
+                    if ($case !== null && $context !== null && $n === 9) {
                         addHook($hooks, lifecycleRow($row, $case['wall']));
                         continue 2;
                     }
@@ -811,7 +811,7 @@ function humanClipped(array $totals): void
     $excluded = ['sql_templates' => ['scoped and factory repeated reads', 'over 4,096 distinct SQL statements'],
         'managed_scans' => ['managed-set growth and heavy identity maps', 'over 32,768 Doctrine scans or 262,144 object handles'],
         'factory_classes' => ['factory cascades', 'over 64 factory classes or a class name over 255 bytes'],
-        'lifecycle_hooks' => ['shared lifecycle hooks', 'over 16 setUp or tearDown hooks']];
+        'lifecycle_hooks' => ['shared lifecycle hooks', 'over 64 setUp or tearDown hooks']];
     $limits = [];
     foreach ($totals['clipped_limits'] ?? [] as $limit => $cases) {
         [$findings, $table] = $excluded[$limit] ?? ['some findings', $limit];

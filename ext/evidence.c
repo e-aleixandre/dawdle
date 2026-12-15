@@ -797,8 +797,9 @@ int evidence_enter(int g, zend_execute_data *e, struct case_frame *f)
 }
 
 /* Time passes in the innermost open frame. */
-void evidence_tick(int g, ns d)
+void evidence_tick(const struct case_frame *top, ns d)
 {
+    int g = top->group;
     if (is_pdo(g) && factory_work())
         probe_evidence.factory.pdo += d;
     /* A flush's change-set scan: the scan itself and the entities it visits. */
@@ -818,6 +819,9 @@ void evidence_tick(int g, ns d)
             hook->sleep += d;
         else if (is_hashing(g))
             hook->hash += d;
+        /* Tick by tick, so a fiber suspended inside the statement splits it between hooks like net. */
+        else if (top->destructive)
+            hook->reset += d;
     }
 }
 

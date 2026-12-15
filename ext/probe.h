@@ -67,7 +67,7 @@ extern const char *const group_names[GROUP_COUNT];
  * library sleeps between transport calls are back-off, not pump waits. */
 #define RETRY_SLEEP_NS 1000000
 /* Distinct setUp and tearDown hooks timed per case, and how deeply they nest. */
-#define MAX_LIFECYCLE_HOOKS 16
+#define MAX_LIFECYCLE_HOOKS 64
 #define HOOK_DEPTH 16
 #define SITE_SIZE 1024
 #define PACKAGES_SIZE 256
@@ -182,13 +182,14 @@ struct scans {
 /* A setUp or tearDown hook of the application's tests, by its declaration.
  * Its times are net: while it is the innermost hook open, outside framework
  * boots and database resets. own is the part in the hook's own code (the
- * setup or teardown layer); sleep and hash are its sleeps and password hashing. */
+ * setup or teardown layer); sleep, hash and reset are its sleeps, password
+ * hashing and destructive schema statements (the manual reset). */
 struct lifecycle_hook {
     const zend_string *file; /* Compared by address only; at worst two hooks merge. */
     uint32_t line;
     int teardown;
     unsigned ops; /* SQL statements it ran. */
-    ns net, own, sleep, hash;
+    ns net, own, sleep, hash, reset;
 };
 
 /* A factory class's builds in a case: inclusive is the time of its outermost
@@ -334,7 +335,7 @@ void evidence_start(void);
 void evidence_reset(void);
 int evidence_enter(int group, zend_execute_data *e, struct case_frame *f);
 void evidence_boundary(int group, zend_execute_data *e);
-void evidence_tick(int group, ns elapsed);
+void evidence_tick(const struct case_frame *top, ns elapsed);
 void evidence_leave(const struct case_frame *f, zend_execute_data *e, ns elapsed);
 /* Whether a lifecycle hook beginning or ending changes the open hooks, which
  * evidence_hook then does once the time before it is accounted. */

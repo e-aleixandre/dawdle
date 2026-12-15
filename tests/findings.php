@@ -601,9 +601,9 @@ try {
 }
 echo "OK: recipes from what the run observed\n";
 
-// Lifecycle hooks: shared by several files, net of sleep and hashing, explaining only their own layer.
-$hook = static fn(string $scope, string $site, int $net, int $own, int $sleep = 0, int $hash = 0, int $ops = 0, int $unused = 0): string
-    => "H\t$scope\t$site\t$net\t$own\t$sleep\t$hash\t$ops\t$unused\n";
+// Lifecycle hooks: shared by several files, net of sleep, hashing and manual resets, explaining only their own layer.
+$hook = static fn(string $scope, string $site, int $net, int $own, int $sleep = 0, int $hash = 0, int $ops = 0, int $unused = 0,
+    int $reset = 0): string => "H\t$scope\t$site\t$net\t$own\t$sleep\t$hash\t$reset\t$ops\t$unused\n";
 $hooked = static fn(string $file, string $hooks): string
     => sample(['Setup' => [1, 4_000_000], 'Execute' => [2, 1_000_000]], RUNTIME_ROW . $hooks, setup: 6_000_000, file: $file);
 $base = $hook('setup', 'tests/BaseCase.php:12', 5_000_000, 4_000_000, 0, 0, 2, 1);
@@ -625,6 +625,23 @@ $teardown = found(report($hooked('tests/A.php', $slept) . $hooked('tests/B.php',
 expect(Dawdle\weight($teardown, []) === 2_000_000 && !isset($teardown['unused_db_cases'])
     && str_starts_with($teardown['advice'], 'Mostly sleep inside this hook') && str_contains($teardown['advice'], 'roll back'),
     'a hook ranks without the sleep and hashing inside it');
+// A shared tearDown that truncates: the reset finding owns that time, the hook ranks on the rest and keeps its exposure.
+$truncated = static fn(string $file, string $hooks): string => sample(['Teardown' => [1, 1_000_000],
+    'Direct' => [1, 6_000_000]], RUNTIME_ROW . "D\t6000000\t0\t0\t0\t1\t6000000\t0\t\t\ttests/Support/Truncates.php:9\t\n" . $hooks,
+    file: $file);
+$truncates = $hook('teardown', 'tests/Support/Truncates.php:7', 7_000_000, 1_000_000, ops: 1, reset: 6_000_000);
+$report = report($truncated('tests/A.php', $truncates) . $truncated('tests/B.php', $truncates));
+$kinds = array_column(array_filter($report['findings'], static fn(array $f): bool => !isset($f['top_files'])), 'kind');
+$teardown = found($report, 'shared_lifecycle')[0];
+expect($kinds === ['destructive_db_reset', 'shared_lifecycle'] && $teardown['exposed_ns'] === 14_000_000
+    && $teardown['nested_reset_ns'] === 12_000_000 && Dawdle\weight($teardown, []) === 2_000_000
+    && Dawdle\weight(found($report, 'destructive_db_reset')[0], []) === 12_000_000, 'a hook ranks without the manual reset inside it');
+// The same hook running other statements while the reset runs elsewhere keeps its whole weight.
+$other = $hook('teardown', 'tests/Support/Truncates.php:7', 7_000_000, 1_000_000, ops: 1);
+$report = report($truncated('tests/A.php', $other) . $truncated('tests/B.php', $other));
+$teardown = found($report, 'shared_lifecycle')[0];
+expect(array_column($report['findings'], 'kind')[0] === 'shared_lifecycle' && $teardown['nested_reset_ns'] === 0
+    && Dawdle\weight($teardown, []) === 14_000_000, 'a hook keeps the weight of work that is not a reset');
 $pest = $hook('setup', 'tests/Pest.php:5', 5_000_000, 4_000_000);
 expect(str_contains(found(report($hooked('tests/A.php', $pest) . $hooked('tests/B.php', $pest)), 'shared_lifecycle')[0]['advice'], '->in()'),
     'Pest hooks are narrowed by directory');
@@ -635,7 +652,7 @@ $twice = found(report($hooked('tests/A.php', $small . $small) . $hooked('tests/B
 expect(count($twice) === 1 && $twice[0]['exposed_ns'] === 9_000_000 && $twice[0]['unused_db_cases'] === 2, 'hooks that share a site add up');
 foreach ([$hook('setup', 'x.php:1', 0, 0), $hook('setup', 'x.php:1', 5, 3, 2, 1), $hook('teardown', 'x.php:1', 5, 0, 0, 0, 2, 1),
     $hook('setup', 'x.php:1', 5, 0, 0, 0, 0, 1), $hook('setup', 'x.php:1', 7_000_000, 0), $hook('setup', 'x.php:1', 5, 0, 0, 0, 3),
-    $hook('body', 'x.php:1', 5, 0), $hook('setup', '', 5, 0)] as $bad) {
+    $hook('body', 'x.php:1', 5, 0), $hook('setup', '', 5, 0), $hook('setup', 'x.php:1', 5, 3, reset: 3)] as $bad) {
     try {
         report($hooked('tests/A.php', $bad));
     } catch (RuntimeException) {

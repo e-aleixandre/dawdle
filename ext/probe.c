@@ -255,7 +255,7 @@ static inline void tick(ns t)
         c->in_setup += d;
     if (c->time.active[Request])
         c->in_http += d;
-    evidence_tick(top->group, d);
+    evidence_tick(top, d);
 }
 
 void probe_enter(int g, zend_execute_data *e)

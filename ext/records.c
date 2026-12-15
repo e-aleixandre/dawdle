@@ -117,6 +117,7 @@ static void lifecycle_rows(void)
         trace_number((uint64_t)h->own);
         trace_number((uint64_t)h->sleep);
         trace_number((uint64_t)h->hash);
+        trace_number((uint64_t)h->reset);
         trace_number(h->ops);
         /* Statements a setup ran for a body that touched no database, request or process. */
         trace_number(!h->teardown && h->ops && !ev->body_io);
