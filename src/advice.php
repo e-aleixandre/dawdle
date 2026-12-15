@@ -228,31 +228,35 @@ function lifecycleAdvice(array $f, array $events): string
 }
 
 /**
- * A parametrized test whose rows mostly rebuild the app, reset the database or run hooks. Without
- * SQL or requests in the rows' bodies nothing needs the framework; with them, the rows are
- * still the same endpoint, so only a smoke test has to go through it.
+ * A parametrized test whose rows mostly rebuild the app, reset the database or run hooks. Rows
+ * that touch nothing outside PHP may not need the framework base class; rows that send requests
+ * can often check their rules directly, leaving one functional test through the endpoint.
  * @param array<string, mixed> $f
  */
 function datasetAdvice(array $f): string
 {
     $share = $f['wall_ns'] > 0 ? (int) round(100 * $f['exposed_ns'] / $f['wall_ns']) : 0;
-    $lead = sprintf('This test runs %d rows and spends %d%% of their time on work each row repeats: application boot, database reset, setUp() and tearDown(). ',
-        $f['cases'], $share);
-    if (($f['body_requests'] ?? 0) === 0 && ($f['body_sql_ops'] ?? 0) === 0) {
+    $repeats = $f['framework'] === 'generic' ? 'setUp() and tearDown()' : 'application boot, database reset, setUp() and tearDown()';
+    $lead = sprintf('This test runs %d rows and spends %d%% of their time on work each row repeats: %s. ', $f['cases'], $share, $repeats);
+    $once = 'Rows that only read, and change no state between them, can be asserted together in one test.';
+    if (($f['body_requests'] ?? 0) === 0 && ($f['body_sql_ops'] ?? 0) === 0 && ($f['body_other_cases'] ?? 0) === 0) {
         return $lead . 'The rows run no SQL or request: ' . pick([
-            'laravel' => 'extend PHPUnit\Framework\TestCase instead of Tests\TestCase.',
-            'symfony' => 'extend PHPUnit\Framework\TestCase instead of KernelTestCase or WebTestCase.',
-            'generic' => 'extend PHPUnit\Framework\TestCase if they need no framework, and build in setUpBeforeClass() what they only read.',
+            'laravel' => 'if they use no container or facades, extend PHPUnit\Framework\TestCase instead of Tests\TestCase.',
+            'symfony' => 'if they use no container services, extend PHPUnit\Framework\TestCase instead of KernelTestCase or WebTestCase.',
+            'generic' => 'build in setUpBeforeClass() what they only read, or extend PHPUnit\Framework\TestCase if a framework base class is not needed.',
         ], $f['framework']);
+    }
+    if (($f['body_requests'] ?? 0) === 0) {
+        return $lead . $once . ' Data they only read can be built once.';
     }
     return $lead . pick([
         'laravel' => 'If the rows only check input rules, run them against Validator::make() without an HTTP request or database per row, '
-            . 'and keep one functional test of the endpoint. Rows that only read, and change no state between them, can be asserted together in one test.',
+            . 'and keep one functional test of the endpoint. ',
         'symfony' => 'If the rows only check input rules, run them against ValidatorInterface without a kernel boot or database per row, '
-            . 'and keep one functional test of the endpoint. Rows that only read, and change no state between them, can be asserted together in one test.',
+            . 'and keep one functional test of the endpoint. ',
         'generic' => 'If the rows only check input rules, validate them without a request or database per row, and keep one '
-            . 'functional test of the endpoint. Rows that only read, and change no state between them, can be asserted together in one test.',
-    ], $f['framework']);
+            . 'functional test of the endpoint. ',
+    ], $f['framework']) . $once;
 }
 
 /** A cascade that mostly flushes gains little from creating fewer related objects.

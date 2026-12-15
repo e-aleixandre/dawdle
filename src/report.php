@@ -555,6 +555,7 @@ function readTrace($fp, ?bool &$complete = null, bool $allowEmpty = false, ?Fixt
     $classes = [];
     $memory = new MemorySeries();
     $shared = $fixtures !== null;
+    $sharedDatasets = $datasets !== null;
     $fixtures ??= new FixtureSeries();
     $datasets ??= new DatasetSeries();
     $done = false;
@@ -780,6 +781,8 @@ function readTrace($fp, ?bool &$complete = null, bool $allowEmpty = false, ?Fixt
     $memory->finish($findings);
     if (!$shared) {
         $fixtures->finish($findings);
+    }
+    if (!$sharedDatasets) {
         $datasets->finish($findings);
     }
     return ['totals' => $total, 'files' => $files, 'slowest' => ranked($slowest, 'wall_ns'), 'excluded' => $excluded,

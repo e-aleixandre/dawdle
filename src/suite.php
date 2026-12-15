@@ -143,7 +143,8 @@ final class DatasetSeries
     private const OVERHEAD_TENTHS = 6;
     private const WRAPPER_LAYERS = ['laravel_app', 'kernel', 'database_reset', 'setup', 'teardown'];
 
-    /** @var array<string, array<string, mixed>> */
+    /** @var array<string, array{int, int, int, int, int, int, int, string}> Per file::method, as ints: a suite has many methods.
+     * [rows, wall, wrapper time, body statements, body requests, rows with other body I/O, first case index, framework]. */
     private array $methods = [];
     private int $offset = 0;
 
@@ -162,28 +163,31 @@ final class DatasetSeries
             return;
         }
         $key = $identity['file'] . '::' . $identity['method'];
-        $identity['case_index'] += $this->offset;
-        $this->methods[$key] ??= ['identity' => $identity, 'framework' => 'generic', 'cases' => 0, 'wall_ns' => 0, 'exposed_ns' => 0,
-            'body_sql_ops' => 0, 'body_requests' => 0];
-        $entry = &$this->methods[$key];
-        ++$entry['cases'];
-        $entry['wall_ns'] += $m['wall_ns'];
-        $entry['exposed_ns'] += array_sum(array_intersect_key($m['layers_ns'], array_flip(self::WRAPPER_LAYERS)));
-        $entry['body_sql_ops'] += max(0, $m['sql_ops'] - $m['setup_sql_ops']);
-        $entry['body_requests'] += $m['events']['Request']['calls'] ?? 0;
-        if ($entry['framework'] === 'generic') {
-            $entry['framework'] = stack('app', $m['events']);
+        $this->methods[$key] ??= [0, 0, 0, 0, 0, 0, $identity['case_index'] + $this->offset, 'generic'];
+        $row = &$this->methods[$key];
+        $events = $m['events'];
+        ++$row[0];
+        $row[1] += $m['wall_ns'];
+        $row[2] += array_sum(array_intersect_key($m['layers_ns'], array_flip(self::WRAPPER_LAYERS)));
+        $row[3] += max(0, $m['sql_ops'] - $m['setup_sql_ops']);
+        $row[4] += $events['Request']['calls'] ?? 0;
+        $row[5] += (int) ($m['http_ns'] > 0 || $m['spawns'] > 0 || $m['db_without_pdo_tests'] > 0);
+        if ($row[7] === 'generic') {
+            $row[7] = stack('app', $events);
         }
     }
 
     public function finish(Findings $findings): void
     {
-        foreach ($this->methods as $site => $entry) {
-            if ($entry['cases'] < self::ROWS || $entry['exposed_ns'] * 10 < self::OVERHEAD_TENTHS * $entry['wall_ns']) {
+        foreach ($this->methods as $site => [$rows, $wall, $wrapper, $sql, $requests, $other, $first, $framework]) {
+            if ($rows < self::ROWS || $wrapper * 10 < self::OVERHEAD_TENTHS * $wall) {
                 continue;
             }
-            $evidence = array_diff_key($entry, ['identity' => 1, 'framework' => 1, 'cases' => 1]);
-            $findings->observe('dataset_churn', ['site' => $site], $entry['framework'], $entry['identity'], $evidence, $entry['cases']);
+            // A PHP method name holds no colon, so the last separator ends the file.
+            $cut = (int) strrpos($site, '::');
+            $identity = ['file' => substr($site, 0, $cut), 'method' => substr($site, $cut + 2), 'case_index' => $first];
+            $findings->observe('dataset_churn', ['site' => $site], $framework, $identity, ['exposed_ns' => $wrapper, 'wall_ns' => $wall,
+                'body_sql_ops' => $sql, 'body_requests' => $requests, 'body_other_cases' => $other], $rows);
         }
     }
 }

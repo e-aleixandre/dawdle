@@ -20,7 +20,7 @@ function expect(bool $ok, string $test): void
  * @param array<string, array{int, int}> $events Event => [calls, exclusive time].
  */
 function sample(array $events = [], string $context = RUNTIME_ROW, int $setup = 0, string $class = 'Sample', int $wall = 10_000_000,
-    string $site = '', string $packages = '', string $file = 'Test.php', int $peak = 0, string $hash = "\t", string $method = 'testRun'): string
+    string $site = '', string $packages = '', string $file = 'Test.php', int $peak = 0, string $hash = "\t", string $method = 'testRun', int $http = 0): string
 {
     $self = $wall;
     $rows = '';
@@ -28,7 +28,7 @@ function sample(array $events = [], string $context = RUNTIME_ROW, int $setup = 
         $self -= $time;
         $rows .= "G\t$name\t$calls\t$time\t$time\n";
     }
-    return "T\t$wall\t0\t0\t0\t$peak\t$setup\t0\t$file\t$class\t$method\t$site\t$packages\nX\t0\t0\t0\t0\t0\t$hash\t\t\n"
+    return "T\t$wall\t0\t0\t0\t$peak\t$setup\t$http\t$file\t$class\t$method\t$site\t$packages\nX\t0\t0\t0\t0\t0\t$hash\t\t\n"
         . $context . $rows . "G\tCase\t1\t$self\t$wall\n.\n";
 }
 
@@ -749,7 +749,7 @@ expect(count($churn) === 1 && $churn[0]['site'] === 'tests/RulesTest.php::testRu
     && $churn[0]['examples'][0]['case_index'] === 1 && Dawdle\weight($churn[0], []) === 70_000_000,
     'ten rows that spend most of their time in the wrapper');
 expect(str_contains($churn[0]['advice'], 'runs 10 rows and spends 70% of their time')
-    && str_contains($churn[0]['advice'], 'The rows run no SQL or request: extend PHPUnit\Framework\TestCase instead of Tests\TestCase.'),
+    && str_contains($churn[0]['advice'], 'The rows run no SQL or request: if they use no container or facades, extend PHPUnit\Framework\TestCase instead of Tests\TestCase.'),
     'dataset advice without SQL or requests');
 expect(!found(report($rows(9)), 'dataset_churn'), 'nine rows are not a data set');
 expect(!found(report($rows(10, 5_900_000)), 'dataset_churn') && found(report($rows(10, 6_000_000)), 'dataset_churn'), 'sixty percent of the time');
@@ -772,14 +772,23 @@ $recipes = [
     ['Setup', 'validate them without a request or database per row'],
 ];
 foreach ($recipes as [$event, $text]) {
-    $trace = str_repeat(sample([$event => [1, 7_000_000], 'Execute' => [1, 1_000_000]], method: 'testRules'), 10);
+    $trace = str_repeat(sample([$event => [1, 7_000_000], 'Request' => [1, 1_000_000]], method: 'testRules'), 10);
     $advice = found(report($trace), 'dataset_churn')[0]['advice'];
-    expect(str_contains($advice, $text), "dataset advice for $event");
+    expect(str_contains($advice, $text) && str_ends_with($advice, 'can be asserted together in one test.'), "dataset advice for $event");
 }
-expect(str_contains(found(report(str_repeat(sample(['Kernel' => [1, 7_000_000]], method: 'testRules'), 10)), 'dataset_churn')[0]['advice'],
-    'extend PHPUnit\Framework\TestCase instead of KernelTestCase or WebTestCase.')
-    && str_contains(found(report(str_repeat(sample(['Teardown' => [1, 7_000_000]], method: 'testRules'), 10)), 'dataset_churn')[0]['advice'],
-    'extend PHPUnit\Framework\TestCase if they need no framework, and build in setUpBeforeClass() what they only read.'), 'dataset advice without a body');
+$advice = static fn(array $events): string => found(report(str_repeat(sample($events, method: 'testRules'), 10)), 'dataset_churn')[0]['advice'];
+expect(str_contains($advice(['Kernel' => [1, 7_000_000]]),
+        'if they use no container services, extend PHPUnit\\Framework\\TestCase instead of KernelTestCase or WebTestCase.')
+    && str_contains($advice(['Teardown' => [1, 7_000_000]]), 'spends 70% of their time on work each row repeats: setUp() and tearDown(). '
+        . 'The rows run no SQL or request: build in setUpBeforeClass() what they only read, or extend PHPUnit\\Framework\\TestCase'),
+    'dataset advice without a body');
+// SQL without a request is no endpoint: no validator, no functional test.
+$sql = $advice(['AppRefresh' => [1, 7_000_000], 'Execute' => [1, 1_000_000]]);
+expect(str_contains($sql, 'Rows that only read') && !str_contains($sql, 'Validator') && !str_contains($sql, 'endpoint'), 'dataset advice with SQL only');
+// Outbound HTTP, a child process or a driver Dawdle does not see are body work too.
+expect(str_contains($advice(['AppRefresh' => [1, 7_000_000]]), 'The rows run no SQL or request'), 'a quiet body');
+$outbound = found(report(str_repeat(sample(['AppRefresh' => [1, 7_000_000]], method: 'testRules', http: 1_000_000), 10)), 'dataset_churn')[0];
+expect($outbound['body_other_cases'] === 10 && !str_contains($outbound['advice'], 'The rows run no SQL or request'), 'a body with outbound HTTP is not quiet');
 // It locates rows by method and never claims the layers' time: hotspots and the boot findings keep theirs.
 $report = report($rows(10, 7_000_000, ['Kernel' => [1, 1_000_000]]));
 expect(Dawdle\explained(found($report, 'dataset_churn'), ['laravel_app' => 70_000_000]) === [], 'dataset churn explains no layer time');
@@ -799,6 +808,7 @@ try {
     $joined = found($split, 'dataset_churn')[0];
     expect($joined['cases'] === 12 && $joined['exposed_ns'] === 84_000_000 && $joined['wall_ns'] === 120_000_000
         && $joined['examples'][0]['case_index'] === 1, 'dataset rows add up across workers');
+    expect($joined['examples'][0]['body_other_cases'] === 0, 'a data set counts rows with other body I/O');
     $merged = new Dawdle\Findings();
     $shard = Dawdle\shardFinding(json_decode(json_encode($joined), flags: JSON_THROW_ON_ERROR));
     $merged->import([$shard], 0);

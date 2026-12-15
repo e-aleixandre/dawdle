@@ -2,7 +2,7 @@
 
 ## [Unreleased]
 
-- New `dataset_churn` finding: a parametrized test (PHPUnit data providers, Pest `->with()`) of 10 or more rows whose app boot, database reset, setUp and tearDown take at least 60% of their time, located as `<file>::<method>` with `wall_ns`, `body_sql_ops` and `body_requests`. Its advice moves rows that need no SQL or request to `PHPUnit\Framework\TestCase`, and otherwise checks input rules with `Validator::make()` or `ValidatorInterface` beside one functional test of the endpoint. It explains no layer, so hotspots and boot findings keep their own. Additive in `dawdle/2`: `wall_ns`, `body_sql_ops` and `body_requests` are new finding counters that `merge` sums and `diff` ignores.
+- New `dataset_churn` finding: a parametrized test (PHPUnit data providers, Pest `->with()`) of 10 or more rows whose app boot, database reset, setUp and tearDown take at least 60% of their time, located as `<file>::<method>` with `wall_ns`, `body_sql_ops`, `body_requests` and `body_other_cases`. Its advice asks whether rows that run no SQL or request need the framework's base class (`PHPUnit\Framework\TestCase`), and otherwise checks input rules with `Validator::make()` or `ValidatorInterface` beside one functional test of the endpoint. It explains no layer, so hotspots and boot findings keep their own. Additive in `dawdle/2`: `wall_ns`, `body_sql_ops`, `body_requests` and `body_other_cases` are new finding counters that `merge` sums and `diff` ignores.
 
 ## [0.4.0] - 2026-12-15
 
