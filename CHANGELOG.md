@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased]
+## [0.5.0] - 2026-12-15
 
 - New `dataset_churn` finding: a parametrized test (PHPUnit data providers, Pest `->with()`) of 10 or more rows whose app boot, database reset, setUp and tearDown take at least 60% of their time, located as `<file>::<method>` with `wall_ns`, `body_sql_ops`, `body_requests` and `body_other_cases`. Its advice asks whether rows that run no SQL or request need the framework's base class (`PHPUnit\Framework\TestCase`), and otherwise checks input rules with `Validator::make()` or `ValidatorInterface` beside one functional test of the endpoint. It explains no layer, so hotspots and boot findings keep their own. Additive in `dawdle/2`: `wall_ns`, `body_sql_ops`, `body_requests` and `body_other_cases` are new finding counters that `merge` sums and `diff` ignores.
 
@@ -89,6 +89,7 @@
 - Export the `dawdle/1` JSON report, including runner time, per-file totals, bounded findings and explicitly excluded cases.
 - Choose the PHP binary and build a checked module in a private cache, without global PHP configuration.
 
+[0.5.0]: https://github.com/e-aleixandre/dawdle/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/e-aleixandre/dawdle/compare/v0.3.1...v0.4.0
 [0.3.1]: https://github.com/e-aleixandre/dawdle/compare/v0.3.0...v0.3.1
 [0.3.0]: https://github.com/e-aleixandre/dawdle/compare/v0.2.0...v0.3.0

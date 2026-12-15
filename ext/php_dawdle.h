@@ -3,7 +3,7 @@
 
 #include "php.h"
 
-#define PHP_DAWDLE_VERSION "0.4.0"
+#define PHP_DAWDLE_VERSION "0.5.0"
 extern zend_module_entry dawdle_module_entry;
 #define phpext_dawdle_ptr &dawdle_module_entry
 
