@@ -36,7 +36,7 @@
         "image": "https://dawdle.run/assets/og-dawdle.png",
         "applicationCategory": "DeveloperApplication",
         "operatingSystem": ["Linux", "macOS"],
-        "softwareVersion": "0.5.0",
+        "softwareVersion": "0.6.0",
         "softwareRequirements": "Linux x86-64 or ARM64, or macOS on Apple Silicon. 64-bit PHP CLI 8.2–8.6 (ZTS only on 8.6). Profiling requires a C compiler and matching php-config. PHPUnit 9.6, 11.5 or 12.5, Pest 3.8 or 4.7, php artisan test or ParaTest.",
         "license": "https://opensource.org/license/mit/",
         "isAccessibleForFree": true,
@@ -45,8 +45,8 @@
           "price": "0",
           "priceCurrency": "USD"
         },
-        "releaseNotes": "https://github.com/e-aleixandre/dawdle/releases/tag/v0.5.0",
-        "downloadUrl": "https://github.com/e-aleixandre/dawdle/releases/tag/v0.5.0"
+        "releaseNotes": "https://github.com/e-aleixandre/dawdle/releases/tag/v0.6.0",
+        "downloadUrl": "https://github.com/e-aleixandre/dawdle/releases/tag/v0.6.0"
       },
       {
         "@type": "SoftwareSourceCode",
@@ -177,14 +177,22 @@
         </div>
       </div>
       <div class="signals news">
-        <p class="eyebrow">New in v0.5.0</p>
+        <p class="eyebrow">New in v0.6.0</p>
         <div>
-          <h3>Data sets that only reboot.</h3>
-          <p><a href="https://github.com/e-aleixandre/dawdle/blob/main/docs/report.md#findings"><code>dataset_churn</code></a> flags a parametrized test (PHPUnit data providers, Pest datasets) of 10 or more rows that spend at least 60% of their time in boot, reset, <code>setUp</code> and <code>tearDown</code>. It works with <code>merge</code> and <code>diff</code>.</p>
+          <h3>MySQLi, counted like PDO.</h3>
+          <p>Queries through <code>mysqli</code>, object and procedural, reach the same SQL counts and findings as PDO: <code>sql_ops</code>, <code>slow_sql</code>, <code>repeated_reads</code>, <code>destructive_db_reset</code>, <code>setup_sql_ops</code> and <code>dataset_churn</code>. Suites that query only through <code>mysqli</code> now get SQL findings.</p>
         </div>
         <div>
-          <h3>Since v0.4.0: async and shared setup.</h3>
-          <p>PHP Fibers are profiled, one stack per fiber. <code>shared_lifecycle</code> locates the hook many files run, <code>factory_cascade</code> names the shared child factory, and Doctrine and Foundry resets count as <code>database_reset</code>.</p>
+          <h3>Which database did the tests use?</h3>
+          <p><a href="https://github.com/e-aleixandre/dawdle/blob/main/docs/report.md"><code>database_drivers</code></a> lists the drivers the tests connected with (<code>mysql</code>, <code>pgsql</code>, <code>sqlite</code>, <code>mysqli</code>…), never hosts or credentials. <code>merge</code> takes their union and <code>diff</code> warns when they differ. <code>totals.excluded_by_reason</code> counts every excluded case.</p>
+        </div>
+        <div>
+          <h3>Advice that reads the run.</h3>
+          <p>The <code>database_reset</code> hotspot names <code>DatabaseTruncation</code> when it ran. The <code>autoload</code> hotspot starts with <code>opcache.file_cache</code> when cases ran in about one process each. <code>kernel_reboot_churn</code> counts container builds.</p>
+        </div>
+        <div>
+          <h3>Since v0.4.0: data sets, async and shared setup.</h3>
+          <p><code>dataset_churn</code> flags parametrized tests that only reboot. PHP Fibers are profiled, one stack per fiber. <code>shared_lifecycle</code> locates the hook many files run, <code>factory_cascade</code> names the shared child factory, and Doctrine and Foundry resets count as <code>database_reset</code>.</p>
         </div>
       </div>
     </section>
@@ -204,7 +212,7 @@
 
 Profile the suite serially, with our usual filters, and save the report: vendor/bin/dawdle --out dawdle.json vendor/bin/phpunit (or vendor/bin/pest, php artisan test). Keep all data local.
 
-Require schema dawdle/2 and runner_exit 0. Check partial, totals.invalid_tests and totals.clipped_tests. After totals come outside (when present: time outside test cases, such as bootstrap) and excluded, then findings, ranked by suite time: read the first ten (jq '.findings[:10]' dawdle.json, or the top of the file). Each has a kind, a site, exposed_ns summed over the suite, cases, files and advice. Start from the first one, confirm its cause in the code, and check the advice still fits our tests before you follow it. Never sum findings: exposed_ns is time at stake, not a guaranteed saving.
+Require schema dawdle/2 and runner_exit 0. Check partial, totals.invalid_tests and totals.clipped_tests. database_drivers names the databases the tests really used: never assume one from phpunit.xml or .env, CI often overrides them. After totals come outside (when present: time outside test cases, such as bootstrap) and excluded, then findings, ranked by suite time: read the first ten (jq '.findings[:10]' dawdle.json, or the top of the file). Each has a kind, a site, exposed_ns summed over the suite, cases, files and advice. Start from the first one, confirm its cause in the code, and check the advice still fits our tests before you follow it. Never sum findings: exposed_ns is time at stake, not a guaranteed saving.
 
 Time several full runs WITHOUT Dawdle. Make one change and repeat WITHOUT profiling. Preserve cases, assertions and isolation. Report medians and counts before and after.</p>
       </details>
@@ -273,12 +281,12 @@ Time several full runs WITHOUT Dawdle. Make one change and repeat WITHOUT profil
     <section id="release" class="release"><div class="wrap">
       <img alt="" src="assets/dawdle-siesta-mark-dark.svg" width="320" height="320" loading="lazy">
       <div>
-        <p class="eyebrow">v0.5.0 · MIT license</p>
+        <p class="eyebrow">v0.6.0 · MIT license</p>
         <h2>Install with Composer</h2>
         <code class="install">composer require --dev dawdle/dawdle</code>
         <p class="requirements">Linux (x86-64 or ARM64) or macOS (Apple Silicon). Use 64-bit PHP CLI 8.2–8.6 (ZTS only on 8.6). Profiling builds a local extension with <code>cc</code> and matching <code>php-config</code>.</p>
         <p><a href="https://github.com/e-aleixandre/dawdle#first-run">Follow the setup guide</a> or <a href="#agents">get the agent prompt</a>.</p>
-        <p><a href="https://github.com/e-aleixandre/dawdle">GitHub</a> · <a href="https://packagist.org/packages/dawdle/dawdle">Packagist</a> · <a href="https://github.com/e-aleixandre/dawdle/releases/tag/v0.5.0">Release notes</a></p>
+        <p><a href="https://github.com/e-aleixandre/dawdle">GitHub</a> · <a href="https://packagist.org/packages/dawdle/dawdle">Packagist</a> · <a href="https://github.com/e-aleixandre/dawdle/releases/tag/v0.6.0">Release notes</a></p>
       </div>
     </div></section>
   </main>
