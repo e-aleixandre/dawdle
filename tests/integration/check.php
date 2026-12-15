@@ -526,8 +526,10 @@ $checks = [
         $seed = $hooks[markedSite('Lifecycle/SeedsCatalog', 'seed')] ?? [];
         $base = $hooks[markedSite('Lifecycle/ApiTestCase', 'base')] ?? [];
         $unseed = $hooks[markedSite('Lifecycle/SeedsCatalog', 'unseed')] ?? [];
-        // OrdersTest's own setUp runs for one file only: it is not shared.
-        ensure(count($hooks) === 3 && $seed && $base && $unseed, "$name: shared hooks");
+        // A pass-through tearDown keeps only its own few microseconds; OrdersTest's own setUp runs for one file only.
+        $passthrough = $hooks[markedSite('Lifecycle/ApiTestCase', 'passthrough')]['exposed_ns'] ?? 0;
+        unset($hooks[markedSite('Lifecycle/ApiTestCase', 'passthrough')]);
+        ensure(count($hooks) === 3 && $seed && $base && $unseed && $passthrough < 1_000_000, "$name: shared hooks");
         foreach ([$seed, $base, $unseed] as $hook) {
             ensure($hook['cases'] === 4 && $hook['files'] === 2 && $hook['framework'] === 'laravel', "$name: cases and files of a hook");
         }

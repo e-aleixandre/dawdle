@@ -630,7 +630,10 @@ expect(str_contains(found(report($hooked('tests/A.php', $pest) . $hooked('tests/
     'Pest hooks are narrowed by directory');
 $clipped = report(str_replace("T\t10000000\t0\t", "T\t10000000\t8\t", $hooked('tests/A.php', $base) . $hooked('tests/B.php', $base)));
 expect(!found($clipped, 'shared_lifecycle') && $clipped['totals']['clipped_limits'] === ['lifecycle_hooks' => 2], 'a full hook table drops hooks');
-foreach ([$base . $base, $hook('setup', 'x.php:1', 0, 0), $hook('setup', 'x.php:1', 5, 3, 2, 1), $hook('teardown', 'x.php:1', 5, 0, 0, 0, 2, 1),
+$small = $hook('setup', 'tests/BaseCase.php:12', 2_000_000, 1_000_000, 0, 0, 1, 1);
+$twice = found(report($hooked('tests/A.php', $small . $small) . $hooked('tests/B.php', $base)), 'shared_lifecycle');
+expect(count($twice) === 1 && $twice[0]['exposed_ns'] === 9_000_000 && $twice[0]['unused_db_cases'] === 2, 'hooks that share a site add up');
+foreach ([$hook('setup', 'x.php:1', 0, 0), $hook('setup', 'x.php:1', 5, 3, 2, 1), $hook('teardown', 'x.php:1', 5, 0, 0, 0, 2, 1),
     $hook('setup', 'x.php:1', 5, 0, 0, 0, 0, 1), $hook('setup', 'x.php:1', 7_000_000, 0), $hook('setup', 'x.php:1', 5, 0, 0, 0, 3),
     $hook('body', 'x.php:1', 5, 0), $hook('setup', '', 5, 0)] as $bad) {
     try {

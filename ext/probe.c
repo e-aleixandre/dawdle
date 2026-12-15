@@ -386,9 +386,10 @@ static void fiber_leave(zend_fiber_context *from, ns t)
     unsigned base = fibers.chain[--fibers.running].base, n = c->depth - base, slot = 0;
     if (!n)
         return;
-    /* The engine ends the frames of a finished fiber before this switch. */
+    /* The engine ends the frames of a finished fiber before this switch,
+     * unless a fatal error bailed out of it: the process is ending. */
     if (from->status == ZEND_FIBER_STATUS_DEAD) {
-        c->invalid = "stack";
+        c->invalid = "aborted";
         return;
     }
     while (slot < MAX_FIBERS && fibers.suspended[slot].context)
@@ -470,18 +471,20 @@ static void switch_fiber(zend_fiber_context *from, zend_fiber_context *to)
 /* A context address can be reused by the next fiber. */
 static void destroy_fiber(zend_fiber_context *context)
 {
+    if (trace_off())
+        return;
     for (unsigned slot = 0; slot < MAX_FIBERS; slot++)
         if (fibers.suspended[slot].context == context)
             fibers.suspended[slot].context = NULL;
 }
 
 /* Hooks are followed in the case's own context only, never inside a fiber. */
-void probe_hook(zend_execute_data *e, int begin)
+void probe_hook(zend_execute_data *e, enum hook_call call)
 {
-    if (!probe_timing() || fibers.running || !evidence_hook_changes(e, begin))
+    if (!probe_timing() || fibers.running || !evidence_hook_changes(e, call))
         return;
     tick(now());
-    evidence_hook(e, begin);
+    evidence_hook(e, call);
 }
 
 static int collect(void)

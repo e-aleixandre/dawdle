@@ -445,6 +445,25 @@ function lifecycleRow(array $row, int $wall): array
 }
 
 /**
+ * Two declarations can share a site, such as paths cut at the same length: they add up.
+ * @param array<string, array<string, mixed>> $hooks
+ * @param array<string, mixed> $hook
+ */
+function addHook(array &$hooks, array $hook): void
+{
+    $key = "{$hook['scope']} {$hook['site']}";
+    if (isset($hooks[$key])) {
+        foreach (['exposed_ns', 'phase_ns', 'nested_sleep_ns', 'nested_hash_ns', 'sql_ops'] as $field) {
+            $hook[$field] += $hooks[$key][$field];
+        }
+        if (isset($hook['unused_db_cases'])) {
+            $hook['unused_db_cases'] = max($hook['unused_db_cases'], $hooks[$key]['unused_db_cases']);
+        }
+    }
+    $hooks[$key] = $hook;
+}
+
+/**
  * Setup hooks only time while setup runs, and no hook runs more statements than the case.
  * @param array<string, mixed> $m
  * @param array<string, array<string, mixed>> $hooks
@@ -636,8 +655,8 @@ function readTrace($fp, ?bool &$complete = null, bool $allowEmpty = false, ?Fixt
                     }
                     break;
                 case 'H':
-                    if ($case !== null && $context !== null && $n === 8 && !isset($hooks["$row[0] $row[1]"])) {
-                        $hooks["$row[0] $row[1]"] = lifecycleRow($row, $case['wall']);
+                    if ($case !== null && $context !== null && $n === 8) {
+                        addHook($hooks, lifecycleRow($row, $case['wall']));
                         continue 2;
                     }
                     break;

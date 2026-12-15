@@ -70,7 +70,8 @@ The run's outcome, `totals`, `outside` (when present), `excluded` and `findings`
     The SQL statements and child processes that a database reset runs count in `database_reset`, not in `pdo` or `process`: they are the reset's own work, such as migrations or a schema dump loaded with the database client. The resets are Laravel's `RefreshDatabase`, `DatabaseMigrations`, `DatabaseTruncation`, `migrate:fresh`, `migrate` and `migrate:rollback`; Doctrine's `SchemaTool` `createSchema`, `dropSchema`, `dropDatabase` and `updateSchema` (`SchemaTool`), the fixtures `ORMPurger::purge` (`OrmPurge`), and Doctrine Migrations' `DbalMigrator::migrate` and `TableMetadataStorage::ensureInitialized` (`DoctrineMigrate`); and Foundry 2's ORM and MongoDB schema resetters (`resetBeforeFirstTest`, `resetBeforeEachTest`), behind both its `ResetDatabase` trait and attribute (`FoundryReset`); the global stories Foundry loads after a reset stay fixture work. Loading a Laravel schema dump (`SchemaLoad`) is also `database_reset`.
   - `events`: per event `calls` and `inclusive_ns`. Inclusive times overlap and
     must not be added together. A call inside a PHP Fiber counts only while its fiber
-    runs: the time it waits suspended belongs to whatever runs meanwhile. Some events count what boots repeat: `ConfigReload`
+    runs: the time it waits suspended belongs to whatever runs meanwhile. Test
+    requests that fibers make concurrently share one request scope for `repeated_reads`. Some events count what boots repeat: `ConfigReload`
     and `RouteReload` are Laravel's `LoadConfiguration::loadConfigurationFiles` and
     `RouteServiceProvider::loadRoutes` in a later application bootstrap than the
     first one of the process that loaded them (config and routes not cached), and
@@ -411,8 +412,11 @@ Check caches, pending GC and references surviving teardown before inferring a le
   vendor code. A hook is its declaration (`site`; a trait's method keeps the
   trait's file), and its time is **net**: only while it is the innermost hook
   open, so a base class, the trait it calls and the leaf's own `setUp()` each
-  get their own part, and never while the framework boots or resets the
-  database (the boot and `database_reset` layers report that). It is a finding
+  get their own part. What a framework's own `setUp()` or `tearDown()` does
+  (Laravel's, Testbench's, Pest's), and booting or resetting the database
+  anywhere, is no hook's time, so a base class that only calls
+  `parent::setUp()` keeps almost none. A closure called inside one of these
+  hooks, such as a callback, stays part of it. It is a finding
   only when cases of at least two files run it: a hook of one file is that
   file's own setup, as `repeated_fixture_world` reports. `unused_db_cases`
   counts the `setup` cases where the hook ran SQL and the test body then ran
@@ -420,7 +424,9 @@ Check caches, pending GC and references surviving teardown before inferring a le
   and password hashing inside it (`nested_sleep_ns`, `nested_hash_ns`), and
   explains only `phase_ns` of its layer, so a hook whose time is SQL leaves the
   `pdo` layer to its own findings. Hooks called by hand from a test body, or
-  inside a fiber, are not followed.
+  inside a fiber, are not followed. `dawdle merge` only sees what each shard
+  reported, so a hook (or a child factory) that each shard runs in one file
+  only is not merged into a finding, as with `--min-ms`.
 - `repeated_fixture_world` groups at least three cases of one file and class,
   across worker and isolated processes too, with the same nonempty counts of setup SQL operations, flushes, factory
   work and fixture loads. The setup portion outside observed framework boot

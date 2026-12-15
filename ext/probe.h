@@ -320,8 +320,14 @@ void probe_leave(zend_execute_data *e, zval *value);
 void probe_run(zend_execute_data *e);
 void probe_park_case(void);
 void probe_count_command(void);
-/* A lifecycle hook begins or ends (see evidence_hook_enter). */
-void probe_hook(zend_execute_data *e, int begin);
+/* What a lifecycle call does to the open hooks (see evidence_hook). */
+enum hook_call {
+    HOOK_END,      /* A hook or a framework's setUp or tearDown returns. */
+    HOOK_OWN,      /* A hook method of the application's tests. */
+    HOOK_CLOSURE,  /* A closure bound to a test: a hook unless one of the application's is already open. */
+    HOOK_FRAMEWORK /* A framework's setUp or tearDown: its time is no application hook's. */
+};
+void probe_hook(zend_execute_data *e, enum hook_call call);
 
 /* Evidence (evidence.c), called by the accounting for each case frame. */
 void evidence_start(void);
@@ -332,8 +338,8 @@ void evidence_tick(int group, ns elapsed);
 void evidence_leave(const struct case_frame *f, zend_execute_data *e, ns elapsed);
 /* Whether a lifecycle hook beginning or ending changes the open hooks, which
  * evidence_hook then does once the time before it is accounted. */
-int evidence_hook_changes(zend_execute_data *e, int begin);
-void evidence_hook(zend_execute_data *e, int begin);
+int evidence_hook_changes(zend_execute_data *e, enum hook_call call);
+void evidence_hook(zend_execute_data *e, enum hook_call call);
 int vendor_path(const char *path);
 int evidence_scan_visit(zend_execute_data *e);
 int evidence_hashing_group(zend_execute_data *e);

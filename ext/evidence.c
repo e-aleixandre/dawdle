@@ -823,22 +823,31 @@ void evidence_tick(int g, ns d)
 
 /* Hooks only time the setup and teardown of a case; called with the same hook
  * elsewhere, as a test calling a setUp helper from its body, they are not hooks. */
-int evidence_hook_changes(zend_execute_data *e, int begin)
+int evidence_hook_changes(zend_execute_data *e, enum hook_call call)
 {
     const struct evidence *ev = &probe_evidence;
-    if (begin)
-        return (ACTIVE(Setup) || ACTIVE(Teardown)) && ev->lifecycle.depth < HOOK_DEPTH;
-    return ev->lifecycle.depth && ev->lifecycle.open[ev->lifecycle.depth - 1].frame == e;
+    unsigned depth = ev->lifecycle.depth;
+    if (call == HOOK_END)
+        return depth && ev->lifecycle.open[depth - 1].frame == e;
+    /* A closure inside one of the application's hooks, such as a callback, is part of that hook. */
+    if (call == HOOK_CLOSURE && depth && ev->lifecycle.open[depth - 1].hook >= 0)
+        return 0;
+    return (ACTIVE(Setup) || ACTIVE(Teardown)) && depth < HOOK_DEPTH;
 }
 
 /* A hook is its declaration: a trait's method keeps the trait's file, and every
- * instance of a closure its line. Past the table, a hook still hides its time
- * from the hooks around it. */
-void evidence_hook(zend_execute_data *e, int begin)
+ * instance of a closure its line. A framework's setUp or tearDown, and a hook
+ * past the table, still hide their time from the hooks around them. */
+void evidence_hook(zend_execute_data *e, enum hook_call call)
 {
     struct evidence *ev = &probe_evidence;
-    if (!begin) {
+    if (call == HOOK_END) {
         --ev->lifecycle.depth;
+        return;
+    }
+    if (call == HOOK_FRAMEWORK) {
+        ev->lifecycle.open[ev->lifecycle.depth].frame = e;
+        ev->lifecycle.open[ev->lifecycle.depth++].hook = -1;
         return;
     }
     const zend_string *file = e->func->op_array.filename;

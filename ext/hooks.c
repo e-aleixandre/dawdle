@@ -6,6 +6,7 @@
 #endif
 #include "probe.h"
 #include "Zend/zend_attributes.h"
+#include <ctype.h>
 
 #define BEGIN(x)                                                                                             \
     static void begin_##x(zend_execute_data *e)                                                              \
@@ -58,42 +59,66 @@ static void conditional_end(zend_execute_data *e, zval *value)
  * open their phase, and every hook also times itself (see evidence_hook). */
 static void hook_begin(zend_execute_data *e)
 {
-    probe_hook(e, 1);
+    probe_hook(e, HOOK_OWN);
 }
 
 static void hook_end(zend_execute_data *e, zval *value)
 {
     (void)value;
-    probe_hook(e, 0);
+    probe_hook(e, HOOK_END);
 }
 
 static void setup_hook(zend_execute_data *e)
 {
     probe_enter(Setup, e);
-    probe_hook(e, 1);
+    probe_hook(e, HOOK_OWN);
 }
 
 static void teardown_hook(zend_execute_data *e)
 {
     probe_enter(Teardown, e);
-    probe_hook(e, 1);
+    probe_hook(e, HOOK_OWN);
 }
 
 static void phase_hook_end(zend_execute_data *e, zval *value)
 {
-    probe_hook(e, 0);
+    probe_hook(e, HOOK_END);
     probe_leave(e, value);
+}
+
+static void closure_hook(zend_execute_data *e)
+{
+    probe_hook(e, HOOK_CLOSURE);
+}
+
+/* A framework's setUp or tearDown, such as Laravel's: what it does on its own is not the subclass's hook. */
+static void framework_setup(zend_execute_data *e)
+{
+    probe_enter(Setup, e);
+    probe_hook(e, HOOK_FRAMEWORK);
+}
+
+static void framework_teardown(zend_execute_data *e)
+{
+    probe_enter(Teardown, e);
+    probe_hook(e, HOOK_FRAMEWORK);
+}
+
+static void framework_attribute(zend_execute_data *e)
+{
+    test_hook(e);
+    probe_hook(e, HOOK_FRAMEWORK);
 }
 
 static void attribute_hook(zend_execute_data *e)
 {
     test_hook(e);
-    probe_hook(e, 1);
+    probe_hook(e, HOOK_OWN);
 }
 
 static void attribute_hook_end(zend_execute_data *e, zval *value)
 {
-    probe_hook(e, 0);
+    probe_hook(e, HOOK_END);
     conditional_end(e, value);
 }
 
@@ -568,9 +593,12 @@ static int own_test_code(zend_function *f)
     return !vendor_path(path) && !strstr(path, "eval()") && !strstr(path, "://");
 }
 
+/* setUpDatabase, not setUploadedFile. */
 static int has_prefix(zend_function *f, const char *prefix)
 {
-    return !strncmp(ZSTR_VAL(f->common.function_name), prefix, strlen(prefix));
+    const char *name = ZSTR_VAL(f->common.function_name);
+    size_t n = strlen(prefix);
+    return !strncmp(name, prefix, n) && (!name[n] || isupper((unsigned char)name[n]));
 }
 
 static int has_attribute(zend_function *f, const char *lowercase_name)
@@ -591,13 +619,12 @@ static int structural(zend_function *f, zend_observer_fcall_handlers *out)
         if (own_test_code(f))
             *out = (zend_observer_fcall_handlers){setup ? setup_hook : teardown_hook, phase_hook_end};
         else if (is_test_case(ce))
-            *out = (zend_observer_fcall_handlers){setup ? begin_Setup : begin_Teardown, probe_leave};
+            *out = (zend_observer_fcall_handlers){setup ? framework_setup : framework_teardown, phase_hook_end};
         return 1;
     }
     if (has_attribute(f, "phpunit\\framework\\attributes\\before") ||
         has_attribute(f, "phpunit\\framework\\attributes\\after")) {
-        *out = own_test_code(f) ? (zend_observer_fcall_handlers){attribute_hook, attribute_hook_end}
-                                : (zend_observer_fcall_handlers){test_hook, conditional_end};
+        *out = (zend_observer_fcall_handlers){own_test_code(f) ? attribute_hook : framework_attribute, attribute_hook_end};
         return 1;
     }
     /* Helpers such as Laravel's setUp{Trait} and tearDown{Trait} methods. */
@@ -633,9 +660,9 @@ zend_observer_fcall_handlers hooks_for(zend_execute_data *e)
     zend_function *f = e->func;
     if (!probe_observing() || !f->common.function_name || (f->common.fn_flags & ZEND_ACC_GENERATOR))
         return none;
-    /* Closures are only hooks, such as Pest's beforeEach and afterEach. */
-    if (f->common.fn_flags & ZEND_ACC_CLOSURE)
-        return own_test_code(f) ? (zend_observer_fcall_handlers){hook_begin, hook_end} : none;
+    /* Closures bound to a test are hooks, such as Pest's beforeEach and afterEach. */
+    if ((f->common.fn_flags & ZEND_ACC_CLOSURE) && own_test_code(f))
+        return (zend_observer_fcall_handlers){closure_hook, hook_end};
     zend_class_entry *ce = f->common.scope;
     if (!ce || !*ZSTR_VAL(ce->name)) {
         for (size_t i = 0; i < sizeof functions / sizeof *functions; ++i)

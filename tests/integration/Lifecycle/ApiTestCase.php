@@ -28,4 +28,10 @@ abstract class ApiTestCase extends TestCase
         }
         $this->app['config']->set('app.key', $key);
     }
+
+    // Only passes through: what Testbench does when it tears down is not this hook's time.
+    protected function tearDown(): void // site: passthrough
+    {
+        parent::tearDown();
+    }
 }
