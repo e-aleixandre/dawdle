@@ -13,7 +13,7 @@ require __DIR__ . '/report.php';
 require __DIR__ . '/aggregate.php';
 require __DIR__ . '/runner.php';
 
-const VERSION = '0.3.1';
+const VERSION = '0.4.0';
 
 /** @param list<string> $args */
 function optionValue(string $key, ?string $value, array &$args): string

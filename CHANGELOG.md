@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased]
+## [0.4.0] - 2026-12-15
 
 - A clipped counter only silences the findings that read it. `clipped` is now a set of bounded tables, and the new `clipped_limits` (in `totals` and `files`, only when some case clipped) counts the cases that overflowed each: `sql_templates` (4,096 distinct SQL statements) leaves out scoped and factory `repeated_reads`; `managed_scans` (32,768 Doctrine scans, or object handles from 262,144) leaves out `growing_managed_set` and `heavy_identity_map`; `factory_classes` (64 classes, or a name over 255 bytes) leaves out `factory_cascade`. `lazy_loading`, `kernel_reboot_churn`, `over_booted_test`, `repeated_fixture_world` and the rest are no longer dropped for an unrelated limit. `clipped_tests` keeps its meaning, and the terminal warning names the limits.
 - Doctrine and Foundry database resets own their work, as Laravel's do: the statements and child processes run inside Doctrine's `SchemaTool` (`createSchema`, `dropSchema`, `dropDatabase`, `updateSchema`), the fixtures `ORMPurger::purge`, Doctrine Migrations (`DbalMigrator::migrate`, `TableMetadataStorage::ensureInitialized`) and Foundry 2's ORM and MongoDB schema resetters count in `database_reset` (new events `SchemaTool`, `OrmPurge`, `DoctrineMigrate`, `FoundryReset`), never as manual `destructive_db_reset`, `slow_sql` or fixture setup work. A `database_reset` hotspot outside Laravel names what rebuilt the database and how to build it once.
@@ -85,6 +85,7 @@
 - Export the `dawdle/1` JSON report, including runner time, per-file totals, bounded findings and explicitly excluded cases.
 - Choose the PHP binary and build a checked module in a private cache, without global PHP configuration.
 
+[0.4.0]: https://github.com/e-aleixandre/dawdle/compare/v0.3.1...v0.4.0
 [0.3.1]: https://github.com/e-aleixandre/dawdle/compare/v0.3.0...v0.3.1
 [0.3.0]: https://github.com/e-aleixandre/dawdle/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/e-aleixandre/dawdle/compare/v0.1.0...v0.2.0
