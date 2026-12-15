@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace Dawdle\Tests;
 
 use mysqli;
+use mysqli_sql_exception;
+use mysqli_stmt;
 use PHPUnit\Framework\TestCase;
 
 /**
@@ -21,6 +23,7 @@ final class MysqliTest extends TestCase
         $db = self::connect();
         $db->query('CREATE TABLE IF NOT EXISTS dawdle_items (id INT PRIMARY KEY, name VARCHAR(32))');
         $db->query("REPLACE INTO dawdle_items VALUES (1, 'canary')");
+        $db->query('CREATE TABLE IF NOT EXISTS dawdle_kept (id INT)');
         $db->close();
     }
 
@@ -45,7 +48,6 @@ final class MysqliTest extends TestCase
             self::assertTrue($stmt->execute());
             $stmt->bind_result($name);
             self::assertTrue($stmt->fetch());
-            // The next statement can take this one's handle: it must not inherit its template.
             $stmt->close();
         }
         self::assertSame([['id' => 1]], $db->execute_query('SELECT id FROM dawdle_items WHERE id = ?', [1])->fetch_all(MYSQLI_ASSOC));
@@ -77,5 +79,46 @@ final class MysqliTest extends TestCase
         self::assertTrue(mysqli_query($db, 'DROP TABLE dawdle_scratch'));
         // PDO beside mysqli: the report names both drivers.
         self::assertSame(1, (int) (new \PDO('sqlite::memory:'))->query('SELECT 1')->fetchColumn());
+    }
+
+    /** Every way a statement starts keeps its own kind, transaction control is no statement, and later results are fetches. */
+    public function testStatementLifecycles(): void
+    {
+        // new mysqli() alone only initializes: real_connect() is the one connection.
+        $db = new mysqli();
+        self::assertTrue($db->real_connect((string) getenv('MYSQL_TEST_HOST'), (string) getenv('MYSQL_TEST_USER'),
+            (string) getenv('MYSQL_TEST_PASSWORD'), (string) getenv('MYSQL_TEST_DATABASE'), (int) (getenv('MYSQL_TEST_PORT') ?: 3306)));
+        // A freed TRUNCATE leaves its handle to the next statement, which must not inherit its kind.
+        $truncate = $db->prepare('TRUNCATE TABLE dawdle_kept');
+        self::assertTrue($truncate->execute());
+        $truncate->close();
+        unset($truncate);
+        $built = new mysqli_stmt($db, 'SELECT 2');
+        self::assertTrue($built->execute());
+        $built->close();
+        unset($built);
+        // Initialized, prepared in place and run through mysqli_stmt_execute's alias where it exists.
+        $init = mysqli_stmt_init($db);
+        self::assertTrue(mysqli_stmt_prepare($init, 'TRUNCATE TABLE dawdle_kept'));
+        $execute = function_exists('mysqli_execute') ? 'mysqli_execute' : 'mysqli_stmt_execute';
+        self::assertTrue(@$execute($init));
+        try {
+            $db->stmt_init()->prepare('NOT SQL');
+            self::fail('Expected a syntax error');
+        } catch (mysqli_sql_exception) {
+        }
+        self::assertTrue($db->begin_transaction());
+        self::assertTrue($db->query('SAVEPOINT dawdle'));
+        self::assertTrue($db->query('ROLLBACK TO dawdle'));
+        self::assertTrue($db->rollback());
+        self::assertTrue($db->multi_query('SELECT 1; SELECT 2'));
+        do {
+            $result = $db->store_result();
+            if ($result) {
+                $result->free();
+            }
+        } while ($db->more_results() && $db->next_result());
+        $db->query('SELECT 3', MYSQLI_ASYNC);
+        self::assertSame(['3'], $db->reap_async_query()->fetch_row());
     }
 }

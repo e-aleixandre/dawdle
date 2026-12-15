@@ -120,7 +120,7 @@ final class Findings
         usort($found, static fn(array $a, array $b): int
             => [weight($b, $explained), $b['cases'] ?? 0] <=> [weight($a, $explained), $a['cases'] ?? 0]);
         foreach ($found as &$f) {
-            $f['advice'] = advice($f, $totals['events'] ?? [], $project, fewCasesPerProcess($totals['tests'] ?? 0, $processes));
+            $f['advice'] = advice($f, $totals['events'] ?? [], $project, $totals['tests'] ?? 0, $processes);
         }
         unset($f);
         return array_map(order(...), $found);

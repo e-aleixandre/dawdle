@@ -87,7 +87,7 @@ jobs:
       - name: Native warnings, both build paths and PHPUnit / Pest
         run: |
           # Without a server this PHP must not have mysqli: Dawdle runs there too.
-          if [ -z "$MYSQL_TEST_HOST" ]; then ! php -m | grep -qx mysqli; fi
+          if [ -z "$MYSQL_TEST_HOST" ] && php -m | grep -qx mysqli; then echo 'mysqli must be absent here' >&2; exit 1; fi
           "$CC" -O3 -Wall -Wextra -Werror -fPIC -shared -DCOMPILE_DL_DAWDLE=1 $(php-config --includes) ext/*.c -o /tmp/check.so
           composer test
           composer test:dist

@@ -228,10 +228,28 @@ static void routes_begin(zend_execute_data *e)
     reload_begin(e, &first, RouteReload);
 }
 
-/* A connection that opened names its driver in the report. */
+/* new mysqli() without arguments only initializes the object, as mysqli_init()
+ * does: a later real_connect() is the connection. */
+static int mysqli_init_only(const zend_execute_data *e)
+{
+    const zend_class_entry *ce = e->func->common.scope;
+    return ce && !ZEND_CALL_NUM_ARGS(e) && zend_string_equals_literal(ce->name, "mysqli") &&
+           zend_string_equals_literal(e->func->common.function_name, "__construct");
+}
+
+static void connect_begin(zend_execute_data *e)
+{
+    if (!mysqli_init_only(e))
+        probe_enter(Connect, e);
+}
+
+/* A connection that opened names its driver in the report. Without
+ * exceptions, mysqli_connect() and real_connect() return false on failure. */
 static void connect_end(zend_execute_data *e, zval *value)
 {
-    if (!EG(exception))
+    if (mysqli_init_only(e))
+        return;
+    if (!EG(exception) && !(value && Z_TYPE_P(value) == IS_FALSE))
         evidence_driver(e);
     probe_leave(e, value);
 }
@@ -274,7 +292,7 @@ static const zend_observer_fcall_handlers specials[] = {
     [BOOTSTRAP - GROUP_COUNT] = {bootstrap_begin, probe_leave},
     [CONFIG_FILES - GROUP_COUNT] = {config_begin, conditional_end},
     [ROUTE_FILES - GROUP_COUNT] = {routes_begin, conditional_end},
-    [CONNECT - GROUP_COUNT] = {begin_Connect, connect_end},
+    [CONNECT - GROUP_COUNT] = {connect_begin, connect_end},
     [PREPARE_STATEMENT - GROUP_COUNT] = {begin_Prepare, prepare_end},
     [NEW_STATEMENT - GROUP_COUNT] = {NULL, statement_end},
 };
@@ -323,8 +341,21 @@ static const struct rule functions[] = {
     {NULL, "mysqli_stmt_init", INTERNAL_FUNCTION, NEW_STATEMENT},
     {NULL, "mysqli_stmt_execute", INTERNAL_FUNCTION, Execute},
     {NULL, "mysqli_execute", INTERNAL_FUNCTION, Execute},
+    /* Results: rows, results that multi_query and async queries leave for later, and their wait. */
     {NULL, "mysqli_stmt_fetch", INTERNAL_FUNCTION, Fetch},
-    {NULL, "mysqli_fetch_", NAME_PREFIX | INTERNAL_FUNCTION, Fetch},
+    {NULL, "mysqli_stmt_get_result", INTERNAL_FUNCTION, Fetch},
+    {NULL, "mysqli_stmt_store_result", INTERNAL_FUNCTION, Fetch},
+    {NULL, "mysqli_fetch_assoc", INTERNAL_FUNCTION, Fetch},
+    {NULL, "mysqli_fetch_row", INTERNAL_FUNCTION, Fetch},
+    {NULL, "mysqli_fetch_array", INTERNAL_FUNCTION, Fetch},
+    {NULL, "mysqli_fetch_object", INTERNAL_FUNCTION, Fetch},
+    {NULL, "mysqli_fetch_all", INTERNAL_FUNCTION, Fetch},
+    {NULL, "mysqli_fetch_column", INTERNAL_FUNCTION, Fetch},
+    {NULL, "mysqli_store_result", INTERNAL_FUNCTION, Fetch},
+    {NULL, "mysqli_use_result", INTERNAL_FUNCTION, Fetch},
+    {NULL, "mysqli_next_result", INTERNAL_FUNCTION, Fetch},
+    {NULL, "mysqli_reap_async_query", INTERNAL_FUNCTION, Fetch},
+    {NULL, "mysqli_poll", INTERNAL_FUNCTION, Fetch},
     {NULL, "mysqli_begin_transaction", INTERNAL_FUNCTION, Transaction},
     {NULL, "mysqli_commit", INTERNAL_FUNCTION, Transaction},
     {NULL, "mysqli_rollback", INTERNAL_FUNCTION, Transaction},
@@ -381,6 +412,11 @@ static const struct rule methods[] = {
     {"mysqli", "execute_query", INTERNAL_CLASS, Direct},
     {"mysqli", "prepare", INTERNAL_CLASS, PREPARE_STATEMENT},
     {"mysqli", "stmt_init", INTERNAL_CLASS, NEW_STATEMENT},
+    {"mysqli", "store_result", INTERNAL_CLASS, Fetch},
+    {"mysqli", "use_result", INTERNAL_CLASS, Fetch},
+    {"mysqli", "next_result", INTERNAL_CLASS, Fetch},
+    {"mysqli", "reap_async_query", INTERNAL_CLASS, Fetch},
+    {"mysqli", "poll", INTERNAL_CLASS, Fetch},
     {"mysqli", "begin_transaction", INTERNAL_CLASS, Transaction},
     {"mysqli", "commit", INTERNAL_CLASS, Transaction},
     {"mysqli", "rollback", INTERNAL_CLASS, Transaction},
@@ -390,7 +426,14 @@ static const struct rule methods[] = {
     {"mysqli_stmt", "prepare", INTERNAL_CLASS, PREPARE_STATEMENT},
     {"mysqli_stmt", "execute", INTERNAL_CLASS, Execute},
     {"mysqli_stmt", "fetch", INTERNAL_CLASS, Fetch},
-    {"mysqli_result", "fetch_", INTERNAL_CLASS | NAME_PREFIX, Fetch},
+    {"mysqli_stmt", "get_result", INTERNAL_CLASS, Fetch},
+    {"mysqli_stmt", "store_result", INTERNAL_CLASS, Fetch},
+    {"mysqli_result", "fetch_assoc", INTERNAL_CLASS, Fetch},
+    {"mysqli_result", "fetch_row", INTERNAL_CLASS, Fetch},
+    {"mysqli_result", "fetch_array", INTERNAL_CLASS, Fetch},
+    {"mysqli_result", "fetch_object", INTERNAL_CLASS, Fetch},
+    {"mysqli_result", "fetch_all", INTERNAL_CLASS, Fetch},
+    {"mysqli_result", "fetch_column", INTERNAL_CLASS, Fetch},
 
     /* Doctrine resets: they own the statements they run. */
     {"Doctrine\\ORM\\Tools\\SchemaTool", "createSchema", 0, SchemaTool},

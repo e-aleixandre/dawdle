@@ -720,26 +720,33 @@ $checks = [
 
     // mysqli statements feed the same SQL layer and detectors as PDO's; see MysqliTest.php for the counts.
     'MysqliTest' => static function (string $raw, string $name): void {
-        $r = validate($name, $raw, 3);
+        $r = validate($name, $raw, 4);
         $t = $r['totals'];
-        exact($t, ['Connect' => 4, 'Direct' => 12, 'Prepare' => 8, 'Execute' => 13, 'Fetch' => 14], $name);
-        ensure($t['sql_ops'] === 25 && $t['layers_ns']['pdo'] > 0 && $t['db_without_pdo_tests'] === 0 && $r['outside']['sql_ops'] === 2,
+        exact($t, ['Connect' => 5, 'Direct' => 14, 'Prepare' => 11, 'Execute' => 16, 'Fetch' => 26, 'Transaction' => 4], $name);
+        ensure($t['sql_ops'] === 30 && $t['layers_ns']['pdo'] > 0 && $t['db_without_pdo_tests'] === 0 && $r['outside']['sql_ops'] === 3,
             "$name: mysqli statements in and outside the cases");
         ensure($r['database_drivers'] === ['mysqli', 'sqlite'], "$name: drivers " . json_encode($r['database_drivers']));
         $reads = found($r, 'repeated_reads');
         ensure(count($reads) === 1 && $reads[0]['scope'] === 'body' && $reads[0]['peak_select_count'] === 6
             && ($reads[0]['site'] ?? '') === markedSite($name, 'query') && array_keys(examples($reads)) === ['testObjectApiRepeatsReads'],
             "$name: repeated reads through mysqli, and none for one statement executed six times");
-        $resets = found($r, 'destructive_db_reset');
-        ensure(count($resets) === 1 && $resets[0]['scope'] === 'body' && $resets[0]['truncate_ops'] === 1 && $resets[0]['ddl_ops'] === 2
-            && siteOf($resets[0], $name) && array_keys(examples($resets)) === ['testManualResetInBody'],
-            "$name: a manual reset, also through a prepared statement");
+        // A statement that takes a freed TRUNCATE's handle does not inherit it: two truncations, not three.
+        $resets = examples(found($r, 'destructive_db_reset'));
+        ksort($resets);
+        ensure(array_keys($resets) === ['testManualResetInBody', 'testStatementLifecycles']
+            && [$resets['testManualResetInBody']['truncate_ops'], $resets['testManualResetInBody']['ddl_ops']] === [1, 2]
+            && [$resets['testStatementLifecycles']['truncate_ops'], $resets['testStatementLifecycles']['ddl_ops']] === [2, 0]
+            && !array_filter($resets, static fn(array $x): bool => $x['finding']['scope'] !== 'body' || !siteOf($x['finding'], $name)),
+            "$name: manual resets, also through prepared statements, got " . json_encode(array_map(static fn(array $x): array
+                => [$x['truncate_ops'], $x['ddl_ops']], $resets)));
     },
 
     // The DSN's scheme, lowercased, and only for a connection that opened.
     'DriverTest' => static function (string $raw, string $name): void {
-        $r = validate($name, $raw, 5);
-        ensure($r['database_drivers'] === ['sqlite'] && calls($r['totals'], 'Connect') === 5, "$name: drivers " . json_encode($r['database_drivers']));
+        $r = validate($name, $raw, 6);
+        // The failed mysqli_connect() is a timed connection attempt; new mysqli() alone is none.
+        $connects = 5 + (int) extension_loaded('mysqli');
+        ensure($r['database_drivers'] === ['sqlite'] && calls($r['totals'], 'Connect') === $connects, "$name: drivers " . json_encode($r['database_drivers']));
     },
 
     'TruncationTest' => static function (string $raw, string $name): void {

@@ -476,12 +476,15 @@ static inline int pdo_call(const zend_execute_data *e)
     return ce && !strncmp(ZSTR_VAL(ce->name), "PDO", 3);
 }
 
-/* A mysqli_stmt method, or a procedural mysqli_stmt_* function. */
+/* A mysqli_stmt method, or a procedural function on a statement: mysqli_stmt_*
+ * and mysqli_execute, the alias of mysqli_stmt_execute. */
 static inline int mysqli_stmt_call(const zend_execute_data *e)
 {
     const zend_class_entry *ce = e->func->common.scope;
+    const zend_string *name = e->func->common.function_name;
     return ce ? zend_string_equals_literal(ce->name, "mysqli_stmt")
-              : !strncmp(ZSTR_VAL(e->func->common.function_name), "mysqli_stmt_", strlen("mysqli_stmt_"));
+              : !strncmp(ZSTR_VAL(name), "mysqli_stmt_", strlen("mysqli_stmt_")) ||
+                    zend_string_equals_literal(name, "mysqli_execute");
 }
 
 /* The SQL argument of a statement call: mysqli's procedural functions take the link first. */
@@ -574,7 +577,7 @@ void evidence_driver(zend_execute_data *e)
 static int sql_begin(int g, zend_execute_data *e, struct case_frame *f)
 {
     enum statement kind;
-    /* A connection made before this process was observed still names its driver. */
+    /* A statement names its driver too, whichever way its connection was opened. */
     if (!pdo_call(e))
         add_word(drivers, sizeof drivers, "mysqli", strlen("mysqli"));
     if (g == Execute)

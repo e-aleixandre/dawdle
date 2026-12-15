@@ -142,9 +142,10 @@ function fewCasesPerProcess(int $tests, int $processes): bool
  * @param array<string, mixed> $f
  * @param array<string, mixed> $events Events of the whole run.
  * @param ?string $project The profiled project's directory; null when its packages are unknown, as in a merge.
- * @param bool $isolated Few cases ran in each test process (see fewCasesPerProcess).
+ * @param int $tests Valid cases of the whole run.
+ * @param int $processes Test processes that ran them.
  */
-function advice(array $f, array $events, ?string $project = null, bool $isolated = false): string
+function advice(array $f, array $events, ?string $project = null, int $tests = 0, int $processes = 1): string
 {
     $fw = $f['framework'];
     return match ($f['kind']) {
@@ -175,7 +176,8 @@ function advice(array $f, array $events, ?string $project = null, bool $isolated
             'symfony' => 'If they need no container, extend PHPUnit\Framework\TestCase instead of KernelTestCase.',
             'generic' => 'If they need no framework, extend PHPUnit\Framework\TestCase.',
         ], $fw),
-        'kernel_reboot_churn' => ($f['container_builds'] ?? 0) > 1
+        // A cold cache builds once in each process: more builds than processes mean the cached container is invalidated.
+        'kernel_reboot_churn' => ($f['container_builds'] ?? 0) > max(1, $processes)
             ? 'The kernel boots several times per test, and its container is built again. ' . containerHint($f['container_builds'], $f['container_build_ns'] ?? 0)
             : pick([
             'symfony' => 'The kernel boots several times per test. Call $client->disableReboot() when requests can share a kernel.',
@@ -189,7 +191,7 @@ function advice(array $f, array $events, ?string $project = null, bool $isolated
             . 'runs. Look for static caches and references that survive tearDown() before suspecting a leak.',
         'shared_lifecycle' => lifecycleAdvice($f, $events),
         'dataset_churn' => datasetAdvice($f),
-        'hotspot' => hotspotAdvice($f, $events, $project, $isolated),
+        'hotspot' => hotspotAdvice($f, $events, $project, fewCasesPerProcess($tests, $processes)),
         default => '',
     };
 }
@@ -271,7 +273,7 @@ function datasetAdvice(array $f): string
     // A reset this slow per row depends on the server's durability as much as on the rows.
     $reset = $f['database_reset_ns'] ?? 0;
     if (2 * $reset >= $f['exposed_ns'] && $reset >= SLOW_RESET_STATEMENT_NS * $f['cases']) {
-        $lead .= 'Most of it is the database reset. ' . DURABILITY . ' ';
+        $lead .= 'At least half of it is the database reset. ' . DURABILITY . ' ';
     }
     $once = 'Rows that only read, and change no state between them, can be asserted together in one test.';
     if (($f['body_requests'] ?? 0) === 0 && ($f['body_sql_ops'] ?? 0) === 0 && ($f['body_other_cases'] ?? 0) === 0) {
@@ -582,8 +584,8 @@ function hotspotAdvice(array $f, array $events, ?string $project = null, bool $i
             $layer === 'database_reset' => doctrineResetHint($events),
             $layer === 'kernel' && $compiling > 0 => containerHint($events['BuildContainer']['calls'] ?? 0, $compiling),
             $layer === 'laravel_app' => laravelBootHint($events, $f['exposed_ns'], $project),
-            $layer === 'autoload' && $isolated => 'Classes load and compile again in each test process: most cases run in a '
-                . "process of their own (process isolation or one worker per case), so OPcache's memory starts empty for each. "
+            $layer === 'autoload' && $isolated => 'Classes load and compile again in each test process, and each one runs only one '
+                . "or two cases on average (process isolation, or a worker per case): OPcache's memory starts empty in each. "
                 . 'Keep compiled code on disk across processes with opcache.enable_cli=1 and opcache.file_cache set to a '
                 . 'directory, with opcache.validate_timestamps on if tests write PHP files. An authoritative classmap only '
                 . 'shortens finding the files.',

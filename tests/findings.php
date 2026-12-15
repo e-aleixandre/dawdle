@@ -838,7 +838,7 @@ expect(str_contains($truncated, 'DatabaseTruncation ran 40 time(s)') && str_cont
 $resetRows = static fn(int $reset): array => found(report(str_repeat(sample(['DatabaseTruncation' => [1, $reset], 'AppRefresh' => [1, 1_000_000]],
     method: 'testRules', wall: $reset + 2_000_000), 10)), 'dataset_churn');
 $slowReset = $resetRows(20_000_000)[0];
-expect($slowReset['database_reset_ns'] === 200_000_000 && str_contains($slowReset['advice'], 'Most of it is the database reset. ' . Dawdle\DURABILITY),
+expect($slowReset['database_reset_ns'] === 200_000_000 && str_contains($slowReset['advice'], 'At least half of it is the database reset. ' . Dawdle\DURABILITY),
     'dataset churn of slow resets warns about durability');
 expect(!str_contains($resetRows(9_000_000)[0]['advice'], 'fsync') && !str_contains($advice(['AppRefresh' => [1, 7_000_000]]), 'fsync'),
     'control: fast resets and boots');
@@ -852,23 +852,37 @@ $churned = found(report(str_repeat(sample(['InitContainer' => [5, 5_000_000], 'B
 expect($churned['container_builds'] === 2 && $churned['container_build_ns'] === 4_000_000 && !str_contains($churned['advice'], 'disableReboot'),
     'builds add up across the cases of a finding');
 // With few cases per process, compiled code is only reused across processes through OPcache's file cache.
-$autoloadHint = static fn(bool $isolated): string => Dawdle\advice(['kind' => 'hotspot', 'layer' => 'autoload', 'framework' => 'generic',
-    'exposed_ns' => 1, 'top_files' => []], [], null, $isolated);
-expect(str_contains($autoloadHint(true), 'opcache.file_cache') && !str_contains($autoloadHint(true), 'dump-autoload')
-    && str_starts_with($autoloadHint(false), 'No specific cause found. Classes load and compile during the cases. Optimize the autoloader'),
+$autoloadHint = static fn(int $processes): string => Dawdle\advice(['kind' => 'hotspot', 'layer' => 'autoload', 'framework' => 'generic',
+    'exposed_ns' => 1, 'top_files' => []], [], null, 10, $processes);
+expect(str_contains($autoloadHint(5), 'opcache.file_cache') && !str_contains($autoloadHint(5), 'dump-autoload')
+    && str_starts_with($autoloadHint(4), 'No specific cause found. Classes load and compile during the cases. Optimize the autoloader'),
     'autoload recipe follows the cases per process');
 expect(Dawdle\fewCasesPerProcess(10, 5) && !Dawdle\fewCasesPerProcess(10, 4) && !Dawdle\fewCasesPerProcess(1, 1), 'cases per process');
-$isolatedSpool = sys_get_temp_dir() . '/dawdle-isolated-' . getmypid();
-mkdir($isolatedSpool, 0700);
+$processSpool = sys_get_temp_dir() . '/dawdle-processes-' . getmypid();
+mkdir($processSpool, 0700);
 try {
     foreach ([1, 2, 3] as $worker) {
-        file_put_contents("$isolatedSpool/$worker-0.trace", "W\t1\n" . sample(['Autoload' => [500, 8_000_000]]) . "END\n");
+        file_put_contents("$processSpool/$worker-0.trace", "W\t1\n" . sample(['Autoload' => [500, 8_000_000]]) . "END\n");
     }
-    $isolated = found(Dawdle\readSpool($isolatedSpool, 0.0, serial: false), 'hotspot');
-    expect($isolated[0]['layer'] === 'autoload' && str_contains($isolated[0]['advice'], 'process of their own'), 'one process per case');
+    $isolated = found(Dawdle\readSpool($processSpool, 0.0, serial: false), 'hotspot');
+    expect($isolated[0]['layer'] === 'autoload' && str_contains($isolated[0]['advice'], 'only one or two cases on average'), 'one process per case');
+    // Each worker builds its cold container once: that is no invalidation.
+    array_map('unlink', glob("$processSpool/*") ?: []);
+    foreach ([1, 2] as $worker) {
+        file_put_contents("$processSpool/$worker-0.trace", "W\t1\n" . sample(['InitContainer' => [5, 5_000_000],
+            'BuildContainer' => [1, 2_000_000]]) . sample(['InitContainer' => [5, 5_000_000]]) . "END\n");
+    }
+    $cold = found(Dawdle\readSpool($processSpool, 0.0, serial: false), 'kernel_reboot_churn')[0];
+    expect($cold['container_builds'] === 2 && str_contains($cold['advice'], 'disableReboot()'), 'cold builds across workers');
+    array_map('unlink', glob("$processSpool/*") ?: []);
+    file_put_contents("$processSpool/1-0.trace", "W\t1\n" . str_repeat(sample(['InitContainer' => [5, 5_000_000],
+        'BuildContainer' => [1, 2_000_000]]), 4) . "END\n");
+    file_put_contents("$processSpool/2-0.trace", "W\t1\n" . sample() . "END\n");
+    expect(!str_contains(found(Dawdle\readSpool($processSpool, 0.0, serial: false), 'kernel_reboot_churn')[0]['advice'], 'disableReboot'),
+        'one worker rebuilding its container');
 } finally {
-    array_map('unlink', glob("$isolatedSpool/*") ?: []);
-    rmdir($isolatedSpool);
+    array_map('unlink', glob("$processSpool/*") ?: []);
+    rmdir($processSpool);
 }
 echo "OK: truncation, durable rows, container rebuilds and isolated autoload\n";
 
