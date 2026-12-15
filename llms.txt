@@ -1,6 +1,6 @@
 # Dawdle
 
-> Dawdle v0.3.1 is a local, MIT-licensed profiler for PHP functional tests. Think TestProf for PHP. Read the terminal summary or use `dawdle/2` JSON: where the time went across the whole suite, then findings to investigate.
+> Dawdle v0.4.0 is a local, MIT-licensed profiler for PHP functional tests. Think TestProf for PHP. Read the terminal summary or use `dawdle/2` JSON: where the time went across the whole suite, then findings to investigate.
 
 ## Installation and scope
 
@@ -16,6 +16,8 @@
 - [Copy the agent prompt](https://dawdle.run/#agents): Preview or copy instructions for Claude Code, Codex or Cursor.
 - [JSON report](https://github.com/e-aleixandre/dawdle/blob/main/docs/report.md): The `dawdle/2` schema, attribution and limits. Two levels: measurement (`totals`, exact `layers_ns`, `files`, `outside`, `excluded`, `frameworks`) and `findings` aggregated over the whole suite.
 
+New in v0.4.0: PHP Fibers are profiled, one stack per fiber, up to 16 at once, and `layers_ns` still sums to `wall_ns`. The `shared_lifecycle` finding locates setUp/tearDown hooks, traits and Pest `beforeEach`/`afterEach` that cases of two or more files run, with `unused_db_cases` for setup cases where the hook ran SQL and the body ran none. `factory_cascade` gains `scope: "child"` for child factories shared across cascades (`recycle()`, `for()`). Symfony / Doctrine / Foundry database resets (`ORMPurger`, `SchemaTool`, Doctrine Migrations, Foundry's schema resetters) count in `database_reset`. `clipped_limits` names which bounded table left a finding out, and `memory_retention` weighs the cycle collector's real time.
+
 Prompt (identical to the one on the site):
 
 1. Find what slows down our whole test suite and fix its biggest cause safely. Ask before installing Dawdle: `composer require --dev dawdle/dawdle`
@@ -23,7 +25,7 @@ Prompt (identical to the one on the site):
 3. Require schema `dawdle/2` and `runner_exit` 0. Check `partial`, `totals.invalid_tests` and `totals.clipped_tests`. After `totals` come `outside` (when present: time outside test cases, such as bootstrap) and `excluded`, then `findings`, ranked by suite time: read the first ten (`jq '.findings[:10]' dawdle.json`, or the top of the file). Each has a `kind`, a `site`, `exposed_ns` summed over the suite, `cases`, `files` and `advice`. Start from the first one, confirm its cause in the code, and check the advice still fits our tests before you follow it. Never sum findings: `exposed_ns` is time at stake, not a guaranteed saving.
 4. Time several full runs WITHOUT Dawdle. Make one change and repeat WITHOUT profiling. Preserve cases, assertions and isolation. Report medians and counts before and after.
 
-[Findings](https://github.com/e-aleixandre/dawdle/blob/main/docs/report.md#findings): One entry per cause, by kind and location, with `site`, the responsible Composer `packages`, `exposed_ns`, `cases`, `files`, up to three `examples` and `advice` chosen for the framework the cases use (Laravel, Symfony / Doctrine / Foundry or generic). Kinds include `sleep`, `outbound_http`, `slow_sql`, `repeated_reads` (a lead, not proof of N+1), `lazy_loading`, `factory_cascade`, `password_hashing`, `destructive_db_reset`, `repeated_fixture_world`, `over_booted_test`, `gc_thrashing`, `memory_retention`, `profiler_in_test` and `hotspot` (a located call with no diagnosis, or a layer holding at least 10% of case time that findings explain less than half of: "No specific cause found."). Findings overlap and are not promised savings.
+[Findings](https://github.com/e-aleixandre/dawdle/blob/main/docs/report.md#findings): One entry per cause, by kind and location, with `site`, the responsible Composer `packages`, `exposed_ns`, `cases`, `files`, up to three `examples` and `advice` chosen for the framework the cases use (Laravel, Symfony / Doctrine / Foundry or generic). Kinds include `sleep`, `outbound_http`, `slow_sql`, `repeated_reads` (a lead, not proof of N+1), `lazy_loading`, `factory_cascade`, `shared_lifecycle`, `password_hashing`, `destructive_db_reset`, `repeated_fixture_world`, `over_booted_test`, `gc_thrashing`, `memory_retention`, `profiler_in_test` and `hotspot` (a located call with no diagnosis, or a layer holding at least 10% of case time that findings explain less than half of: "No specific cause found."). Findings overlap and are not promised savings.
 
 ## CI commands
 
@@ -42,6 +44,6 @@ Both read local reports in pure PHP without a compiler or native extension.
 ## Project
 
 - [Source code](https://github.com/e-aleixandre/dawdle): PHP CLI and native C observer.
-- [v0.3.1 release notes](https://github.com/e-aleixandre/dawdle/releases/tag/v0.3.1)
+- [v0.4.0 release notes](https://github.com/e-aleixandre/dawdle/releases/tag/v0.4.0)
 - [Security and support](https://github.com/e-aleixandre/dawdle/blob/main/SECURITY.md): Supported versions and private reporting.
 - [MIT license](https://github.com/e-aleixandre/dawdle/blob/main/LICENSE)

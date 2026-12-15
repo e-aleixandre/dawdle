@@ -36,7 +36,7 @@
         "image": "https://dawdle.run/assets/og-dawdle.png",
         "applicationCategory": "DeveloperApplication",
         "operatingSystem": ["Linux", "macOS"],
-        "softwareVersion": "0.3.1",
+        "softwareVersion": "0.4.0",
         "softwareRequirements": "Linux x86-64 or ARM64, or macOS on Apple Silicon. 64-bit PHP CLI 8.2–8.6 (ZTS only on 8.6). Profiling requires a C compiler and matching php-config. PHPUnit 9.6, 11.5 or 12.5, Pest 3.8 or 4.7, php artisan test or ParaTest.",
         "license": "https://opensource.org/license/mit/",
         "isAccessibleForFree": true,
@@ -45,8 +45,8 @@
           "price": "0",
           "priceCurrency": "USD"
         },
-        "releaseNotes": "https://github.com/e-aleixandre/dawdle/releases/tag/v0.3.1",
-        "downloadUrl": "https://github.com/e-aleixandre/dawdle/releases/tag/v0.3.1"
+        "releaseNotes": "https://github.com/e-aleixandre/dawdle/releases/tag/v0.4.0",
+        "downloadUrl": "https://github.com/e-aleixandre/dawdle/releases/tag/v0.4.0"
       },
       {
         "@type": "SoftwareSourceCode",
@@ -176,6 +176,21 @@
           <p>After a timeout (<code>SIGTERM</code>), the OOM killer (<code>SIGKILL</code>) or Ctrl-C, the report keeps every completed case and is marked <code>partial</code>.</p>
         </div>
       </div>
+      <div class="signals news">
+        <p class="eyebrow">New in v0.4.0</p>
+        <div>
+          <h3>Async tests, profiled.</h3>
+          <p>PHP Fibers (Revolt, AMPHP, MCP servers) are followed one stack per fiber, up to 16 at once. Layers still sum exactly to the case time.</p>
+        </div>
+        <div>
+          <h3>Shared setup, located.</h3>
+          <p><a href="https://github.com/e-aleixandre/dawdle/blob/main/docs/report.md#findings"><code>shared_lifecycle</code></a> points at the <code>setUp</code>, <code>tearDown</code>, trait or <code>Pest.php</code> hook many files run, and <code>unused_db_cases</code> counts setup cases where it ran SQL and the test body ran none. <code>factory_cascade</code> also names the shared child factory that <code>recycle()</code> or <code>for()</code> would reuse.</p>
+        </div>
+        <div>
+          <h3>Symfony resets, counted.</h3>
+          <p>Doctrine <code>ORMPurger</code>, <code>SchemaTool</code>, Migrations and Foundry’s schema resetters now count as <code>database_reset</code>. <code>clipped_limits</code> says which limit left a finding out, and <code>memory_retention</code> weighs real GC time.</p>
+        </div>
+      </div>
     </section>
     <section id="agents" class="wrap agents" aria-labelledby="agent-heading">
       <div>
@@ -262,12 +277,12 @@ Time several full runs WITHOUT Dawdle. Make one change and repeat WITHOUT profil
     <section id="release" class="release"><div class="wrap">
       <img alt="" src="assets/dawdle-siesta-mark-dark.svg" width="320" height="320" loading="lazy">
       <div>
-        <p class="eyebrow">v0.3.1 · MIT license</p>
+        <p class="eyebrow">v0.4.0 · MIT license</p>
         <h2>Install with Composer</h2>
         <code class="install">composer require --dev dawdle/dawdle</code>
         <p class="requirements">Linux (x86-64 or ARM64) or macOS (Apple Silicon). Use 64-bit PHP CLI 8.2–8.6 (ZTS only on 8.6). Profiling builds a local extension with <code>cc</code> and matching <code>php-config</code>.</p>
         <p><a href="https://github.com/e-aleixandre/dawdle#first-run">Follow the setup guide</a> or <a href="#agents">get the agent prompt</a>.</p>
-        <p><a href="https://github.com/e-aleixandre/dawdle">GitHub</a> · <a href="https://packagist.org/packages/dawdle/dawdle">Packagist</a> · <a href="https://github.com/e-aleixandre/dawdle/releases/tag/v0.3.1">Release notes</a></p>
+        <p><a href="https://github.com/e-aleixandre/dawdle">GitHub</a> · <a href="https://packagist.org/packages/dawdle/dawdle">Packagist</a> · <a href="https://github.com/e-aleixandre/dawdle/releases/tag/v0.4.0">Release notes</a></p>
       </div>
     </div></section>
   </main>

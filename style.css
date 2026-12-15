@@ -79,3 +79,4 @@ footer .wrap{border-top:1px solid #ffffff25;justify-content:space-between;paddin
 .copy-status{position:absolute;clip-path:inset(50%)}
 @media(max-width:820px){.agents{grid-template-columns:1fr;gap:10px;padding:28px 6% 20px;margin-bottom:68px}.copy:not([hidden]){margin-top:12px}.agents summary{font-size:17px}#agent-prompt{padding:18px;font-size:16px;margin-top:8px}}
 @media(max-width:665px){.agents{margin-bottom:56px}.agents .lead{font-size:17px}.copy:not([hidden]){width:100%;font-size:17px}.agents summary{margin:auto}}
+.news{row-gap:0;border-top:1px solid var(--stroke);padding-top:40px}.news .eyebrow{grid-column:1/-1;margin:0 0 4px}.news code{overflow-wrap:anywhere}
