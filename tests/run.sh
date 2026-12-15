@@ -58,15 +58,18 @@ echo 'OK: compiler, reusable private cache, phpize, spool validation'
 integration() {
     case $1 in
         orm) tests='PrepareTest RuntimeTest RetentionTest RecoveryTest FiberTest DepthTest ObservationTest AdapterTest ToolsTest KernelTest ComponentsTest DoctrineSuiteTest DoctrineDiagnosticsTest DoctrineReadsTest FoundryCascadeTest FlushCascadeTest CallSiteTest SqlFloodTest RepeatedReadTimeTest DoctrineResetTest' ;;
-        modern) tests='HookTest IsolationTest EcosystemTest LazyDatabaseTest MigrationsTest SchemaDumpTest TruncationTest LaravelSuiteTest LaravelBootTest LaravelCachedConfigTest LaravelCachedBootTest LaravelDiagnosticsTest CakeOrmTest PestFileTest LaravelReadsTest LaravelCascadeTest InfrastructureTest TransportTest VendorPathTest SideEffectsTest IsolatedFixtureTest' ;;
+        modern) tests='HookTest IsolationTest EcosystemTest LazyDatabaseTest MigrationsTest SchemaDumpTest TruncationTest LaravelSuiteTest LaravelBootTest LaravelCachedConfigTest LaravelCachedBootTest LaravelDiagnosticsTest CakeOrmTest PestFileTest LaravelReadsTest LaravelCascadeTest InfrastructureTest TransportTest VendorPathTest SideEffectsTest IsolatedFixtureTest Lifecycle PestLifecycle' ;;
     esac
     for test in $tests; do
         runner=vendor/bin/phpunit
         directory=
         # Pest 4 requires its test directory to exist.
-        if [ "$test" = PestFileTest ]; then runner=vendor/bin/pest directory=--test-directory=../../integration; fi
+        case $test in PestFileTest|PestLifecycle) runner=vendor/bin/pest directory=--test-directory=../../integration ;; esac
+        # A directory runs several test files that share hooks.
+        target=../../integration/$test.php
+        if [ -d "../../integration/$test" ]; then target=../../integration/$test; fi
         vendor/bin/dawdle --min-ms 0 --out "$out/$test.json" "$runner" ${directory:+"$directory"} --no-configuration \
-            --bootstrap vendor/autoload.php "../../integration/$test.php" >"$out/$test.log" 2>&1 || {
+            --bootstrap vendor/autoload.php "$target" >"$out/$test.log" 2>&1 || {
             cat "$out/$test.log" >&2; exit 1;
         }
         grep -q '^Dawdle |' "$out/$test.log"

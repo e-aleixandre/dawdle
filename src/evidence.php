@@ -93,6 +93,10 @@ function caseFindings(Findings $findings, array $identity, array $m, array $grou
         $emit('repeated_reads', ['scope' => 'factory'], stack('factories', $events), ['exposed_ns' => $m['factory_pdo_ns'],
             'peak_select_count' => $m['factory_peak_select_count'], 'sql_ops' => $m['factory_sql_ops']]);
     }
+    foreach ($context['hooks'] ?? [] as $hook) {
+        [$where, $evidence] = located($hook);
+        $emit('shared_lifecycle', $where, $app, $evidence);
+    }
     $emit('growing_managed_set', ['file' => $identity['file']], 'doctrine',
         ['exposed_ns' => $m['growth_ns'], 'scans' => $m['scans'], 'visits' => $m['visits']]);
     $frameworks = ['lazy_loading' => isset($events['LazyLoad']) ? 'laravel' : 'doctrine', 'factory_cascade' => stack('factories', $events),

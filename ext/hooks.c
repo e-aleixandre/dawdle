@@ -54,6 +54,49 @@ static void conditional_end(zend_execute_data *e, zval *value)
         probe_leave(e, value);
 }
 
+/* The application's own setUp and tearDown hooks: the phase methods still
+ * open their phase, and every hook also times itself (see evidence_hook). */
+static void hook_begin(zend_execute_data *e)
+{
+    probe_hook(e, 1);
+}
+
+static void hook_end(zend_execute_data *e, zval *value)
+{
+    (void)value;
+    probe_hook(e, 0);
+}
+
+static void setup_hook(zend_execute_data *e)
+{
+    probe_enter(Setup, e);
+    probe_hook(e, 1);
+}
+
+static void teardown_hook(zend_execute_data *e)
+{
+    probe_enter(Teardown, e);
+    probe_hook(e, 1);
+}
+
+static void phase_hook_end(zend_execute_data *e, zval *value)
+{
+    probe_hook(e, 0);
+    probe_leave(e, value);
+}
+
+static void attribute_hook(zend_execute_data *e)
+{
+    test_hook(e);
+    probe_hook(e, 1);
+}
+
+static void attribute_hook_end(zend_execute_data *e, zval *value)
+{
+    probe_hook(e, 0);
+    conditional_end(e, value);
+}
+
 static void isolation_parent(zend_execute_data *e)
 {
     (void)e;
@@ -513,6 +556,23 @@ static int is_test_case(zend_class_entry *ce)
     return 0;
 }
 
+/* Code of the application's tests: a test case's method or closure declared
+ * in a source file outside vendor code, never generated or eval'd. A trait's
+ * method keeps the trait's file; a closure that Pest binds to a test, such as
+ * a beforeEach hook, takes the test's class. */
+static int own_test_code(zend_function *f)
+{
+    if (f->type != ZEND_USER_FUNCTION || !is_test_case(f->common.scope))
+        return 0;
+    const char *path = ZSTR_VAL(f->op_array.filename);
+    return !vendor_path(path) && !strstr(path, "eval()") && !strstr(path, "://");
+}
+
+static int has_prefix(zend_function *f, const char *prefix)
+{
+    return !strncmp(ZSTR_VAL(f->common.function_name), prefix, strlen(prefix));
+}
+
 static int has_attribute(zend_function *f, const char *lowercase_name)
 {
     return f->common.attributes && zend_get_attribute_str(f->common.attributes, lowercase_name, strlen(lowercase_name));
@@ -526,14 +586,23 @@ static int structural(zend_function *f, zend_observer_fcall_handlers *out)
     /* Check the declaring class hierarchy, not the first calling object
      * (which could be an unrelated helper). Other classes' setUp is not ours. */
     if (is_named(f, "setUp") || is_named(f, "tearDown")) {
+        int setup = is_named(f, "setUp");
         *out = (zend_observer_fcall_handlers){NULL, NULL};
-        if (is_test_case(ce))
-            *out = (zend_observer_fcall_handlers){is_named(f, "setUp") ? begin_Setup : begin_Teardown, probe_leave};
+        if (own_test_code(f))
+            *out = (zend_observer_fcall_handlers){setup ? setup_hook : teardown_hook, phase_hook_end};
+        else if (is_test_case(ce))
+            *out = (zend_observer_fcall_handlers){setup ? begin_Setup : begin_Teardown, probe_leave};
         return 1;
     }
     if (has_attribute(f, "phpunit\\framework\\attributes\\before") ||
         has_attribute(f, "phpunit\\framework\\attributes\\after")) {
-        *out = (zend_observer_fcall_handlers){test_hook, conditional_end};
+        *out = own_test_code(f) ? (zend_observer_fcall_handlers){attribute_hook, attribute_hook_end}
+                                : (zend_observer_fcall_handlers){test_hook, conditional_end};
+        return 1;
+    }
+    /* Helpers such as Laravel's setUp{Trait} and tearDown{Trait} methods. */
+    if ((has_prefix(f, "setUp") || has_prefix(f, "tearDown")) && own_test_code(f)) {
+        *out = (zend_observer_fcall_handlers){hook_begin, hook_end};
         return 1;
     }
     for (size_t i = 0; i < sizeof traits / sizeof *traits; ++i)
@@ -564,6 +633,9 @@ zend_observer_fcall_handlers hooks_for(zend_execute_data *e)
     zend_function *f = e->func;
     if (!probe_observing() || !f->common.function_name || (f->common.fn_flags & ZEND_ACC_GENERATOR))
         return none;
+    /* Closures are only hooks, such as Pest's beforeEach and afterEach. */
+    if (f->common.fn_flags & ZEND_ACC_CLOSURE)
+        return own_test_code(f) ? (zend_observer_fcall_handlers){hook_begin, hook_end} : none;
     zend_class_entry *ce = f->common.scope;
     if (!ce || !*ZSTR_VAL(ce->name)) {
         for (size_t i = 0; i < sizeof functions / sizeof *functions; ++i)

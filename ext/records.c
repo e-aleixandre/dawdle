@@ -99,6 +99,30 @@ static void profile_rows(void)
     }
 }
 
+/* Lifecycle hooks with net time; only with every hook in the table, like factory classes. */
+static void lifecycle_rows(void)
+{
+    const struct evidence *ev = &probe_evidence;
+    for (unsigned i = 0; !(probe_case.clipped & CLIP_HOOKS) && i < ev->lifecycle.count; ++i) {
+        const struct lifecycle_hook *h = &ev->lifecycle.hooks[i];
+        char site[SITE_SIZE];
+        if (!h->net)
+            continue;
+        snprintf(site, sizeof site, "%s:%u", ZSTR_VAL(h->file), h->line);
+        trace_tag('H');
+        trace_text(h->teardown ? "teardown" : "setup");
+        trace_text(site);
+        trace_number((uint64_t)h->net);
+        trace_number((uint64_t)h->own);
+        trace_number((uint64_t)h->sleep);
+        trace_number((uint64_t)h->hash);
+        trace_number(h->ops);
+        /* Statements a setup ran for a body that touched no database, request or process. */
+        trace_number(!h->teardown && h->ops && !ev->body_io);
+        trace_end_line();
+    }
+}
+
 static void group_row(int g, const struct accounts *a)
 {
     trace_tag('G');
@@ -153,6 +177,7 @@ void record_case(ns elapsed)
     trace_end_line();
     measurement_rows();
     profile_rows();
+    lifecycle_rows();
     for (int g = 0; g < GROUP_COUNT; g++) {
         if (!c->time.calls[g] && !c->time.exclusive[g])
             continue;

@@ -475,6 +475,15 @@ static void destroy_fiber(zend_fiber_context *context)
             fibers.suspended[slot].context = NULL;
 }
 
+/* Hooks are followed in the case's own context only, never inside a fiber. */
+void probe_hook(zend_execute_data *e, int begin)
+{
+    if (!probe_timing() || fibers.running || !evidence_hook_changes(e, begin))
+        return;
+    tick(now());
+    evidence_hook(e, begin);
+}
+
 static int collect(void)
 {
     probe_enter(GC, NULL);

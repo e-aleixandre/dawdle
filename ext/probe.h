@@ -66,6 +66,9 @@ extern const char *const group_names[GROUP_COUNT];
 /* Multi-cURL clients sleep up to 500 us when curl_multi_select fails. Longer
  * library sleeps between transport calls are back-off, not pump waits. */
 #define RETRY_SLEEP_NS 1000000
+/* Distinct setUp and tearDown hooks timed per case, and how deeply they nest. */
+#define MAX_LIFECYCLE_HOOKS 16
+#define HOOK_DEPTH 16
 #define SITE_SIZE 1024
 #define PACKAGES_SIZE 256
 
@@ -103,7 +106,8 @@ struct case_frame {
 enum clip {
     CLIP_SQL = 1,      /* MAX_SQL_TEMPLATES distinct statements */
     CLIP_SCANS = 2,    /* MAX_SCANS change-set scans, or entity handles from MAX_HANDLES */
-    CLIP_FACTORIES = 4 /* MAX_FACTORIES factory classes, or a class name over 255 bytes */
+    CLIP_FACTORIES = 4, /* MAX_FACTORIES factory classes, or a class name over 255 bytes */
+    CLIP_HOOKS = 8      /* MAX_LIFECYCLE_HOOKS lifecycle hooks */
 };
 
 /* The TestCase::run invocation being timed. */
@@ -175,6 +179,18 @@ struct scans {
     } seen[MAX_HANDLES];
 };
 
+/* A setUp or tearDown hook of the application's tests, by its declaration.
+ * Its times are net: while it is the innermost hook open, outside framework
+ * boots and database resets. own is the part in the hook's own code (the
+ * setup or teardown layer); sleep and hash are its sleeps and password hashing. */
+struct lifecycle_hook {
+    const zend_string *file; /* Compared by address only; at worst two hooks merge. */
+    uint32_t line;
+    int teardown;
+    unsigned ops; /* SQL statements it ran. */
+    ns net, own, sleep, hash;
+};
+
 struct factory_class {
     zend_class_entry *ce;
     unsigned top, nested, active;
@@ -221,6 +237,15 @@ struct evidence {
         unsigned request_id;
         struct reads body, request, worst_request;
     } reads;
+    struct {
+        unsigned depth, count;
+        struct {
+            zend_execute_data *frame;
+            int hook; /* Row in hooks, -1 past the table. */
+        } open[HOOK_DEPTH];
+        struct lifecycle_hook hooks[MAX_LIFECYCLE_HOOKS];
+    } lifecycle;
+    unsigned body_io; /* SQL statements, requests and processes in the test body. */
     ns lazy_ns; /* Inclusive time of the outermost lazy loads. */
     ns boundary_sleep[BOUNDARIES];
     unsigned redis_sweeps;
@@ -293,6 +318,8 @@ void probe_leave(zend_execute_data *e, zval *value);
 void probe_run(zend_execute_data *e);
 void probe_park_case(void);
 void probe_count_command(void);
+/* A lifecycle hook begins or ends (see evidence_hook_enter). */
+void probe_hook(zend_execute_data *e, int begin);
 
 /* Evidence (evidence.c), called by the accounting for each case frame. */
 void evidence_start(void);
@@ -301,6 +328,11 @@ int evidence_enter(int group, zend_execute_data *e, struct case_frame *f);
 void evidence_boundary(int group, zend_execute_data *e);
 void evidence_tick(int group, ns elapsed);
 void evidence_leave(const struct case_frame *f, zend_execute_data *e, ns elapsed);
+/* Whether a lifecycle hook beginning or ending changes the open hooks, which
+ * evidence_hook then does once the time before it is accounted. */
+int evidence_hook_changes(zend_execute_data *e, int begin);
+void evidence_hook(zend_execute_data *e, int begin);
+int vendor_path(const char *path);
 int evidence_scan_visit(zend_execute_data *e);
 int evidence_hashing_group(zend_execute_data *e);
 int evidence_boot_work(zend_execute_data *e);

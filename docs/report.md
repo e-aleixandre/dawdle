@@ -62,7 +62,7 @@ The run's outcome, `totals`, `outside` (when present), `excluded` and `findings`
 - `totals` and each `files` entry share these valid-case metrics. Sums, except the
   `*peak*` and `max_*` values, which are maxima:
   - `tests`, `wall_ns`, `setup_ns`, `http_ns`, `clipped_tests`, `pest_tests`, `db_without_pdo_tests` (database-layer activity without observed PDO statements)
-  - `clipped_limits`, only when some case clipped: the cases that overflowed each bounded table, by name (`sql_templates`, `managed_scans`, `factory_classes`; see [Semantics and limits](#semantics-and-limits))
+  - `clipped_limits`, only when some case clipped: the cases that overflowed each bounded table, by name (`sql_templates`, `managed_scans`, `factory_classes`, `lifecycle_hooks`; see [Semantics and limits](#semantics-and-limits))
   - `layers_ns`: exclusive ns per layer (`managed`, `orm`, `pdo`, `kernel`,
     `hasher`, `sleep`, `process`, `gc`, `profiler`, `factory`, `mockery`, `setup`, `body`, `teardown`, `request`, `other`, ...).
     Layers sum exactly to `wall_ns`. Layer time is not repeated as a finding unless something specific explains it or no finding does (see `hotspot`).
@@ -252,12 +252,14 @@ Layer time is already in [Level 1](#two-levels). A finding exists only for a dia
 | `profiler_in_test` | `collectors` | profiler layer | example: `calls` |
 | `gc_thrashing` | none: one per suite | GC layer | example: `gc_calls`, `gc_collected`, `collected_per_call`, `peak_mem_bytes` |
 | `memory_retention` | `file` | cycle collector (`gc` layer) time in the file's eligible cases | example: `retained_over` (`case` or `file`), `retained_bytes` (net, whole file), `case_retained_bytes` (the example case), `peak_mem_bytes` |
+| `shared_lifecycle` | `scope` (`setup` or `teardown`), `site` (the hook's declaration) | net time of a setUp or tearDown hook that cases of 2+ files run | `phase_ns` (its own code, in the `setup` or `teardown` layer), `nested_sleep_ns`, `nested_hash_ns`, `unused_db_cases` (`setup`); example: `sql_ops` |
 | `hotspot` | `layer`, and `site`, `packages` for a located call | see below | `calls`, `nested_sleep_ns` (located calls); `top_files` (layers) |
 
 Notes by kind:
 
 - `sleep`: see [Runtime and waits](#runtime-and-waits) for `pattern`. A pattern is part of the identity: fixed and polling sleeps at the same site are separate findings.
 - `repeated_reads` with `scope` `request` or `body` is a possible application N+1 (see [ORM and factories](#orm-and-factories)); `factory` is a repeated read inside factories and does not prove N+1.
+- `shared_lifecycle` locates setup and cleanup that many test files inherit: see [Suite patterns](#suite-patterns).
 - `memory_retention` qualifies by **bytes** and is reported whatever `--min-ms`, like `repeated_reads` at 10 repeats; it ranks by its GC time.
 
 ### `hotspot`
@@ -326,7 +328,8 @@ Per-case thresholds are gone with the lists: a case no longer needs `min_ms` on 
   scans or object handles from 262,144 (`managed_scans`): `growing_managed_set`
   and `heavy_identity_map`. Past 64 factory classes, or a class name over 255
   bytes (`factory_classes`): `factory_cascade`, whose root class is unknown
-  (`factory_profile` keeps the counts). Every other finding stays.
+  (`factory_profile` keeps the counts). Past 16 distinct lifecycle hooks in
+  one case (`lifecycle_hooks`): `shared_lifecycle`. Every other finding stays.
 - `process` measures selected waits and spawn calls in the current case, not child execution time. In worker mode a child running cases can contribute its own trace.
 - Each finding keeps only its three heaviest examples; metrics are aggregated per file while reading, in a single pass.
 - Paths are reported relative to the working directory. Reports contain no SQL
@@ -397,6 +400,25 @@ Check caches, pending GC and references surviving teardown before inferring a le
 - `heavy_identity_map` complements growth: four or more consecutive scans
   with at least 200 visits and at least 80% revisits **each**, in a case
   without detected growth. Look for redundant flushes after a large load.
+- `shared_lifecycle` follows the test suite's own lifecycle hooks while setUp
+  or tearDown runs: `setUp`, `tearDown` and every `setUp*` or `tearDown*`
+  method of a test case class (Laravel's `setUp{Trait}` and `tearDown{Trait}`
+  trait methods, base class helpers), `#[Before]` and `#[After]` methods, and
+  closures bound to a test (Pest's `beforeEach` and `afterEach` in
+  `tests/Pest.php`, `beforeApplicationDestroyed` callbacks), declared outside
+  vendor code. A hook is its declaration (`site`; a trait's method keeps the
+  trait's file), and its time is **net**: only while it is the innermost hook
+  open, so a base class, the trait it calls and the leaf's own `setUp()` each
+  get their own part, and never while the framework boots or resets the
+  database (the boot and `database_reset` layers report that). It is a finding
+  only when cases of at least two files run it: a hook of one file is that
+  file's own setup, as `repeated_fixture_world` reports. `unused_db_cases`
+  counts the `setup` cases where the hook ran SQL and the test body then ran
+  no SQL statement, request or process. The finding ranks without the sleep
+  and password hashing inside it (`nested_sleep_ns`, `nested_hash_ns`), and
+  explains only `phase_ns` of its layer, so a hook whose time is SQL leaves the
+  `pdo` layer to its own findings. Hooks called by hand from a test body, or
+  inside a fiber, are not followed.
 - `repeated_fixture_world` groups at least three cases of one file and class,
   across worker and isolated processes too, with the same nonempty counts of setup SQL operations, flushes, factory
   work and fixture loads. The setup portion outside observed framework boot

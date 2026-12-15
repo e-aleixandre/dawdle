@@ -30,7 +30,9 @@ const RETRY_SLEEP_NS = 1_000_000;
 const CLIP_SQL = 1;
 const CLIP_SCANS = 2;
 const CLIP_FACTORIES = 4;
-const CLIP_LIMITS = [CLIP_SQL => 'sql_templates', CLIP_SCANS => 'managed_scans', CLIP_FACTORIES => 'factory_classes'];
+const CLIP_HOOKS = 8;
+const CLIP_LIMITS = [CLIP_SQL => 'sql_templates', CLIP_SCANS => 'managed_scans', CLIP_FACTORIES => 'factory_classes',
+    CLIP_HOOKS => 'lifecycle_hooks'];
 
 /** Boundary layers whose calls are located by their caller site. */
 const BOUNDARIES = [
@@ -417,6 +419,24 @@ function diagnostics(array &$m, array &$leads, ?array $factory, array $classes):
 }
 
 /**
+ * Setup hooks only time while setup runs, and no hook runs more statements than the case.
+ * @param array<string, mixed> $m
+ * @param array<string, array<string, mixed>> $hooks
+ * @return list<array<string, mixed>>
+ */
+function lifecycleHooks(array $m, array $hooks): array
+{
+    if (clipped($m, CLIP_HOOKS)) {
+        return [];
+    }
+    $setup = array_filter($hooks, static fn(array $h): bool => $h['scope'] === 'setup');
+    if (array_sum(array_column($setup, 'exposed_ns')) > $m['setup_ns'] || array_sum(array_column($hooks, 'sql_ops')) > $m['sql_ops']) {
+        throw new \RuntimeException('Unbalanced lifecycle hooks');
+    }
+    return array_values($hooks);
+}
+
+/**
  * @param list<string> $fields Site, packages, nested sleep, then evidence specific to this boundary.
  * @return array<string, mixed>
  */
@@ -517,12 +537,12 @@ function readTrace($fp, ?bool &$complete = null, bool $allowEmpty = false, ?Fixt
                     }
                     break;
                 case 'T':
-                    if ($case === null && $n === 12 && preg_match('/^[0-7]$/D', $row[1])) {
+                    if ($case === null && $n === 12 && preg_match('/^(?:\d|1[0-5])$/D', $row[1])) {
                         [$wall, $clipped, $sql, $duplicate, $peak, $setup, $http] = ints(array_slice($row, 0, 7));
                         [$file, $class, $method] = array_slice($row, 7, 3);
                         $sleepSite = location($row[10], $row[11]);
                         $case = compact('wall', 'clipped', 'sql', 'duplicate', 'peak', 'setup', 'http', 'file', 'class', 'method', 'sleepSite');
-                        $groups = $scans = $leads = $classes = [];
+                        $groups = $scans = $leads = $classes = $hooks = [];
                         $factory = null;
                         ++$index;
                         continue 2;
@@ -586,6 +606,19 @@ function readTrace($fp, ?bool &$complete = null, bool $allowEmpty = false, ?Fixt
                         [$top, $nested, $depth, $time, $cascade, $cascadeScan] = ints($row);
                         $factory = ['top_level' => $top, 'nested' => $nested, 'max_depth' => $depth,
                             'inclusive_ns' => $time, 'cascade_ns' => $cascade, 'cascade_scan_ns' => $cascadeScan];
+                        continue 2;
+                    }
+                    break;
+                case 'H':
+                    if ($context !== null && $n === 8 && in_array($row[0], ['setup', 'teardown'], true) && $row[1] !== ''
+                        && in_array($row[7], ['0', '1'], true) && !isset($hooks["$row[0] $row[1]"])) {
+                        [$net, $own, $sleep, $hash, $ops, $unused] = ints(array_slice($row, 2));
+                        if (!$net || $own + $sleep + $hash > $net || $net > $case['wall'] || ($unused && ($row[0] !== 'setup' || !$ops))) {
+                            throw new \RuntimeException('Invalid lifecycle hook measurements');
+                        }
+                        $hooks["$row[0] $row[1]"] = ['scope' => $row[0]] + location($row[1], '') + ['exposed_ns' => $net,
+                            'phase_ns' => $own, 'nested_sleep_ns' => $sleep, 'nested_hash_ns' => $hash, 'sql_ops' => $ops]
+                            + ($row[0] === 'setup' ? ['unused_db_cases' => $unused] : []);
                         continue 2;
                     }
                     break;
@@ -661,6 +694,7 @@ function readTrace($fp, ?bool &$complete = null, bool $allowEmpty = false, ?Fixt
             if ($leads || $factory !== null) {
                 diagnostics($m, $leads, $factory, $classes);
             }
+            $context['hooks'] = lifecycleHooks($m, $hooks);
             $file = $paths[$case['file']] ??= relative($case['file']);
             $identity = ['file' => $file, 'method' => $case['method'], 'case_index' => $index];
             $slowest[] = $identity + ['wall_ns' => $case['wall']];
@@ -737,7 +771,8 @@ function humanClipped(array $totals): void
 {
     $excluded = ['sql_templates' => ['scoped and factory repeated reads', 'over 4,096 distinct SQL statements'],
         'managed_scans' => ['managed-set growth and heavy identity maps', 'over 32,768 Doctrine scans or 262,144 object handles'],
-        'factory_classes' => ['factory cascades', 'over 64 factory classes or a class name over 255 bytes']];
+        'factory_classes' => ['factory cascades', 'over 64 factory classes or a class name over 255 bytes'],
+        'lifecycle_hooks' => ['shared lifecycle hooks', 'over 16 setUp or tearDown hooks']];
     $limits = [];
     foreach ($totals['clipped_limits'] ?? [] as $limit => $cases) {
         [$findings, $table] = $excluded[$limit] ?? ['some findings', $limit];

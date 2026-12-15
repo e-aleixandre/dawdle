@@ -46,19 +46,33 @@ void evidence_start(void)
 
 /* A path in a vendor directory, counted from the working directory for files
  * below it, and from the root for the rest. */
-static int vendor_path(const char *path)
+int vendor_path(const char *path)
 {
     if (cwd_len && !strncmp(path, cwd, cwd_len) && path[cwd_len] == '/')
         path += cwd_len;
     return strstr(path, "/vendor/") != NULL;
 }
 
+/* Starting the application or resetting the database: framework work that
+ * the boot and reset layers report, never a fixture's or a hook's. */
+static inline int framework_work(void)
+{
+    return ACTIVE(Kernel) || ACTIVE(Compile) || ACTIVE(BuildContainer) || ACTIVE(AppRefresh) || ACTIVE(AppBootstrap) ||
+           ACTIVE(AppBoot) || ACTIVE(LazyRefresh) || ACTIVE(DatabaseTransactions) || resetting();
+}
+
 /* A tiny fixture should not inherit the cost of starting the application. */
 static inline int building_scenario(void)
 {
-    return ACTIVE(Setup) && !ACTIVE(Kernel) && !ACTIVE(Compile) && !ACTIVE(BuildContainer) && !ACTIVE(AppRefresh) &&
-           !ACTIVE(AppBootstrap) && !ACTIVE(AppBoot) && !ACTIVE(LazyRefresh) && !ACTIVE(DatabaseTransactions) &&
-           !resetting();
+    return ACTIVE(Setup) && !framework_work();
+}
+
+/* The innermost open lifecycle hook that accrues time and statements now, or NULL. */
+static inline struct lifecycle_hook *current_hook(void)
+{
+    const struct evidence *ev = &probe_evidence;
+    int h = ev->lifecycle.depth ? ev->lifecycle.open[ev->lifecycle.depth - 1].hook : -1;
+    return h >= 0 && !framework_work() ? &probe_evidence.lifecycle.hooks[h] : NULL;
 }
 
 /* The first query inside a factory can trigger an unrelated lazy schema reset. */
@@ -444,6 +458,11 @@ static int sql_begin(int g, zend_execute_data *e, struct case_frame *f)
     if (g == Prepare)
         return g;
     f->destructive = manual_reset(q);
+    struct lifecycle_hook *hook = current_hook();
+    if (hook)
+        hook->ops++;
+    if (ACTIVE(Body))
+        probe_evidence.body_io++;
     if (factory_work())
         probe_evidence.factory.ops++;
     else {
@@ -579,6 +598,12 @@ static int redis_sweep(zend_execute_data *e)
     }
     return zend_string_equals_literal_ci(name, "flushall") || zend_string_equals_literal_ci(name, "flushdb") ||
            zend_string_equals_literal_ci(name, "keys");
+}
+
+static inline int is_hashing(int g)
+{
+    return g == Hasher || g == LaravelHash || g == Bcrypt || g == Argon || g == PasswordHash || g == PasswordVerify ||
+           g == FactoryBcrypt || g == FactoryArgon || g == FactoryHash;
 }
 
 static inline int is_boot(int g)
@@ -738,8 +763,15 @@ int evidence_enter(int g, zend_execute_data *e, struct case_frame *f)
     if (building_scenario())
         setup_work(g);
     switch (g) {
+        case Spawn:
+        case Wait:
+            if (ACTIVE(Body))
+                ++ev->body_io;
+            break;
         case Request:
             if (!ACTIVE(Request)) {
+                if (ACTIVE(Body))
+                    ++ev->body_io;
                 ++ev->reads.request_id;
                 memset(&ev->reads.request, 0, sizeof ev->reads.request);
             }
@@ -774,6 +806,54 @@ void evidence_tick(int g, ns d)
         if (g == Sleep)
             probe_evidence.setup.sleep += d;
     }
+    struct lifecycle_hook *hook = current_hook();
+    if (hook) {
+        hook->net += d;
+        if (g == Setup || g == Teardown)
+            hook->own += d;
+        else if (g == Sleep)
+            hook->sleep += d;
+        else if (is_hashing(g))
+            hook->hash += d;
+    }
+}
+
+/* Hooks only time the setup and teardown of a case; called with the same hook
+ * elsewhere, as a test calling a setUp helper from its body, they are not hooks. */
+int evidence_hook_changes(zend_execute_data *e, int begin)
+{
+    const struct evidence *ev = &probe_evidence;
+    if (begin)
+        return (ACTIVE(Setup) || ACTIVE(Teardown)) && ev->lifecycle.depth < HOOK_DEPTH;
+    return ev->lifecycle.depth && ev->lifecycle.open[ev->lifecycle.depth - 1].frame == e;
+}
+
+/* A hook is its declaration: a trait's method keeps the trait's file, and every
+ * instance of a closure its line. Past the table, a hook still hides its time
+ * from the hooks around it. */
+void evidence_hook(zend_execute_data *e, int begin)
+{
+    struct evidence *ev = &probe_evidence;
+    if (!begin) {
+        --ev->lifecycle.depth;
+        return;
+    }
+    const zend_string *file = e->func->op_array.filename;
+    uint32_t line = e->func->op_array.line_start;
+    int teardown = !ACTIVE(Setup);
+    unsigned h = 0;
+    while (h < ev->lifecycle.count && (ev->lifecycle.hooks[h].file != file || ev->lifecycle.hooks[h].line != line ||
+                                       ev->lifecycle.hooks[h].teardown != teardown))
+        ++h;
+    if (h == ev->lifecycle.count) {
+        if (h == MAX_LIFECYCLE_HOOKS)
+            probe_case.clipped |= CLIP_HOOKS;
+        else
+            ev->lifecycle.hooks[ev->lifecycle.count++] =
+                (struct lifecycle_hook){.file = file, .line = line, .teardown = teardown};
+    }
+    ev->lifecycle.open[ev->lifecycle.depth].frame = e;
+    ev->lifecycle.open[ev->lifecycle.depth++].hook = h < MAX_LIFECYCLE_HOOKS ? (int)h : -1;
 }
 
 /* A frame closes, after its group's inclusive time is settled. */

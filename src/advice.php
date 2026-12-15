@@ -183,6 +183,7 @@ function advice(array $f, array $events, ?string $project = null): string
             . 'between cases (static caches, registries); do not disable GC.',
         'memory_retention' => 'Memory grows across the cases of this file and is not released, while the cycle collector '
             . 'runs. Look for static caches and references that survive tearDown() before suspecting a leak.',
+        'shared_lifecycle' => lifecycleAdvice($f),
         'hotspot' => hotspotAdvice($f, $events, $project),
         default => '',
     };
@@ -194,6 +195,26 @@ function advice(array $f, array $events, ?string $project = null): string
 function nestedSleep(array $f, string $where): string
 {
     return 2 * ($f['nested_sleep_ns'] ?? 0) >= $f['exposed_ns'] ? "Mostly sleep inside $where: see the sleep finding. " : '';
+}
+
+/**
+ * A hook that many test files run, from a base class, a trait or tests/Pest.php.
+ * @param array<string, mixed> $f
+ */
+function lifecycleAdvice(array $f): string
+{
+    $runs = sprintf('%d cases in %d files run this %s hook', $f['cases'], $f['files'], $f['scope']);
+    if ($f['scope'] === 'teardown') {
+        return nestedSleep($f, 'this hook') . "$runs. Clean up only what each test changed, or roll back a transaction per test "
+            . 'instead of deleting data.';
+    }
+    $unused = $f['unused_db_cases'] ?? 0;
+    $narrow = preg_match('~(?:^|/)Pest\.php:\d+$~D', $f['site'])
+        ? 'apply it only to the directories whose tests need it (->in() in tests/Pest.php), or move it into those files.'
+        : 'move it into the tests that need it, through a trait or a narrower base class.';
+    return nestedSleep($f, 'this hook') . $runs . ($unused
+        ? sprintf('; in %d of those cases it runs SQL and the test itself then runs no SQL, request or process. %s', $unused, ucfirst($narrow))
+        : ". If only some of them need what it prepares, $narrow Data the tests only read can be built once.");
 }
 
 /** A cascade that mostly flushes gains little from creating fewer related objects.

@@ -62,7 +62,7 @@ try {
             throw new RuntimeException("Clipped tables $bits silenced unrelated findings");
         }
     }
-    file_put_contents($f, str_replace("1000\t0", "1000\t8", $trace));
+    file_put_contents($f, str_replace("1000\t0", "1000\t16", $trace));
     try {
         analyze($f);
         throw new LogicException('Unknown clipped table accepted');

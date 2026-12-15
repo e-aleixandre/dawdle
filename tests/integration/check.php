@@ -519,6 +519,42 @@ $checks = [
         ensure($t['events']['Sleep']['inclusive_ns'] === $t['layers_ns']['sleep'], "$name: sleep time");
     },
 
+    // A base class and a trait that every file of a directory runs, Testbench calling the trait's setUp and tearDown.
+    'Lifecycle' => static function (string $raw, string $name): void {
+        $r = validate($name, $raw, 4);
+        $hooks = array_column(found($r, 'shared_lifecycle'), null, 'site');
+        $seed = $hooks[markedSite('Lifecycle/SeedsCatalog', 'seed')] ?? [];
+        $base = $hooks[markedSite('Lifecycle/ApiTestCase', 'base')] ?? [];
+        $unseed = $hooks[markedSite('Lifecycle/SeedsCatalog', 'unseed')] ?? [];
+        // OrdersTest's own setUp runs for one file only: it is not shared.
+        ensure(count($hooks) === 3 && $seed && $base && $unseed, "$name: shared hooks");
+        foreach ([$seed, $base, $unseed] as $hook) {
+            ensure($hook['cases'] === 4 && $hook['files'] === 2 && $hook['framework'] === 'laravel', "$name: cases and files of a hook");
+        }
+        ensure($seed['scope'] === 'setup' && $seed['unused_db_cases'] === 2 && array_unique(array_column($seed['examples'], 'sql_ops')) === [51]
+            && str_contains($seed['advice'], 'in 2 of those cases it runs SQL'), "$name: the seed is unused by one file");
+        // The base setUp's own loop, not the application boot nor the trait it calls.
+        ensure($base['scope'] === 'setup' && $base['unused_db_cases'] === 0 && 2 * $base['phase_ns'] > $base['exposed_ns']
+            && $base['exposed_ns'] + $seed['exposed_ns'] <= $r['totals']['setup_ns'], "$name: net hook time");
+        ensure($unseed['scope'] === 'teardown' && !isset($unseed['unused_db_cases']) && $unseed['nested_sleep_ns'] >= 12_000_000
+            && str_starts_with($unseed['advice'], 'Mostly sleep inside this hook'), "$name: teardown hook sleeps");
+        $rank = static fn(string $kind, ?string $site = null): int|false => array_search(true, array_map(static fn(array $f): bool
+            => $f['kind'] === $kind && ($site === null || ($f['site'] ?? null) === $site), $r['findings']), true);
+        ensure($rank('sleep') !== false && $rank('shared_lifecycle', $unseed['site']) > $rank('sleep'), "$name: a hook ranks after the sleep inside it");
+    },
+
+    // tests/Pest.php hooks for one directory: every file there runs them.
+    'PestLifecycle' => static function (string $raw, string $name): void {
+        $r = validate($name, $raw, 4);
+        $hooks = array_column(found($r, 'shared_lifecycle'), null, 'site');
+        $before = $hooks[markedSite('Pest', 'before')] ?? [];
+        $after = $hooks[markedSite('Pest', 'after')] ?? [];
+        ensure(count($hooks) === 2 && $r['totals']['pest_tests'] === 4, "$name: Pest hooks");
+        ensure($before['scope'] === 'setup' && $before['cases'] === 4 && $before['files'] === 2 && $before['unused_db_cases'] === 2
+            && str_contains($before['advice'], '->in()'), "$name: beforeEach for one directory");
+        ensure($after['scope'] === 'teardown' && $after['cases'] === 4 && $after['nested_sleep_ns'] >= 8_000_000, "$name: afterEach");
+    },
+
     // Positive: growing identity map, repeated SQL, sleeps and GC. Negative: the flat dataset adds no growth case.
     'ObservationTest' => static function (string $raw, string $name): void {
         $r = validate($name, $raw, 2);

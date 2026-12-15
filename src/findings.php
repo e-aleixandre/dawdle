@@ -10,8 +10,8 @@ require_once __DIR__ . '/advice.php';
 const LOCATION = ['layer', 'pattern', 'scope', 'site', 'packages', 'file', 'factory', 'collectors'];
 
 /** Example evidence summed or maximized into the finding itself. */
-const FINDING_SUMS = ['calls', 'retry_sleep_ns', 'nested_sleep_ns', 'nested_scan_ns', 'stalled_ops', 'processes', 'ddl_ops',
-    'truncate_ops'];
+const FINDING_SUMS = ['calls', 'retry_sleep_ns', 'nested_sleep_ns', 'nested_scan_ns', 'nested_hash_ns', 'stalled_ops', 'processes',
+    'ddl_ops', 'truncate_ops', 'phase_ns', 'unused_db_cases'];
 const FINDING_PEAKS = ['peak_select_count', 'max_sql_op_ns', 'max_sleep_ns', 'spawns_in_case'];
 
 /** Example cases kept per finding. */
@@ -27,6 +27,15 @@ function counted(array $g): bool
 {
     return ($g['kind'] === 'repeated_reads' && ($g['peak_select_count'] ?? 0) >= REPEATED_READ_COUNT)
         || $g['kind'] === 'memory_retention';
+}
+
+/** Files whose cases must run a lifecycle hook for it to be shared: one file's hook is that file's own setup. */
+const SHARED_HOOK_FILES = 2;
+
+/** @param array<string, mixed> $g A finding with its file count. */
+function shared(array $g): bool
+{
+    return $g['kind'] !== 'shared_lifecycle' || $g['files'] >= SHARED_HOOK_FILES;
 }
 
 /** A layer is a hotspot from this share of case time, unless findings already explain half of it. */
@@ -98,9 +107,9 @@ final class Findings
     {
         $found = [];
         foreach ($this->groups as $g) {
-            if ($g['exposed_ns'] > 0 && ($g['exposed_ns'] >= $minNs || counted($g))) {
-                $g['files'] = count($g['file_set']) + $g['other_files'];
-                unset($g['file_set'], $g['other_files']);
+            $g['files'] = count($g['file_set']) + $g['other_files'];
+            unset($g['file_set'], $g['other_files']);
+            if ($g['exposed_ns'] > 0 && ($g['exposed_ns'] >= $minNs || counted($g)) && shared($g)) {
                 $found[] = $g;
             }
         }
@@ -216,11 +225,13 @@ function explained(array $found, array $layers, array $files = []): array
 {
     $explained = [];
     foreach ($found as $f) {
-        $own = array_flip(isset($f['layer']) ? [$f['layer']] : FINDING_LAYERS[$f['kind']] ?? []);
+        // A lifecycle hook measures the time of its own code, which is in the layer its scope names.
+        $hook = $f['kind'] === 'shared_lifecycle';
+        $own = array_flip(isset($f['layer']) ? [$f['layer']] : ($hook ? [$f['scope']] : FINDING_LAYERS[$f['kind']] ?? []));
         $where = array_intersect_key($files[$f['file'] ?? '']['layers_ns'] ?? $layers, $own);
         $times = array_filter($where, static fn(int $ns): bool => $ns > 0);
         $total = array_sum($times);
-        $time = max(0, ownTime($f));
+        $time = max(0, $hook ? $f['phase_ns'] ?? 0 : ownTime($f));
         foreach ($times as $layer => $ns) {
             $explained[$layer] = min($layers[$layer] ?? 0, ($explained[$layer] ?? 0) + (int) round($time * ($ns / $total)));
         }
@@ -229,13 +240,13 @@ function explained(array $found, array $layers, array $files = []): array
 }
 
 /**
- * A located finding's time without the sleep and Doctrine flush scans inside
- * it, which the sleep finding and the managed-set findings or layers report.
+ * A located finding's time without the sleep, Doctrine flush scans and password
+ * hashing inside it, which the sleep, managed-set and hashing findings or layers report.
  * @param array<string, mixed> $f
  */
 function ownTime(array $f): int
 {
-    return $f['exposed_ns'] - ($f['nested_sleep_ns'] ?? 0) - ($f['nested_scan_ns'] ?? 0);
+    return $f['exposed_ns'] - ($f['nested_sleep_ns'] ?? 0) - ($f['nested_scan_ns'] ?? 0) - ($f['nested_hash_ns'] ?? 0);
 }
 
 /**

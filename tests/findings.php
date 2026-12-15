@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 require __DIR__ . '/reader.php';
 require dirname(__DIR__) . '/src/spool.php';
+require dirname(__DIR__) . '/src/input.php';
+require dirname(__DIR__) . '/src/shard.php';
 
 function expect(bool $ok, string $test): void
 {
@@ -598,6 +600,51 @@ try {
     rmdir($old);
 }
 echo "OK: recipes from what the run observed\n";
+
+// Lifecycle hooks: shared by several files, net of sleep and hashing, explaining only their own layer.
+$hook = static fn(string $scope, string $site, int $net, int $own, int $sleep = 0, int $hash = 0, int $ops = 0, int $unused = 0): string
+    => "H\t$scope\t$site\t$net\t$own\t$sleep\t$hash\t$ops\t$unused\n";
+$hooked = static fn(string $file, string $hooks): string
+    => sample(['Setup' => [1, 4_000_000], 'Execute' => [2, 1_000_000]], RUNTIME_ROW . $hooks, setup: 6_000_000, file: $file);
+$base = $hook('setup', 'tests/BaseCase.php:12', 5_000_000, 4_000_000, 0, 0, 2, 1);
+$trace = $hooked('tests/A.php', $base) . $hooked('tests/B.php', $base)
+    . $hooked('tests/C.php', $hook('setup', 'tests/C.php:8', 5_000_000, 4_000_000));
+$report = report($trace);
+$shared = found($report, 'shared_lifecycle');
+expect(count($shared) === 1 && $shared[0]['site'] === 'tests/BaseCase.php:12' && $shared[0]['scope'] === 'setup'
+    && $shared[0]['cases'] === 2 && $shared[0]['files'] === 2 && $shared[0]['unused_db_cases'] === 2 && $shared[0]['phase_ns'] === 8_000_000
+    && $shared[0]['exposed_ns'] === 10_000_000 && str_contains($shared[0]['advice'], 'in 2 of those cases it runs SQL'),
+    "a hook that two files run is shared, one file's own hook is not");
+expect(!found($report, 'hotspot') || !in_array('setup', array_column(found($report, 'hotspot'), 'layer'), true),
+    'the shared hook explains the setup layer its own code holds');
+$elsewhere = $hook('setup', 'tests/BaseCase.php:12', 5_000_000, 0);
+$report = report($hooked('tests/A.php', $elsewhere) . $hooked('tests/B.php', $elsewhere));
+expect(in_array('setup', array_column(found($report, 'hotspot'), 'layer'), true), 'a hook explains no setup time it did not spend');
+$slept = $hook('teardown', 'tests/Pest.php:5', 5_000_000, 0, 3_000_000, 1_000_000);
+$teardown = found(report($hooked('tests/A.php', $slept) . $hooked('tests/B.php', $slept)), 'shared_lifecycle')[0];
+expect(Dawdle\weight($teardown, []) === 2_000_000 && !isset($teardown['unused_db_cases'])
+    && str_starts_with($teardown['advice'], 'Mostly sleep inside this hook') && str_contains($teardown['advice'], 'roll back'),
+    'a hook ranks without the sleep and hashing inside it');
+$pest = $hook('setup', 'tests/Pest.php:5', 5_000_000, 4_000_000);
+expect(str_contains(found(report($hooked('tests/A.php', $pest) . $hooked('tests/B.php', $pest)), 'shared_lifecycle')[0]['advice'], '->in()'),
+    'Pest hooks are narrowed by directory');
+$clipped = report(str_replace("T\t10000000\t0\t", "T\t10000000\t8\t", $hooked('tests/A.php', $base) . $hooked('tests/B.php', $base)));
+expect(!found($clipped, 'shared_lifecycle') && $clipped['totals']['clipped_limits'] === ['lifecycle_hooks' => 2], 'a full hook table drops hooks');
+foreach ([$base . $base, $hook('setup', 'x.php:1', 0, 0), $hook('setup', 'x.php:1', 5, 3, 2, 1), $hook('teardown', 'x.php:1', 5, 0, 0, 0, 2, 1),
+    $hook('setup', 'x.php:1', 5, 0, 0, 0, 0, 1), $hook('setup', 'x.php:1', 7_000_000, 0), $hook('setup', 'x.php:1', 5, 0, 0, 0, 3),
+    $hook('body', 'x.php:1', 5, 0), $hook('setup', '', 5, 0)] as $bad) {
+    try {
+        report($hooked('tests/A.php', $bad));
+    } catch (RuntimeException) {
+        continue;
+    }
+    throw new RuntimeException("invalid lifecycle hook accepted: $bad");
+}
+$merged = new Dawdle\Findings();
+$merged->import([Dawdle\shardFinding(json_decode(json_encode($shared[0]), flags: JSON_THROW_ON_ERROR))], 0);
+$again = $merged->report(0.0, ['layers_ns' => ['setup' => 1], 'wall_ns' => 1], []);
+expect($again[0]['unused_db_cases'] === 2 && $again[0]['phase_ns'] === 8_000_000 && $again[0]['files'] === 2, 'a merge keeps hook evidence');
+echo "OK: shared lifecycle hooks\n";
 
 // Worker traces: one file seen by two processes is one file, its cases add up.
 $workerSpool = sys_get_temp_dir() . '/dawdle-workers-' . getmypid();
