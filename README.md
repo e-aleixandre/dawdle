@@ -24,7 +24,7 @@ vendor/bin/dawdle vendor/bin/phpunit --filter Checkout
 vendor/bin/dawdle vendor/bin/pest tests/Feature
 ```
 
-**New in v0.5.0:** the `dataset_churn` finding locates parametrized tests (PHPUnit data providers, Pest `->with()`) whose rows spend most of their time repeating app boot, database reset, setUp and tearDown. PHP Fibers, the `shared_lifecycle` finding and Doctrine and Foundry database resets in `database_reset` arrived in v0.4.0. The [`dawdle/2` report](docs/report.md), with findings aggregated over the whole suite and reports that survive a CI timeout, the OOM killer or Ctrl-C, arrived in v0.3.0. Parallel runners, `php artisan test`, [`dawdle merge`](docs/merge.md) and [`dawdle diff`](docs/diff.md) arrived in v0.2.0.
+**New in v0.6.0:** suites that query through `mysqli` (object and procedural APIs) are profiled like PDO, the report names the `database_drivers` the tests connected with, `totals.excluded_by_reason` counts every excluded case by reason, and advice now recognizes `DatabaseTruncation`, suggests `opcache.file_cache` when each case runs in its own process and counts Symfony `container_builds`. The `dataset_churn` finding for parametrized tests arrived in v0.5.0. PHP Fibers, the `shared_lifecycle` finding and Doctrine and Foundry database resets in `database_reset` arrived in v0.4.0. The [`dawdle/2` report](docs/report.md), with findings aggregated over the whole suite and reports that survive a CI timeout, the OOM killer or Ctrl-C, arrived in v0.3.0. Parallel runners, `php artisan test`, [`dawdle merge`](docs/merge.md) and [`dawdle diff`](docs/diff.md) arrived in v0.2.0.
 
 ```sh
 vendor/bin/dawdle php artisan test --filter Checkout

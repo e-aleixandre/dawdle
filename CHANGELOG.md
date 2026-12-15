@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased]
+## [0.6.0] - 2026-12-15
 
 - `mysqli` is observed like PDO, through its object and procedural APIs: connections, `query`, `real_query`, `multi_query`, `execute_query`, prepares, statement executions, row fetches and results read later (`next_result`, `reap_async_query`, `store_result`, ...), transactions and savepoints count in the `pdo` layer and its events (`Connect`, `Prepare`, `Execute`, `Direct`, `Fetch`, `Transaction`), so `sql_ops`, `slow_sql`, `repeated_reads`, `destructive_db_reset`, `setup_sql_ops` and the `dataset_churn` body counts see suites that query through `mysqli`. A prepared `mysqli` statement keeps its template and kind by object handle, since it declares no `queryString`. Nothing depends on the `mysqli` extension at build time, and PHP without it runs as before. Layer and event names are unchanged.
 - New `database_drivers` at the top of the report, after `frameworks`: the sorted database drivers the test processes opened a connection with, a PDO DSN's driver name (`mysql`, `pgsql`, `sqlite`, ...) or `mysqli`, never anything else of the DSN. The terminal summary names them, `dawdle merge` takes their union (shards from 0.5.0 have none) and `dawdle diff` warns when two reports that name them differ. Agents no longer have to guess the database from `phpunit.xml` or `.env`.
@@ -101,6 +101,7 @@
 - Export the `dawdle/1` JSON report, including runner time, per-file totals, bounded findings and explicitly excluded cases.
 - Choose the PHP binary and build a checked module in a private cache, without global PHP configuration.
 
+[0.6.0]: https://github.com/e-aleixandre/dawdle/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/e-aleixandre/dawdle/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/e-aleixandre/dawdle/compare/v0.3.1...v0.4.0
 [0.3.1]: https://github.com/e-aleixandre/dawdle/compare/v0.3.0...v0.3.1
