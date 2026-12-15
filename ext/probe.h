@@ -119,6 +119,7 @@ struct test_case {
     struct case_frame stack[MAX_DEPTH];
     struct accounts time;
     ns start, prior, in_setup, in_http;
+    ns lazy_opened; /* When the current stretch of lazy loading began, read only while one is active. */
     char file[1024], label[512], method[256];
 };
 
@@ -249,7 +250,7 @@ struct evidence {
         struct lifecycle_hook hooks[MAX_LIFECYCLE_HOOKS];
     } lifecycle;
     unsigned body_io; /* SQL statements, requests and processes in the test body. */
-    ns lazy_ns; /* Inclusive time of the outermost lazy loads. */
+    ns lazy_ns; /* Time any lazy load was on the running stack: overlapping fibers count once. */
     ns boundary_sleep[BOUNDARIES];
     unsigned redis_sweeps;
     struct {

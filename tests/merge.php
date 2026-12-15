@@ -49,6 +49,11 @@ try {
     $counters = ['calls' => 3, 'inclusive_ns' => 50_000_000, 'annotation' => 'private_canary'];
     $b['findings'][] = finding('factory_cascade', 50_000_000, ['factory' => 'Fixture'], [['file' => 'D.php', 'method' => 'testOne',
         'case_index' => 1, 'exposed_ns' => 50_000_000, 'by_class' => ['Fixture' => $counters + ['top_level' => 1, 'nested' => 2]]]]);
+    // Since 0.4.0 a class also reports the time it was built for other factories.
+    $c['findings'][] = finding('factory_cascade', 40_000_000, ['factory' => 'Post'], [['file' => 'C.php', 'method' => 'testOne',
+        'case_index' => 1, 'exposed_ns' => 40_000_000, 'by_class' => ['Post' => ['top_level' => 1, 'nested' => 0, 'calls' => 1,
+            'inclusive_ns' => 60_000_000, 'nested_ns' => 0], 'User' => ['top_level' => 0, 'nested' => 2, 'calls' => 2,
+            'inclusive_ns' => 40_000_000, 'nested_ns' => 40_000_000, 'annotation' => 'private_canary']]]]);
     // Hotspots on whole layers depend on the merged totals: recomputed, never added.
     $a['findings'][] = ['kind' => 'hotspot', 'layer' => 'sleep', 'exposed_ns' => 19_000_000_000, 'files' => 3, 'framework' => 'generic',
         'advice' => 'No specific cause found.', 'top_files' => [['file' => 'A.php', 'layer_ns' => 8_000_000_000, 'tests' => 1]]];
@@ -85,6 +90,11 @@ try {
     $cascade = array_values(array_filter($doc['findings'], static fn(array $f): bool => $f['kind'] === 'factory_cascade'));
     check($cascade[0]['examples'][0]['by_class']['Fixture']['nested'] === 2 && $cascade[0]['examples'][0]['case_index'] === 4
         && $cascade[0]['factory'] === 'Fixture', 'preserve nested counters only');
+    $classes = array_column($cascade, null, 'factory');
+    check(!isset($classes['Fixture']['examples'][0]['by_class']['Fixture']['nested_ns']), 'a 0.3 shard without nested_ns still merges');
+    check($classes['Post']['examples'][0]['by_class']['User'] === ['top_level' => 0, 'nested' => 2, 'calls' => 2,
+        'inclusive_ns' => 40_000_000, 'nested_ns' => 40_000_000] && $classes['Post']['examples'][0]['by_class']['Post']['nested_ns'] === 0,
+        'nested_ns survives the merge');
     check(!array_filter($doc['findings'], static fn(array $f): bool => isset($f['top_files'])), 'layer hotspots recomputed');
     $o = $doc['outside'];
     check($o['wall_ns'] === 5_000_000_000 && $o['layers_ns']['process'] === 5_000_000_000 && $o['spawns'] === 2
@@ -156,6 +166,8 @@ try {
     unset($unbalanced['files']['A.php']['layers_ns']);
     foreach (['{', [], $unbalanced, with($a, ['findings', 0, 'collectors'], [1]),
         with($b, ['findings', 1, 'examples', 0, 'by_class', 'Fixture', 'nested'], 'private_canary'),
+        with($c, ['findings', 1, 'examples', 0, 'by_class', 'User', 'nested_ns'], -1),
+        with($c, ['findings', 1, 'examples', 0, 'by_class', 'User', 'nested_ns'], null),
         with($a, ['schema'], 'dawdle/1'), with($a, ['findings', 0, 'kind'], null), with($a, ['runner_ns'], -1), with($a, ['totals', 'wall_ns'], 5),
         with($a, ['files', 'A.php', 'layers_ns', 'sleep'], 0), with($a, ['totals', 'max_sleep_ns'], 'string'),
         with($a, ['findings', 0, 'examples', 0, 'case_index'], 12)] as $invalid) {

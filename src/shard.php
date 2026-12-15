@@ -27,8 +27,9 @@ function shardMetrics(stdClass $metrics, int $limit): array
 
 /** Project nested evidence onto the counters exported by the native analyzer.
  * @param list<string> $fields
+ * @param list<string> $optional Counters that reports from older versions do not have.
  */
-function evidenceCounters(mixed $rows, array $fields): stdClass
+function evidenceCounters(mixed $rows, array $fields, array $optional = []): stdClass
 {
     if (!$rows instanceof stdClass) {
         throw new RuntimeException('Invalid shard: expected a map of counters.');
@@ -41,6 +42,14 @@ function evidenceCounters(mixed $rows, array $fields): stdClass
                 throw new RuntimeException('Invalid shard: missing or invalid evidence counter.');
             }
             $counters[$field] = $row->$field;
+        }
+        foreach ($optional as $field) {
+            if (is_object($row) && property_exists($row, $field)) {
+                if (!counter($row->$field)) {
+                    throw new RuntimeException('Invalid shard: invalid evidence counter.');
+                }
+                $counters[$field] = $row->$field;
+            }
         }
         $result->$name = $counters;
     }
@@ -55,7 +64,7 @@ function shardEntry(stdClass $entry): array
     $result = [];
     foreach ((array) $entry as $key => $value) {
         if ($key === 'by_class') {
-            $result[$key] = evidenceCounters($value, ['top_level', 'nested', 'calls', 'inclusive_ns']);
+            $result[$key] = evidenceCounters($value, ['top_level', 'nested', 'calls', 'inclusive_ns'], ['nested_ns']);
         } elseif (is_int($value) || is_bool($value) || is_float($value)
             || (is_string($value) && in_array($key, ['file', 'method', 'reason', 'phase', 'retained_over'], true))) {
             $result[$key] = $value;

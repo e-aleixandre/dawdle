@@ -79,5 +79,5 @@ function humanMerge(array $doc): void
     if (isset($doc['outside'])) {
         humanOutside($doc['outside'], $doc['totals']['wall_ns'], true);
     }
-    humanFindings($doc['findings'], $doc['totals']['wall_ns'], $doc['min_ms']);
+    humanFindings($doc);
 }

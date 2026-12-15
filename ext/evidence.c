@@ -895,8 +895,6 @@ void evidence_leave(const struct case_frame *f, zend_execute_data *e, ns elapsed
     if (g == Poll && ev->http.multi && !ACTIVE(OutboundHttp) &&
         zend_string_equals_literal(e->func->common.function_name, "curl_multi_select"))
         ev->http.multi_wait += elapsed;
-    if ((g == LazyLoad || g == DoctrineLazyLoad) && !ACTIVE(LazyLoad) && !ACTIVE(DoctrineLazyLoad))
-        ev->lazy_ns += elapsed;
     if (f->site >= 0)
         (g == Sleep ? &sleep_sites : &lazy_sites)->rows[f->site].time += elapsed;
     if ((g == Factory || g == Foundry) && f->factory >= 0)

@@ -74,8 +74,11 @@ $collecting = static fn(int $growth, string $file = 'Test.php'): string => sampl
 $large = $collecting(4 << 20);
 $small = $collecting(2 << 20);
 expect(!findings($large), 'warm-up');
-$case = findings(sample() . $large, 1000)['memory_retention'][0] ?? [];
-expect(($case['examples'][0]['retained_over'] ?? '') === 'case' && $case['exposed_ns'] === 1_000_000, 'case retention, whatever min_ms');
+$case = findings(sample() . $large)['memory_retention'][0] ?? [];
+expect(($case['examples'][0]['retained_over'] ?? '') === 'case' && $case['exposed_ns'] === 1_000_000, 'case retention');
+// Retained bytes qualify a file, its GC time decides whether it matters: 1 ms of collection stays under --min-ms.
+expect(!isset(findings(sample() . $large, 10)['memory_retention']) && isset(findings(sample() . $large, 1)['memory_retention']),
+    'retention respects min_ms');
 $series = sample() . str_repeat($small, 8);
 $file = findings($series)['memory_retention'][0];
 $witness = $file['examples'][0];
@@ -392,11 +395,18 @@ for ($i = 1; $i <= 8; ++$i) {
 }
 $many = report($sites);
 ob_start();
-Dawdle\humanFindings($many['findings'], 800_000_000, 0.0);
+Dawdle\humanFindings($many + ['min_ms' => 0.0]);
 $shown = ob_get_clean();
 expect(substr_count($shown, "\n    e.g.") + substr_count($shown, "\n    at ") + substr_count($shown, "\n    top file") === Dawdle\HUMAN_FINDINGS
     && str_contains($shown, sprintf('+%d more finding(s)', count($many['findings']) - Dawdle\HUMAN_FINDINGS))
     && strpos($shown, 'hotspot other') < strpos($shown, 'tests/S8.php:1'), 'the terminal shows the first findings in rank order');
+// A finding that ranks on much less than its exposure says so on its line.
+ob_start();
+Dawdle\humanFindings($bus + ['min_ms' => 0.0]);
+$lines = explode("\n", (string) ob_get_clean());
+$line = static fn(string $kind): string => (string) current(array_filter($lines, static fn(string $l): bool => str_starts_with($l, "  $kind")));
+expect(str_contains($line('hotspot bus'), '(0.001 s net of other findings)') && !str_contains($line('sleep'), 'net of'),
+    'the net time behind a rank is shown');
 echo "OK: finding order\n";
 
 // Recipes check what the run already shows before suggesting a change.
@@ -625,6 +635,20 @@ $teardown = found(report($hooked('tests/A.php', $slept) . $hooked('tests/B.php',
 expect(Dawdle\weight($teardown, []) === 2_000_000 && !isset($teardown['unused_db_cases'])
     && str_starts_with($teardown['advice'], 'Mostly sleep inside this hook') && str_contains($teardown['advice'], 'roll back'),
     'a hook ranks without the sleep and hashing inside it');
+$hashed = $hook('setup', 'tests/BaseCase.php:12', 5_000_000, 1_000_000, 0, 3_000_000);
+$setup = found(report($hooked('tests/A.php', $hashed) . $hooked('tests/B.php', $hashed)), 'shared_lifecycle')[0];
+expect(str_starts_with($setup['advice'], 'Mostly password hashing inside this hook: see the password_hashing finding. 2 cases in 2 files'),
+    'a hook that mostly hashes points to the hashing finding');
+// tearDown cleanup in a suite that already rolls back each test, against one that does not.
+$cleanup = ['kind' => 'shared_lifecycle', 'scope' => 'teardown', 'site' => 'tests/TestCase.php:30', 'cases' => 4, 'files' => 2,
+    'exposed_ns' => 4_000_000, 'framework' => 'laravel'];
+foreach (['RefreshDatabase', 'LazyRefresh', 'DatabaseTransactions'] as $reset) {
+    $advice = Dawdle\advice($cleanup, [$reset => ['calls' => 4, 'inclusive_ns' => 1]]);
+    expect(str_contains($advice, 'already resets the database for each test') && str_contains($advice, 'the reset does not cover')
+        && !str_contains($advice, 'roll back a transaction per test'), "teardown advice with $reset");
+}
+expect(str_contains(Dawdle\advice($cleanup, ['DatabaseTransactions' => ['calls' => 0, 'inclusive_ns' => 0]]), 'roll back a transaction per test'),
+    'teardown advice without a per-test rollback');
 // A shared tearDown that truncates: the reset finding owns that time, the hook ranks on the rest and keeps its exposure.
 $truncated = static fn(string $file, string $hooks): string => sample(['Teardown' => [1, 1_000_000],
     'Direct' => [1, 6_000_000]], RUNTIME_ROW . "D\t6000000\t0\t0\t0\t1\t6000000\t0\t\t\ttests/Support/Truncates.php:9\t\n" . $hooks,
@@ -636,6 +660,8 @@ $teardown = found($report, 'shared_lifecycle')[0];
 expect($kinds === ['destructive_db_reset', 'shared_lifecycle'] && $teardown['exposed_ns'] === 14_000_000
     && $teardown['nested_reset_ns'] === 12_000_000 && Dawdle\weight($teardown, []) === 2_000_000
     && Dawdle\weight(found($report, 'destructive_db_reset')[0], []) === 12_000_000, 'a hook ranks without the manual reset inside it');
+expect(str_starts_with($teardown['advice'], 'Mostly schema resets or truncations inside this hook: see the destructive_db_reset finding. '),
+    'a hook that mostly resets points to the reset finding');
 // The same hook running other statements while the reset runs elsewhere keeps its whole weight.
 $other = $hook('teardown', 'tests/Support/Truncates.php:7', 7_000_000, 1_000_000, ops: 1);
 $report = report($truncated('tests/A.php', $other) . $truncated('tests/B.php', $other));
@@ -676,6 +702,23 @@ expect(count($cascades) === 3 && count($child) === 1 && $child[0]['factory'] ===
     'two roots share one child factory');
 expect(count(found(report($built('tests/PostTest.php', 'PostFactory') . $built('tests/PostTest.php', 'PostFactory')), 'factory_cascade')) === 1,
     "one file's child factory is its root's cascade");
+// The common antipattern: a test creates a User, then a Post whose definition creates another User.
+$again = static fn(string $file): string => sample(['Factory' => [3, 5_000_000]], RUNTIME_ROW
+    . "F\t2\t1\t2\t7000000\t4000000\t0\nC\tPostFactory\t1\t0\t4000000\t0\nC\tUserFactory\t1\t1\t5000000\t2000000\n", file: $file);
+$cascades = found(report($again('tests/PostTest.php') . $again('tests/CommentTest.php')), 'factory_cascade');
+expect(count($cascades) === 1 && ($cascades[0]['scope'] ?? null) === 'child' && $cascades[0]['factory'] === 'UserFactory'
+    && $cascades[0]['exposed_ns'] === 4_000_000 && $cascades[0]['files'] === 2, 'a child the test also creates is shared');
+// A lone Post builds its only User for the Post: nothing to share.
+$alone = static fn(string $file): string => sample(['Factory' => [2, 5_000_000]], RUNTIME_ROW
+    . "F\t1\t1\t2\t4000000\t4000000\t0\nC\tPostFactory\t1\t0\t4000000\t0\nC\tUserFactory\t0\t1\t2000000\t2000000\n", file: $file);
+expect(!found(report($alone('tests/PostTest.php') . $alone('tests/CommentTest.php')), 'factory_cascade'), 'one child build is not shared');
+// A child is part of its roots' cascades: the factory layer counts it once.
+$both = report($built('tests/PostTest.php', 'PostFactory') . $built('tests/CommentTest.php', 'CommentFactory'));
+$located = array_values(array_filter($both['findings'], static fn(array $f): bool => !isset($f['top_files'])));
+$roots = array_values(array_filter($located, static fn(array $f): bool => !isset($f['scope'])));
+$layers = ['factory' => 20_000_000];
+expect(count($roots) === 2 && Dawdle\explained($located, $layers) === Dawdle\explained($roots, $layers)
+    && Dawdle\explained($roots, $layers)['factory'] === 10_000_000, 'a child factory explains no time twice');
 echo "OK: shared child factories\n";
 
 // Worker traces: one file seen by two processes is one file, its cases add up.

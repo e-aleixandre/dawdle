@@ -70,8 +70,11 @@ The run's outcome, `totals`, `outside` (when present), `excluded` and `findings`
     The SQL statements and child processes that a database reset runs count in `database_reset`, not in `pdo` or `process`: they are the reset's own work, such as migrations or a schema dump loaded with the database client. The resets are Laravel's `RefreshDatabase`, `DatabaseMigrations`, `DatabaseTruncation`, `migrate:fresh`, `migrate` and `migrate:rollback`; Doctrine's `SchemaTool` `createSchema`, `dropSchema`, `dropDatabase` and `updateSchema` (`SchemaTool`), the fixtures `ORMPurger::purge` (`OrmPurge`), and Doctrine Migrations' `DbalMigrator::migrate` and `TableMetadataStorage::ensureInitialized` (`DoctrineMigrate`); and Foundry 2's ORM and MongoDB schema resetters (`resetBeforeFirstTest`, `resetBeforeEachTest`), behind both its `ResetDatabase` trait and attribute (`FoundryReset`); the global stories Foundry loads after a reset stay fixture work. Loading a Laravel schema dump (`SchemaLoad`) is also `database_reset`.
   - `events`: per event `calls` and `inclusive_ns`. Inclusive times overlap and
     must not be added together. A call inside a PHP Fiber counts only while its fiber
-    runs: the time it waits suspended belongs to whatever runs meanwhile. Test
-    requests that fibers make concurrently share one request scope for `repeated_reads`. Some events count what boots repeat: `ConfigReload`
+    runs: the time it waits suspended belongs to whatever runs meanwhile. With
+    fibers, `repeated_reads` keeps one request scope at a time: a test request that starts
+    while no other request is running opens a fresh scope, even if another one waits suspended
+    in a fiber, and a request that resumes continues in whichever scope is open. Requests that
+    fibers interleave can therefore split or mix their repeats; the test body's reads never join them. Some events count what boots repeat: `ConfigReload`
     and `RouteReload` are Laravel's `LoadConfiguration::loadConfigurationFiles` and
     `RouteServiceProvider::loadRoutes` in a later application bootstrap than the
     first one of the process that loaded them (config and routes not cached), and
@@ -220,7 +223,7 @@ A finding has one `kind` and a location. Cases that share both are one finding, 
 
 `--min-ms` is the minimum **suite-wide** exposure of a finding, not of a case. Default 10 ms; zero keeps any positive exposure. It changes which findings are listed, never what is collected, `totals` or `files`.
 
-Two exceptions: **`repeated_reads` is always reported when one identical SELECT ran at least 10 times in one scope** (`peak_select_count >= 10`), whatever its time, and so is **`memory_retention`**, which its retained bytes qualify (see [Runtime and waits](#runtime-and-waits)). N+1 queries are cheap on a local database and costly on a real one. Between 5 and 9 repeats it is reported only if its exposure reaches `--min-ms`; below 5 it is not tracked.
+One exception: **`repeated_reads` is always reported when one identical SELECT ran at least 10 times in one scope** (`peak_select_count >= 10`), whatever its time. N+1 queries are cheap on a local database and costly on a real one. Between 5 and 9 repeats it is reported only if its exposure reaches `--min-ms`; below 5 it is not tracked.
 
 ### Location
 
@@ -243,7 +246,7 @@ Layer time is already in [Level 1](#two-levels). A finding exists only for a dia
 | `repeated_reads` | `scope` (`request`, `body` or `factory`), `site`, `packages` | `request`, `body`: PDO time of the SELECTs that repeat 5+ times in that scope, all their calls included; `factory`: all PDO time inside factories | `peak_select_count`; example: `sql_ops` |
 | `lazy_loading` | `site`, `packages` | inclusive time resolving Eloquent relations and initializing Doctrine collections or proxies | `calls` |
 | `factory_cascade` | `factory` (root class) | inclusive time of roots with children, when a case has 2+ nested calls | `nested_scan_ns` (Doctrine flush scans inside those roots); example: `top_level`, `nested`, `calls`, `max_depth`, `by_class` (with `nested_ns`, the time a class was built for another factory) |
-| `factory_cascade` (`scope` `child`) | `scope`, `factory` (child class) | time the case's heaviest child-only class was built for other factories, when cases of 2+ files build it | example: `nested` |
+| `factory_cascade` (`scope` `child`) | `scope`, `factory` (child class) | time the case's heaviest shared child was built for other factories, when cases of 2+ files build it | example: `nested` |
 | `password_hashing` | `scope` (`app` or `factory`), `site`, `packages` | hasher layer; `factory` is native `password_hash` inside factory frames | |
 | `destructive_db_reset` | `scope` (`body` or `setup`), `site`, `packages` | PDO time of manual DDL and truncation attempts | `has_subprocesses`, `ddl_ops`, `truncate_ops`; example: `ddl_ops`, `truncate_ops` |
 | `growing_managed_set` | `file` | scan time of a steadily growing set: the entities visited (`managed`) and the scan's own loop and inserts (`scan_other`) | example: `scans`, `visits` |
@@ -261,9 +264,9 @@ Notes by kind:
 
 - `sleep`: see [Runtime and waits](#runtime-and-waits) for `pattern`. A pattern is part of the identity: fixed and polling sleeps at the same site are separate findings.
 - `repeated_reads` with `scope` `request` or `body` is a possible application N+1 (see [ORM and factories](#orm-and-factories)); `factory` is a repeated read inside factories and does not prove N+1.
-- `factory_cascade` with `scope` `child` names the dependency several roots create: in each cascade, the class built only for other factories with the most time, once cases of at least two files build it. Its time is also part of its roots' cascades; a child of one file stays in its root's finding.
+- `factory_cascade` with `scope` `child` names a dependency that factories create again although the case already has one: in each case with a nested build, the class built for other factories with the most time among those the case builds at least twice, directly or for other factories (`top_level + nested >= 2`), once cases of at least two files build it. So `User::factory()->create()` followed by `Post::factory()->create()`, whose definition builds another `User`, counts, while a lone `Post::factory()->create()` does not. It explains no layer time on its own: in a case with two or more nested builds its time is also part of its root's cascade, and a child of one file stays in that root's finding. With a single nested build there is no root finding, so the `factory` or `foundry` layer can still show as a hotspot beside it.
 - `shared_lifecycle` locates setup and cleanup that many test files inherit: see [Suite patterns](#suite-patterns).
-- `memory_retention` qualifies by **bytes** and is reported whatever `--min-ms`, like `repeated_reads` at 10 repeats; it ranks by its GC time.
+- `memory_retention` qualifies by **bytes**, then is reported like other findings once its GC time across the suite reaches `--min-ms`; it ranks by that time.
 
 ### `hotspot`
 
@@ -386,7 +389,7 @@ contributor as the example and every eligible case in `cases`. Its
 `exposed_ns` is the cycle collector's time in those cases, the only cost of
 retained memory that Dawdle measures, never their wall time: memory kept while
 a file waits 20 s on SQL weighs its GC time, not the 20 s. A qualifying file is
-reported whatever `--min-ms`; without any collector time it is not a finding,
+reported once that time across the suite reaches `--min-ms`; without any collector time it is not a finding,
 and its growth stays in `files.*.mem_retained_bytes`.
 Check caches, pending GC and references surviving teardown before inferring a leak.
 
@@ -596,7 +599,7 @@ The CLI prints, in this order:
 
 1. The valid case count, time inside cases, total runner time and exit status; warnings about exclusions, clipping, partial runs or missing PDO coverage.
 2. Up to five layers by time, then material work outside cases (see [Outside cases](#outside-cases)) and the three slowest tests. This is Level 1.
-3. `Investigate`: the first six findings in rank order, located findings and layer hotspots alike. Each line has the kind, its weight in seconds and as a share of case time, and its spread (`N cases in M files`). Below it: the place (`at site in package`, the factory, the file, or the top file of a layer hotspot, always with an example `file::method (#case)`), then the advice.
+3. `Investigate`: the first six findings in rank order, located findings and layer hotspots alike. Each line has the kind, its weight in seconds and as a share of case time, and its spread (`N cases in M files`), followed by `(X s net of other findings)` when the time it ranks by, without the sleep, flush scans, hashing or resets inside it or the part of a layer that findings already explain, is at most 80% of its exposure. Below it: the place (`at site in package`, the factory, the file, or the top file of a layer hotspot, always with an example `file::method (#case)`), then the advice.
 4. The heaviest `repeated_reads` with ten or more identical SELECTs, if it is not already among the six, because those matter even when they are fast (it is listed last). Further findings are counted (`+N more finding(s) in the JSON report`), not listed.
 
 With no finding it prints `No finding above N ms across the suite.` The share is of case time; findings overlap, so shares can add up to more than 100%.

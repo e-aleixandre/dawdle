@@ -258,6 +258,32 @@ static inline void tick(ns t)
     evidence_tick(top, d);
 }
 
+/* Lazy loads of either kind count once while any is on the running stack:
+ * frames of a fiber can overlap those of the context that resumed it. */
+static inline int lazy_loading(const struct test_case *c)
+{
+    return c->time.active[LazyLoad] || c->time.active[DoctrineLazyLoad];
+}
+
+static inline int is_lazy(int g)
+{
+    return g == LazyLoad || g == DoctrineLazyLoad;
+}
+
+/* Call before a frame of group g becomes active. */
+static inline void lazy_open(struct test_case *c, int g, ns t)
+{
+    if (is_lazy(g) && !lazy_loading(c))
+        c->lazy_opened = t;
+}
+
+/* Call after a frame of group g stops being active. */
+static inline void lazy_close(const struct test_case *c, int g, ns t)
+{
+    if (is_lazy(g) && !lazy_loading(c))
+        probe_evidence.lazy_ns += t - c->lazy_opened;
+}
+
 void probe_enter(int g, zend_execute_data *e)
 {
     struct test_case *c = &probe_case;
@@ -299,6 +325,7 @@ void probe_enter(int g, zend_execute_data *e)
         evidence_boundary(g, e);
         ++c->time.calls[g];
     }
+    lazy_open(c, g, t);
     if (!c->time.active[g]++)
         c->time.opened[g] = t;
 }
@@ -333,6 +360,7 @@ void probe_leave(zend_execute_data *e, zval *value)
     ns elapsed = t - f->start;
     if (!--c->time.active[f->group])
         c->time.inclusive[f->group] += t - c->time.opened[f->group];
+    lazy_close(c, f->group, t);
     evidence_leave(f, e, elapsed);
     if (f->group == Case)
         end_case(t);
@@ -407,6 +435,7 @@ static void fiber_leave(zend_fiber_context *from, ns t)
         int g = c->stack[i].group;
         if (!--c->time.active[g])
             c->time.inclusive[g] += t - c->time.opened[g];
+        lazy_close(c, g, t);
     }
     memcpy(fibers.suspended[slot].stack, &c->stack[base], n * sizeof *c->stack);
     fibers.suspended[slot].context = from;
@@ -439,6 +468,7 @@ static void fiber_enter(zend_fiber_context *to, ns t)
             struct case_frame *f = &c->stack[i];
             /* A frame's elapsed time is its time on the stack, not its wall span. */
             f->start += t - fibers.suspended[slot].since;
+            lazy_open(c, f->group, t);
             if (!c->time.active[f->group]++)
                 c->time.opened[f->group] = t;
         }

@@ -183,7 +183,7 @@ function advice(array $f, array $events, ?string $project = null): string
             . 'between cases (static caches, registries); do not disable GC.',
         'memory_retention' => 'Memory grows across the cases of this file and is not released, while the cycle collector '
             . 'runs. Look for static caches and references that survive tearDown() before suspecting a leak.',
-        'shared_lifecycle' => lifecycleAdvice($f),
+        'shared_lifecycle' => lifecycleAdvice($f, $events),
         'hotspot' => hotspotAdvice($f, $events, $project),
         default => '',
     };
@@ -200,19 +200,28 @@ function nestedSleep(array $f, string $where): string
 /**
  * A hook that many test files run, from a base class, a trait or tests/Pest.php.
  * @param array<string, mixed> $f
+ * @param array<string, mixed> $events Events of the whole run.
  */
-function lifecycleAdvice(array $f): string
+function lifecycleAdvice(array $f, array $events): string
 {
+    $mostly = nestedSleep($f, 'this hook')
+        . (2 * ($f['nested_reset_ns'] ?? 0) >= $f['exposed_ns']
+            ? 'Mostly schema resets or truncations inside this hook: see the destructive_db_reset finding. ' : '')
+        . (2 * ($f['nested_hash_ns'] ?? 0) >= $f['exposed_ns'] ? 'Mostly password hashing inside this hook: see the password_hashing finding. ' : '');
     $runs = sprintf('%d cases in %d files run this %s hook', $f['cases'], $f['files'], $f['scope']);
     if ($f['scope'] === 'teardown') {
-        return nestedSleep($f, 'this hook') . "$runs. Clean up only what each test changed, or roll back a transaction per test "
-            . 'instead of deleting data.';
+        $rollback = array_filter(['RefreshDatabase', 'LazyRefresh', 'DatabaseTransactions'],
+            static fn(string $event): bool => ($events[$event]['calls'] ?? 0) > 0);
+        return $mostly . "$runs. " . ($rollback
+            ? 'The suite already resets the database for each test (RefreshDatabase or DatabaseTransactions): check whether this '
+                . 'cleanup repeats that reset, or should only clean state the reset does not cover, such as files, caches or queues.'
+            : 'Clean up only what each test changed, or roll back a transaction per test instead of deleting data.');
     }
     $unused = $f['unused_db_cases'] ?? 0;
     $narrow = preg_match('~(?:^|/)Pest\.php:\d+$~D', $f['site'])
         ? 'apply it only to the directories whose tests need it (->in() in tests/Pest.php), or move it into those files.'
         : 'move it into the tests that need it, through a trait or a narrower base class.';
-    return nestedSleep($f, 'this hook') . $runs . ($unused
+    return $mostly . $runs . ($unused
         ? sprintf('; in %d of those cases it runs SQL and the test itself then runs no SQL, request or process. %s', $unused, ucfirst($narrow))
         : ". If only some of them need what it prepares, $narrow Data the tests only read can be built once.");
 }
@@ -230,10 +239,10 @@ function cascadeAdvice(array $f): string
     }
     if (($f['scope'] ?? null) === 'child') {
         $built = "{$f['factory']} is built for other factories in {$f['cases']} cases across {$f['files']} files.";
-        return "$built " . pick([
-            'laravel' => 'Create it once per test and share it with recycle(), or pass it with for() to the factories that need it.',
-            'foundry' => 'Create it once and pass it to the factories that need it as an attribute, or build it in a Story.',
-            'generic' => 'Create it once and pass it to the factories that need it.',
+        return "$built Unless the test needs separate ones, " . pick([
+            'laravel' => 'create it once per test and share it with recycle(), or pass it with for() to the factories that need it.',
+            'foundry' => 'create it once and pass it to the factories that need it as an attribute, or build it in a Story.',
+            'generic' => 'create it once and pass it to the factories that need it.',
         ], $f['framework']);
     }
     return pick([

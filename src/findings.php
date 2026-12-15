@@ -20,13 +20,12 @@ const FINDING_EXAMPLES = 3;
 /** Identical SELECTs in one scope that are reported whatever their time: N+1 queries are cheap on a local database. */
 const REPEATED_READ_COUNT = 10;
 
-/** Findings that a count or a size qualifies on its own: they are reported whatever their time.
+/** Findings that a count qualifies on its own: they are reported whatever their time.
  * @param array<string, mixed> $g
  */
 function counted(array $g): bool
 {
-    return ($g['kind'] === 'repeated_reads' && ($g['peak_select_count'] ?? 0) >= REPEATED_READ_COUNT)
-        || $g['kind'] === 'memory_retention';
+    return $g['kind'] === 'repeated_reads' && ($g['peak_select_count'] ?? 0) >= REPEATED_READ_COUNT;
 }
 
 /** Files whose cases must share a lifecycle hook or a child factory for it to be a finding: one file's is that file's own. */
@@ -226,6 +225,10 @@ function explained(array $found, array $layers, array $files = []): array
 {
     $explained = [];
     foreach ($found as $f) {
+        // A shared child's builds are nested factory time, which a root cascade, when the case has one, already explains.
+        if ($f['kind'] === 'factory_cascade' && ($f['scope'] ?? null) === 'child') {
+            continue;
+        }
         // A lifecycle hook measures the time of its own code, which is in the layer its scope names.
         $hook = $f['kind'] === 'shared_lifecycle';
         $own = array_flip(isset($f['layer']) ? [$f['layer']] : ($hook ? [$f['scope']] : FINDING_LAYERS[$f['kind']] ?? []));

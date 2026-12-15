@@ -410,8 +410,11 @@ function diagnostics(array &$m, array &$leads, ?array $factory, array $classes):
             $leads['factory_cascade'] = ['factory' => (string) (array_key_first($roots) ?? '<unknown>')] + $counts
                 + ['max_depth' => $depth, 'exposed_ns' => $factory['cascade_ns'], 'nested_scan_ns' => $factory['cascade_scan_ns'],
                     'by_class' => $classes];
-            // The heaviest class only built for other factories: a dependency that many roots may share.
-            $children = array_filter($classes, static fn(array $c): bool => !$c['top_level'] && $c['nested_ns'] > 0);
+        }
+        // The heaviest class built for other factories and built again in the same case, by the test or by another
+        // factory: one instance could serve them all. A class built only once, for one factory, is not shared.
+        if ($nested >= 1 && !clipped($m, CLIP_FACTORIES)) {
+            $children = array_filter($classes, static fn(array $c): bool => $c['nested_ns'] > 0 && $c['top_level'] + $c['nested'] >= 2);
             unset($children['<anonymous>']);
             uasort($children, static fn(array $a, array $b): int => $b['nested_ns'] <=> $a['nested_ns']);
             $child = array_key_first($children);
@@ -873,14 +876,18 @@ function human(array $doc): void
     foreach (array_slice($doc['slowest'], 0, 3) as $x) {
         printf("  %8.3f s  %s::%s (#%d)\n", $x['wall_ns'] / 1e9, $x['file'], $x['method'], $x['case_index']);
     }
-    humanFindings($doc['findings'], $time, $doc['min_ms']);
+    humanFindings($doc);
 }
 
 /** The heaviest findings, plus the heaviest N+1 candidate: repeated reads matter even when they are fast.
- * @param list<array<string, mixed>> $findings
+ * @param array<string, mixed> $doc A report or a merged report.
  */
-function humanFindings(array $findings, int $time, float $minMs): void
+function humanFindings(array $doc): void
 {
+    /** @var list<array<string, mixed>> $findings */
+    $findings = $doc['findings'];
+    $minMs = (float) $doc['min_ms'];
+    $time = (int) $doc['totals']['wall_ns'];
     if (!$findings) {
         printf("No finding above %s ms across the suite.\n", rtrim(rtrim(number_format($minMs, 3, '.', ''), '0'), '.') ?: '0');
         return;
@@ -893,11 +900,16 @@ function humanFindings(array $findings, int $time, float $minMs): void
         }
     }
     echo "Investigate (time at stake across the suite; findings overlap, not savings):\n";
+    $located = array_values(array_filter($findings, static fn(array $f): bool => !isset($f['top_files'])));
+    $explained = explained($located, $doc['totals']['layers_ns'], $doc['files']);
     foreach ($shown as $f) {
         $label = $f['kind'] . (isset($f['layer']) ? " {$f['layer']}" : '') . (isset($f['pattern']) ? " ({$f['pattern']})" : '')
             . (isset($f['scope']) ? " ({$f['scope']})" : '');
         $spread = isset($f['cases']) ? sprintf('%d %s', $f['cases'], $f['cases'] === 1 ? 'case' : 'cases') : '';
         $spread .= ($spread !== '' ? ' in ' : '') . sprintf('%d %s', $f['files'], $f['files'] === 1 ? 'file' : 'files');
+        // Findings rank by the time other findings do not already cover: show it when it explains the order.
+        $net = max(0, weight($f, $explained));
+        $spread .= $net <= 0.8 * $f['exposed_ns'] ? sprintf(' (%.3f s net of other findings)', $net / 1e9) : '';
         printf("  %-26s %9.3f s %5.1f%%  %s\n", reportLabel($label), $f['exposed_ns'] / 1e9, 100 * $f['exposed_ns'] / max(1, $time), $spread);
         printf("    %s\n    %s\n", reportLabel(findingPlace($f)), reportLabel($f['advice']));
     }

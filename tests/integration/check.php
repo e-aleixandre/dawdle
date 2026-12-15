@@ -473,6 +473,18 @@ $checks = [
         }
     },
 
+    // A lazy load in a fiber overlaps one in the case's own context: the overlap counts once, so lazy time stays within the case.
+    'LazyFiberTest' => static function (string $raw, string $name): void {
+        $r = validate($name, $raw, 1);
+        $t = $r['totals'];
+        exact($t, ['LazyLoad' => 2, 'Sleep' => 2], $name);
+        $lazy = found($r, 'lazy_loading');
+        $sleep = $t['events']['Sleep']['inclusive_ns'];
+        // Both sleeps run inside a lazy load; counting the overlap twice would add the first 40 ms sleep again.
+        ensure(count($lazy) === 1 && $lazy[0]['calls'] === 2 && $lazy[0]['exposed_ns'] >= $sleep
+            && $lazy[0]['exposed_ns'] < $sleep + 20_000_000 && $lazy[0]['exposed_ns'] <= $t['wall_ns'], "$name: lazy time is a union");
+    },
+
     'LaravelReadsTest' => static function (string $raw, string $name): void {
         $r = validate($name, $raw, 4);
         checkReads($r, 'request', 'LazyLoad', ['testLazyRequest'], $name, 'with()');
