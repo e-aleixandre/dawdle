@@ -93,6 +93,10 @@ function caseFindings(Findings $findings, array $identity, array $m, array $grou
         $emit('repeated_reads', ['scope' => 'factory'], stack('factories', $events), ['exposed_ns' => $m['factory_pdo_ns'],
             'peak_select_count' => $m['factory_peak_select_count'], 'sql_ops' => $m['factory_sql_ops']]);
     }
+    if (isset($leads['shared_child_factory'])) {
+        [$where, $evidence] = located($leads['shared_child_factory']);
+        $emit('factory_cascade', $where, stack('factories', $events), $evidence);
+    }
     foreach ($context['hooks'] ?? [] as $hook) {
         [$where, $evidence] = located($hook);
         $emit('shared_lifecycle', $where, $app, $evidence);

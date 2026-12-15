@@ -372,7 +372,7 @@ function add(array &$target, array $m): void
  * @param array<string, mixed> $m
  * @param array<string, array<string, mixed>> $leads
  * @param array{top_level:int, nested:int, max_depth:int, inclusive_ns:int, cascade_ns:int, cascade_scan_ns:int}|null $factory
- * @param array<string, array{top_level:int, nested:int, calls:int, inclusive_ns:int}> $classes
+ * @param array<string, array{top_level:int, nested:int, calls:int, inclusive_ns:int, nested_ns:int}> $classes
  */
 function diagnostics(array &$m, array &$leads, ?array $factory, array $classes): void
 {
@@ -410,12 +410,38 @@ function diagnostics(array &$m, array &$leads, ?array $factory, array $classes):
             $leads['factory_cascade'] = ['factory' => (string) (array_key_first($roots) ?? '<unknown>')] + $counts
                 + ['max_depth' => $depth, 'exposed_ns' => $factory['cascade_ns'], 'nested_scan_ns' => $factory['cascade_scan_ns'],
                     'by_class' => $classes];
+            // The heaviest class only built for other factories: a dependency that many roots may share.
+            $children = array_filter($classes, static fn(array $c): bool => !$c['top_level'] && $c['nested_ns'] > 0);
+            unset($children['<anonymous>']);
+            uasort($children, static fn(array $a, array $b): int => $b['nested_ns'] <=> $a['nested_ns']);
+            $child = array_key_first($children);
+            if ($child !== null) {
+                $leads['shared_child_factory'] = ['scope' => 'child', 'factory' => (string) $child,
+                    'exposed_ns' => $children[$child]['nested_ns'], 'nested' => $children[$child]['nested']];
+            }
         }
     }
     if (clipped($m, CLIP_SQL)) {
         // Statements past the template table are not counted: a scoped read count is only a lower bound.
         unset($leads['request_reads'], $leads['body_reads']);
     }
+}
+
+/**
+ * One hook of a case: scope, site, then its net, own, sleep and hashing time, statements and unused flag.
+ * @param list<string> $row
+ * @return array<string, mixed>
+ */
+function lifecycleRow(array $row, int $wall): array
+{
+    [$scope, $site] = $row;
+    [$net, $own, $sleep, $hash, $ops, $unused] = ints(array_slice($row, 2));
+    if (!in_array($scope, ['setup', 'teardown'], true) || $site === '' || $unused > 1 || !$net || $own + $sleep + $hash > $net
+        || $net > $wall || ($unused && ($scope !== 'setup' || !$ops))) {
+        throw new \RuntimeException('Invalid lifecycle hook measurements');
+    }
+    return ['scope' => $scope] + location($site, '') + ['exposed_ns' => $net, 'phase_ns' => $own, 'nested_sleep_ns' => $sleep,
+        'nested_hash_ns' => $hash, 'sql_ops' => $ops] + ($scope === 'setup' ? ['unused_db_cases' => $unused] : []);
 }
 
 /**
@@ -499,7 +525,7 @@ function ranked(array $entries, string $by, int $limit = MAX_LISTED): array
  */
 function readTrace($fp, ?bool &$complete = null, bool $allowEmpty = false, ?FixtureSeries $fixtures = null): array
 {
-    $files = $total = $groups = $scans = $slowest = $excluded = $leads = [];
+    $files = $total = $groups = $scans = $slowest = $excluded = $leads = $hooks = [];
     $findings = new Findings();
     $aborted = false;
     $case = $context = $factory = $outside = $outsideHeader = null;
@@ -610,26 +636,20 @@ function readTrace($fp, ?bool &$complete = null, bool $allowEmpty = false, ?Fixt
                     }
                     break;
                 case 'H':
-                    if ($context !== null && $n === 8 && in_array($row[0], ['setup', 'teardown'], true) && $row[1] !== ''
-                        && in_array($row[7], ['0', '1'], true) && !isset($hooks["$row[0] $row[1]"])) {
-                        [$net, $own, $sleep, $hash, $ops, $unused] = ints(array_slice($row, 2));
-                        if (!$net || $own + $sleep + $hash > $net || $net > $case['wall'] || ($unused && ($row[0] !== 'setup' || !$ops))) {
-                            throw new \RuntimeException('Invalid lifecycle hook measurements');
-                        }
-                        $hooks["$row[0] $row[1]"] = ['scope' => $row[0]] + location($row[1], '') + ['exposed_ns' => $net,
-                            'phase_ns' => $own, 'nested_sleep_ns' => $sleep, 'nested_hash_ns' => $hash, 'sql_ops' => $ops]
-                            + ($row[0] === 'setup' ? ['unused_db_cases' => $unused] : []);
+                    if ($case !== null && $context !== null && $n === 8 && !isset($hooks["$row[0] $row[1]"])) {
+                        $hooks["$row[0] $row[1]"] = lifecycleRow($row, $case['wall']);
                         continue 2;
                     }
                     break;
                 case 'C':
-                    if ($context !== null && $factory !== null && $factory['nested'] && $n === 4 && count($classes) < MAX_FACTORIES
+                    if ($context !== null && $factory !== null && $factory['nested'] && $n === 5 && count($classes) < MAX_FACTORIES
                         && $row[0] !== '' && !isset($classes[$row[0]])) {
-                        [$top, $nested, $time] = ints(array_slice($row, 1));
-                        if ($time > $factory['inclusive_ns'] || !$top && !$nested) {
+                        [$top, $nested, $time, $nestedTime] = ints(array_slice($row, 1));
+                        if ($time > $factory['inclusive_ns'] || !$top && !$nested || $nestedTime > $time || ($nestedTime > 0 && !$nested)) {
                             throw new \RuntimeException('Invalid factory class measurements');
                         }
-                        $classes[$row[0]] = ['top_level' => $top, 'nested' => $nested, 'calls' => $top + $nested, 'inclusive_ns' => $time];
+                        $classes[$row[0]] = ['top_level' => $top, 'nested' => $nested, 'calls' => $top + $nested, 'inclusive_ns' => $time,
+                            'nested_ns' => $nestedTime];
                         continue 2;
                     }
                     break;

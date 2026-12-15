@@ -21,6 +21,6 @@
     "scripts": {
         "test": "sh tests/run.sh",
         "test:dist": "sh tests/dist.sh",
-        "analyse": "phpstan analyse --no-progress"
+        "analyse": "phpstan analyse --no-progress --memory-limit=256M"
     }
 }

@@ -246,7 +246,7 @@ expect($laravelHash['scope'] === 'app' && $laravelHash['site'] === 'app/User.php
     && str_contains($laravelHash['advice'], 'BCRYPT_ROUNDS'), 'Laravel hashing recipe');
 expect($symfonyHash['framework'] === 'symfony' && str_contains($symfonyHash['advice'], 'security.yaml')
     && str_contains($symfonyHash['advice'], 'cost: 4') && !str_contains($symfonyHash['advice'], 'BCRYPT'), 'Symfony hashing recipe');
-$factories = "F\t2\t2\t3\t600\t500\t0\nC\tRootFactory\t2\t0\t600\nC\tChildFactory\t0\t2\t400\n";
+$factories = "F\t2\t2\t3\t600\t500\t0\nC\tRootFactory\t2\t0\t600\t0\nC\tChildFactory\t0\t2\t400\t400\n";
 $cascade = fn(string $event) => findings(sample([$event => [4, 600]], RUNTIME_ROW . $factories))['factory_cascade'][0];
 $laravelCascade = $cascade('Factory');
 $foundryCascade = $cascade('Foundry');
@@ -298,7 +298,7 @@ echo "OK: aborted process\n";
 
 // Kinds count against every layer they can explain, so no "no cause found" hotspot sits beside them.
 $layerOf = static fn(array $doc): array => array_column(array_filter($doc['findings'], static fn($f) => isset($f['top_files'])), 'layer');
-$bigFactories = "F\t2\t2\t3\t5000000\t5000000\t0\nC\tRootFactory\t2\t0\t5000000\nC\tChildFactory\t0\t2\t4000000\n";
+$bigFactories = "F\t2\t2\t3\t5000000\t5000000\t0\nC\tRootFactory\t2\t0\t5000000\t0\nC\tChildFactory\t0\t2\t4000000\t4000000\n";
 $foundry = sample(['Foundry' => [4, 5_000_000]], RUNTIME_ROW . $bigFactories);
 $doc = report($foundry);
 expect(in_array('factory_cascade', array_column($doc['findings'], 'kind'), true) && !in_array('foundry', $layerOf($doc), true),
@@ -476,7 +476,7 @@ expect(str_contains($boundary('Mailer', 'Kernel'), 'with a null transport alread
 echo "OK: recipes in context\n";
 
 // A cascade that mostly flushes weighs only the rest, and its recipe is the flush, not the object graph.
-$flushes = "F\t2\t2\t3\t5000000\t5000000\t4000000\nC\tRootFactory\t2\t0\t5000000\nC\tChildFactory\t0\t2\t4000000\nS\t100\t90\t4000000\n";
+$flushes = "F\t2\t2\t3\t5000000\t5000000\t4000000\nC\tRootFactory\t2\t0\t5000000\t0\nC\tChildFactory\t0\t2\t4000000\t4000000\nS\t100\t90\t4000000\n";
 $scanned = found(report(sample(['Foundry' => [4, 1_000_000], 'Managed' => [100, 4_000_000]], RUNTIME_ROW . $flushes)), 'factory_cascade')[0];
 expect($scanned['exposed_ns'] === 5_000_000 && $scanned['nested_scan_ns'] === 4_000_000 && Dawdle\weight($scanned, []) === 1_000_000
     && str_starts_with($scanned['advice'], 'Most of this time is Doctrine flush scans') && str_contains($scanned['advice'], 'flush_after()')
@@ -645,6 +645,18 @@ $merged->import([Dawdle\shardFinding(json_decode(json_encode($shared[0]), flags:
 $again = $merged->report(0.0, ['layers_ns' => ['setup' => 1], 'wall_ns' => 1], []);
 expect($again[0]['unused_db_cases'] === 2 && $again[0]['phase_ns'] === 8_000_000 && $again[0]['files'] === 2, 'a merge keeps hook evidence');
 echo "OK: shared lifecycle hooks\n";
+
+// A child factory that roots of several files build is one shared dependency, beside each root's cascade.
+$built = static fn(string $file, string $root): string => sample(['Factory' => [4, 5_000_000]], RUNTIME_ROW
+    . "F\t2\t2\t2\t5000000\t5000000\t0\nC\t$root\t2\t0\t5000000\t0\nC\tUserFactory\t0\t2\t3000000\t3000000\n", file: $file);
+$cascades = found(report($built('tests/PostTest.php', 'PostFactory') . $built('tests/CommentTest.php', 'CommentFactory')), 'factory_cascade');
+$child = array_values(array_filter($cascades, static fn(array $f): bool => ($f['scope'] ?? null) === 'child'));
+expect(count($cascades) === 3 && count($child) === 1 && $child[0]['factory'] === 'UserFactory' && $child[0]['cases'] === 2
+    && $child[0]['files'] === 2 && $child[0]['exposed_ns'] === 6_000_000 && str_starts_with($child[0]['advice'], 'UserFactory is built for other factories'),
+    'two roots share one child factory');
+expect(count(found(report($built('tests/PostTest.php', 'PostFactory') . $built('tests/PostTest.php', 'PostFactory')), 'factory_cascade')) === 1,
+    "one file's child factory is its root's cascade");
+echo "OK: shared child factories\n";
 
 // Worker traces: one file seen by two processes is one file, its cases add up.
 $workerSpool = sys_get_temp_dir() . '/dawdle-workers-' . getmypid();

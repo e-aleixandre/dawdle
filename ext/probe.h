@@ -191,10 +191,12 @@ struct lifecycle_hook {
     ns net, own, sleep, hash;
 };
 
+/* A factory class's builds in a case: inclusive is the time of its outermost
+ * builds, nested_ns the part of it built for another factory. */
 struct factory_class {
     zend_class_entry *ce;
     unsigned top, nested, active;
-    ns inclusive;
+    ns inclusive, nested_ns;
 };
 
 /* What a case collects beyond its group times, cleared when it begins. */

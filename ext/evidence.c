@@ -569,8 +569,11 @@ static int factory_begin(int g, zend_execute_data *e)
 static void factory_end(int i, ns elapsed)
 {
     struct evidence *ev = &probe_evidence;
-    if (i != MAX_FACTORIES && !--probe_factories[i].active)
+    if (i != MAX_FACTORIES && !--probe_factories[i].active) {
         probe_factories[i].inclusive += elapsed;
+        if (ev->factory.depth > 1)
+            probe_factories[i].nested_ns += elapsed;
+    }
     if (!--ev->factory.depth) {
         ev->factory.inclusive += elapsed;
         if (ev->factory.cascade) {

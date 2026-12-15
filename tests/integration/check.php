@@ -543,6 +543,21 @@ $checks = [
         ensure($rank('sleep') !== false && $rank('shared_lifecycle', $unseed['site']) > $rank('sleep'), "$name: a hook ranks after the sleep inside it");
     },
 
+    // Two root factories of two files create the same child: it is one shared dependency, beside each root's cascade.
+    'SharedChild' => static function (string $raw, string $name): void {
+        $r = validate($name, $raw, 2);
+        $cascades = found($r, 'factory_cascade');
+        $child = array_values(array_filter($cascades, static fn(array $f): bool => ($f['scope'] ?? null) === 'child'));
+        $roots = array_column(array_filter($cascades, static fn(array $f): bool => !isset($f['scope'])), 'factory');
+        sort($roots);
+        ensure($roots === ['Dawdle\\Tests\\SharedChild\\CommentFactory', 'Dawdle\\Tests\\SharedChild\\PostFactory'], "$name: one cascade per root");
+        ensure(count($child) === 1 && $child[0]['factory'] === 'Dawdle\\Tests\\SharedChild\\UserFactory' && $child[0]['cases'] === 2
+            && $child[0]['files'] === 2 && str_contains($child[0]['advice'], 'recycle()')
+            && array_column($child[0]['examples'], 'nested') === [3, 3], "$name: the shared child factory");
+        ensure($child[0]['exposed_ns'] < array_sum(array_column($cascades, 'exposed_ns')) - $child[0]['exposed_ns'],
+            "$name: the child's time is part of its roots' cascades");
+    },
+
     // tests/Pest.php hooks for one directory: every file there runs them.
     'PestLifecycle' => static function (string $raw, string $name): void {
         $r = validate($name, $raw, 4);

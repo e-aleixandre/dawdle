@@ -228,6 +228,14 @@ function cascadeAdvice(array $f): string
             'generic' => 'Flush once after the builds instead of once per object.',
         ], $f['framework']);
     }
+    if (($f['scope'] ?? null) === 'child') {
+        $built = "{$f['factory']} is built for other factories in {$f['cases']} cases across {$f['files']} files.";
+        return "$built " . pick([
+            'laravel' => 'Create it once per test and share it with recycle(), or pass it with for() to the factories that need it.',
+            'foundry' => 'Create it once and pass it to the factories that need it as an attribute, or build it in a Story.',
+            'generic' => 'Create it once and pass it to the factories that need it.',
+        ], $f['framework']);
+    }
     return pick([
         'laravel' => "Each {$f['factory']} build also creates its related models. Pass shared parents with for() or recycle(), or create them once per test.",
         'foundry' => "Each {$f['factory']} build also creates related objects. Pass already created objects as attributes, or build the shared part once in a Story.",

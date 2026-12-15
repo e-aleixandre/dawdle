@@ -241,7 +241,8 @@ Layer time is already in [Level 1](#two-levels). A finding exists only for a dia
 | `slow_sql` | `site`, `packages` | PDO operations of at least 250 ms | `max_sql_op_ns`, `stalled_ops`; example: `total_sql_ops` |
 | `repeated_reads` | `scope` (`request`, `body` or `factory`), `site`, `packages` | `request`, `body`: PDO time of the SELECTs that repeat 5+ times in that scope, all their calls included; `factory`: all PDO time inside factories | `peak_select_count`; example: `sql_ops` |
 | `lazy_loading` | `site`, `packages` | inclusive time resolving Eloquent relations and initializing Doctrine collections or proxies | `calls` |
-| `factory_cascade` | `factory` (root class) | inclusive time of roots with children, when a case has 2+ nested calls | `nested_scan_ns` (Doctrine flush scans inside those roots); example: `top_level`, `nested`, `calls`, `max_depth`, `by_class` |
+| `factory_cascade` | `factory` (root class) | inclusive time of roots with children, when a case has 2+ nested calls | `nested_scan_ns` (Doctrine flush scans inside those roots); example: `top_level`, `nested`, `calls`, `max_depth`, `by_class` (with `nested_ns`, the time a class was built for another factory) |
+| `factory_cascade` (`scope` `child`) | `scope`, `factory` (child class) | time the case's heaviest child-only class was built for other factories, when cases of 2+ files build it | example: `nested` |
 | `password_hashing` | `scope` (`app` or `factory`), `site`, `packages` | hasher layer; `factory` is native `password_hash` inside factory frames | |
 | `destructive_db_reset` | `scope` (`body` or `setup`), `site`, `packages` | PDO time of manual DDL and truncation attempts | `has_subprocesses`, `ddl_ops`, `truncate_ops`; example: `ddl_ops`, `truncate_ops` |
 | `growing_managed_set` | `file` | scan time of a steadily growing set: the entities visited (`managed`) and the scan's own loop and inserts (`scan_other`) | example: `scans`, `visits` |
@@ -259,6 +260,7 @@ Notes by kind:
 
 - `sleep`: see [Runtime and waits](#runtime-and-waits) for `pattern`. A pattern is part of the identity: fixed and polling sleeps at the same site are separate findings.
 - `repeated_reads` with `scope` `request` or `body` is a possible application N+1 (see [ORM and factories](#orm-and-factories)); `factory` is a repeated read inside factories and does not prove N+1.
+- `factory_cascade` with `scope` `child` names the dependency several roots create: in each cascade, the class built only for other factories with the most time, once cases of at least two files build it. Its time is also part of its roots' cascades; a child of one file stays in its root's finding.
 - `shared_lifecycle` locates setup and cleanup that many test files inherit: see [Suite patterns](#suite-patterns).
 - `memory_retention` qualifies by **bytes** and is reported whatever `--min-ms`, like `repeated_reads` at 10 repeats; it ranks by its GC time.
 

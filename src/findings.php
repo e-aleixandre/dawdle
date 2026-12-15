@@ -29,13 +29,14 @@ function counted(array $g): bool
         || $g['kind'] === 'memory_retention';
 }
 
-/** Files whose cases must run a lifecycle hook for it to be shared: one file's hook is that file's own setup. */
-const SHARED_HOOK_FILES = 2;
+/** Files whose cases must share a lifecycle hook or a child factory for it to be a finding: one file's is that file's own. */
+const SHARED_FILES = 2;
 
 /** @param array<string, mixed> $g A finding with its file count. */
 function shared(array $g): bool
 {
-    return $g['kind'] !== 'shared_lifecycle' || $g['files'] >= SHARED_HOOK_FILES;
+    $spread = $g['kind'] === 'shared_lifecycle' || ($g['kind'] === 'factory_cascade' && ($g['scope'] ?? null) === 'child');
+    return !$spread || $g['files'] >= SHARED_FILES;
 }
 
 /** A layer is a hotspot from this share of case time, unless findings already explain half of it. */
