@@ -4,8 +4,11 @@ declare(strict_types=1);
 
 namespace Dawdle\Tests;
 
+use Dawdle\Tests\Support\Fixtures\SuspendingLoader;
 use Fiber;
 use PHPUnit\Framework\TestCase;
+
+require_once __DIR__ . '/Support/Fixtures/SuspendingLoader.php';
 
 final class Helper
 {
@@ -39,17 +42,18 @@ final class RecoveryTest extends TestCase
         self::assertTrue(true);
     }
 
-    public function testFiber(): void
+    /** More fibers suspended inside observed calls than Dawdle tracks at once. */
+    public function testTooManyFibers(): void
     {
-        $fiber = new Fiber(static function (): void {
-            usleep(1000);
-            Fiber::suspend();
-            usleep(1000);
-        });
-        $fiber->start();
-        usleep(1000);
-        $fiber->resume();
-        self::assertTrue($fiber->isTerminated());
+        $fibers = [];
+        for ($i = 0; $i < 17; $i++) {
+            $fibers[$i] = new Fiber(static fn() => (new SuspendingLoader())->load());
+            $fibers[$i]->start();
+        }
+        foreach ($fibers as $fiber) {
+            $fiber->resume();
+        }
+        self::assertCount(17, $fibers);
     }
 
     public function testAfter(): void

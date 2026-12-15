@@ -80,10 +80,12 @@ static inline int is_boundary(int g)
     return g >= FIRST_BOUNDARY && g <= LAST_BOUNDARY;
 }
 
-/* Calls, exclusive and inclusive time per group. Calls stay ns-wide like the trace fields. */
+/* Calls, exclusive and inclusive time per group. Calls stay ns-wide like the trace fields.
+ * A group's inclusive time is the time any of its frames spent on the running
+ * stack; opened is when the current stretch began, read only while active. */
 struct accounts {
     unsigned active[GROUP_COUNT];
-    ns calls[GROUP_COUNT], exclusive[GROUP_COUNT], inclusive[GROUP_COUNT];
+    ns calls[GROUP_COUNT], exclusive[GROUP_COUNT], inclusive[GROUP_COUNT], opened[GROUP_COUNT];
 };
 
 struct case_frame {

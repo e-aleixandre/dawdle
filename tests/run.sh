@@ -57,7 +57,7 @@ echo 'OK: compiler, reusable private cache, phpize, spool validation'
 # Run one family's integration cases in its project and check every report.
 integration() {
     case $1 in
-        orm) tests='PrepareTest RuntimeTest RetentionTest RecoveryTest DepthTest ObservationTest AdapterTest ToolsTest KernelTest ComponentsTest DoctrineSuiteTest DoctrineDiagnosticsTest DoctrineReadsTest FoundryCascadeTest FlushCascadeTest CallSiteTest SqlFloodTest RepeatedReadTimeTest DoctrineResetTest' ;;
+        orm) tests='PrepareTest RuntimeTest RetentionTest RecoveryTest FiberTest DepthTest ObservationTest AdapterTest ToolsTest KernelTest ComponentsTest DoctrineSuiteTest DoctrineDiagnosticsTest DoctrineReadsTest FoundryCascadeTest FlushCascadeTest CallSiteTest SqlFloodTest RepeatedReadTimeTest DoctrineResetTest' ;;
         modern) tests='HookTest IsolationTest EcosystemTest LazyDatabaseTest MigrationsTest SchemaDumpTest TruncationTest LaravelSuiteTest LaravelBootTest LaravelCachedConfigTest LaravelCachedBootTest LaravelDiagnosticsTest CakeOrmTest PestFileTest LaravelReadsTest LaravelCascadeTest InfrastructureTest TransportTest VendorPathTest SideEffectsTest IsolatedFixtureTest' ;;
     esac
     for test in $tests; do
@@ -73,7 +73,7 @@ integration() {
         grep -q '^Slowest tests:' "$out/$test.log"
         if [ "$test" = RecoveryTest ]; then
             grep -q '^WARNING: 1 invalid case(s) excluded' "$out/$test.log"
-            grep -q 'testFiber (Fiber switch' "$out/$test.log"
+            grep -q 'testTooManyFibers (fibers Dawdle cannot follow' "$out/$test.log"
         fi
         if [ "$test" = IsolationTest ]; then
             grep -q 'add --process-isolation after the runner' "$out/$test.log"

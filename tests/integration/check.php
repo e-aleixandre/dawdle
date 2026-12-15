@@ -497,7 +497,7 @@ $checks = [
         $t = $r['totals'];
         ensure($t['invalid_tests'] === 1 && count($r['excluded']) === 1, 'one excluded case');
         $bad = $r['excluded'][0];
-        ensure($bad['case_index'] === 2 && $bad['method'] === 'testFiber' && $bad['reason'] === 'fiber', 'excluded identity');
+        ensure($bad['case_index'] === 2 && $bad['method'] === 'testTooManyFibers' && $bad['reason'] === 'fiber', 'excluded identity');
         exact($t, ['Setup' => 2, 'Teardown' => 2, 'Sleep' => 3], $name);
         $byIndex = array_column($r['slowest'], 'method', 'case_index');
         ensure($byIndex[1] === 'testBefore' && $byIndex[3] === 'testAfter', 'valid neighbors preserved');
@@ -505,6 +505,18 @@ $checks = [
         $sleeps = array_keys(examples(found($r, 'sleep')));
         sort($sleeps);
         ensure($sleeps === ['testAfter', 'testBefore'], 'invalid metrics did not leak');
+    },
+
+    // Fibers switch in setUp, the body and tearDown, nest, throw and outlive a case: every case still counts.
+    'FiberTest' => static function (string $raw, string $name): void {
+        $r = validate($name, $raw, 7);
+        $t = $r['totals'];
+        exact($t, ['Setup' => 7, 'Teardown' => 7, 'Sleep' => 33, 'FixtureConvention' => 5], $name);
+        // A suspended loader is not running: the body's 20 ms sleep while it waits is not its time.
+        $loader = $t['events']['FixtureConvention']['inclusive_ns'];
+        ensure($t['layers_ns']['fixture_convention'] > 0 && $loader <= $t['layers_ns']['fixture_convention'] + $t['layers_ns']['sleep']
+            && $loader < 20_000_000, "$name: loader time includes its suspension");
+        ensure($t['events']['Sleep']['inclusive_ns'] === $t['layers_ns']['sleep'], "$name: sleep time");
     },
 
     // Positive: growing identity map, repeated SQL, sleeps and GC. Negative: the flat dataset adds no growth case.

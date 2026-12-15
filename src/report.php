@@ -767,7 +767,7 @@ function human(array $doc): void
         foreach ($doc['excluded'] as $x) {
             $reason = match ($x['reason']) {
                 'process_isolation' => 'separate process; add --process-isolation after the runner to profile it',
-                'fiber' => 'Fiber switch; only serial calls can be timed',
+                'fiber' => 'fibers Dawdle cannot follow: over 16 at once, or one suspended inside a factory build or flush scan',
                 'depth' => 'more than 2048 nested observed calls',
                 'aborted' => 'exit() or a fatal error ended the process inside this case',
                 default => 'unbalanced call stack',

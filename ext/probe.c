@@ -1,14 +1,16 @@
 /* Accounting: who owns each nanosecond. Inside TestCase::run, time goes to
- * the innermost observed frame of the case; outside it, to the innermost
- * observed frame of the process account. A case that cannot be timed
- * soundly (fibers, unmatched frames, process isolation, exit) is excluded
- * with a reason instead of being reported with wrong numbers. */
+ * the innermost observed frame running in the case; outside it, to the
+ * innermost observed frame of the process account. A case that cannot be
+ * timed soundly (fibers beyond the tracked bounds, unmatched frames, process
+ * isolation, exit) is excluded with a reason instead of being reported with
+ * wrong numbers. */
 #ifdef HAVE_CONFIG_H
 #include "config.h"
 #endif
 #include "probe.h"
 #include "trace.h"
 #include "Zend/zend_exceptions.h"
+#include "Zend/zend_fibers.h"
 #include "Zend/zend_gc.h"
 #include <time.h>
 
@@ -21,6 +23,30 @@ struct outside probe_outside;
 /* An isolation parent's run frame while its child executes the case. */
 static zend_execute_data *parked;
 static int (*previous_gc)(void);
+
+/* Fibers run on one thread and switch only into a fiber (start, resume) or
+ * back to the context that resumed it (suspend, return, throw). So the case's
+ * stack is a stack of segments: the frames of the context the case started
+ * in, then those of each fiber running above it. A suspended fiber's frames
+ * leave the stack until it resumes, so the stack, the active groups and the
+ * time always describe what runs. Past these bounds the case is excluded. */
+#define MAX_FIBERS 16
+#define FIBER_FRAMES 128
+static struct {
+    zend_fiber_context *root; /* Where TestCase::run started. */
+    unsigned running;
+    struct {
+        zend_fiber_context *context;
+        unsigned base; /* The stack depth its frames start at. */
+    } chain[MAX_FIBERS];
+    /* Suspended fibers with observed frames open; a free slot has no context. */
+    struct {
+        zend_fiber_context *context;
+        unsigned frames;
+        ns since;
+        struct case_frame stack[FIBER_FRAMES];
+    } suspended[MAX_FIBERS];
+} fibers;
 
 static inline ns now(void)
 {
@@ -169,6 +195,10 @@ static void begin_case(zend_execute_data *e, ns t)
     memset(&c->time, 0, sizeof c->time);
     c->clipped = 0;
     c->in_setup = c->in_http = 0;
+    fibers.root = EG(current_fiber_context);
+    fibers.running = 0;
+    for (unsigned i = 0; i < MAX_FIBERS; i++)
+        fibers.suspended[i].context = NULL;
     evidence_reset();
     name_case(e);
     c->start = c->prior = t;
@@ -269,7 +299,8 @@ void probe_enter(int g, zend_execute_data *e)
         evidence_boundary(g, e);
         ++c->time.calls[g];
     }
-    c->time.active[g]++;
+    if (!c->time.active[g]++)
+        c->time.opened[g] = t;
 }
 
 void probe_leave(zend_execute_data *e, zval *value)
@@ -283,6 +314,9 @@ void probe_leave(zend_execute_data *e, zval *value)
         return;
     }
     if (!trace_writing())
+        return;
+    /* A fiber returning from a frame it opened before this case tracked it. */
+    if (!c->invalid && fibers.running && c->depth == fibers.chain[fibers.running - 1].base)
         return;
     /* The outer run frame remains our synchronization point even after overflow
      * or a suspended frame. Never pop an unrelated frame to repair a mismatch. */
@@ -298,7 +332,7 @@ void probe_leave(zend_execute_data *e, zval *value)
     const struct case_frame *f = &c->stack[--c->depth];
     ns elapsed = t - f->start;
     if (!--c->time.active[f->group])
-        c->time.inclusive[f->group] += elapsed;
+        c->time.inclusive[f->group] += t - c->time.opened[f->group];
     evidence_leave(f, e, elapsed);
     if (f->group == Case)
         end_case(t);
@@ -337,15 +371,108 @@ void probe_count_command(void)
         ++probe_evidence.process.commands;
 }
 
+/* Factory builds and change-set scans keep counters that assume their frames
+ * nest in time, so a fiber cannot suspend inside one. */
+static int suspendable(const struct case_frame *f)
+{
+    return f->group != Scan && !((f->group == Factory || f->group == Foundry) && f->factory >= 0);
+}
+
+/* The running fiber goes back to the context that resumed it: its frames
+ * leave the stack, and their groups stop being active, until it resumes. */
+static void fiber_leave(zend_fiber_context *from, ns t)
+{
+    struct test_case *c = &probe_case;
+    unsigned base = fibers.chain[--fibers.running].base, n = c->depth - base, slot = 0;
+    if (!n)
+        return;
+    /* The engine ends the frames of a finished fiber before this switch. */
+    if (from->status == ZEND_FIBER_STATUS_DEAD) {
+        c->invalid = "stack";
+        return;
+    }
+    while (slot < MAX_FIBERS && fibers.suspended[slot].context)
+        ++slot;
+    if (slot == MAX_FIBERS || n > FIBER_FRAMES) {
+        c->invalid = "fiber";
+        return;
+    }
+    for (unsigned i = base; i < c->depth; i++)
+        if (!suspendable(&c->stack[i])) {
+            c->invalid = "fiber";
+            return;
+        }
+    for (unsigned i = base; i < c->depth; i++) {
+        int g = c->stack[i].group;
+        if (!--c->time.active[g])
+            c->time.inclusive[g] += t - c->time.opened[g];
+    }
+    memcpy(fibers.suspended[slot].stack, &c->stack[base], n * sizeof *c->stack);
+    fibers.suspended[slot].context = from;
+    fibers.suspended[slot].frames = n;
+    fibers.suspended[slot].since = t;
+    c->depth = base;
+}
+
+/* A fiber starts or resumes above the running one, with the frames it left open. */
+static void fiber_enter(zend_fiber_context *to, ns t)
+{
+    struct test_case *c = &probe_case;
+    if (fibers.running == MAX_FIBERS) {
+        c->invalid = "fiber";
+        return;
+    }
+    fibers.chain[fibers.running].context = to;
+    fibers.chain[fibers.running++].base = c->depth;
+    for (unsigned slot = 0; slot < MAX_FIBERS; slot++) {
+        if (fibers.suspended[slot].context != to)
+            continue;
+        unsigned n = fibers.suspended[slot].frames;
+        if (c->depth + n > MAX_DEPTH) {
+            c->invalid = "depth";
+            return;
+        }
+        memcpy(&c->stack[c->depth], fibers.suspended[slot].stack, n * sizeof *c->stack);
+        fibers.suspended[slot].context = NULL;
+        for (unsigned i = c->depth; i < c->depth + n; i++) {
+            struct case_frame *f = &c->stack[i];
+            /* A frame's elapsed time is its time on the stack, not its wall span. */
+            f->start += t - fibers.suspended[slot].since;
+            if (!c->time.active[f->group]++)
+                c->time.opened[f->group] = t;
+        }
+        c->depth += n;
+        return;
+    }
+}
+
 static void switch_fiber(zend_fiber_context *from, zend_fiber_context *to)
 {
-    (void)from;
-    (void)to;
-    if (probe_timing())
-        probe_case.invalid = "fiber";
+    struct test_case *c = &probe_case;
+    if (probe_timing()) {
+        unsigned n = fibers.running;
+        zend_fiber_context *top = n ? fibers.chain[n - 1].context : fibers.root;
+        tick(now());
+        /* A case started inside a fiber could suspend with it. */
+        if (from != top || fibers.root != EG(main_fiber_context))
+            c->invalid = "fiber";
+        else if (n && to == (n > 1 ? fibers.chain[n - 2].context : fibers.root))
+            fiber_leave(from, c->prior);
+        else
+            fiber_enter(to, c->prior);
+        return;
+    }
     /* Frames of a suspended fiber would otherwise absorb the following time. */
-    if (!trace_off() && !probe_case.running && !parked && probe_outside.depth)
+    if (!trace_off() && !c->running && !parked && probe_outside.depth)
         outside_close(now());
+}
+
+/* A context address can be reused by the next fiber. */
+static void destroy_fiber(zend_fiber_context *context)
+{
+    for (unsigned slot = 0; slot < MAX_FIBERS; slot++)
+        if (fibers.suspended[slot].context == context)
+            fibers.suspended[slot].context = NULL;
 }
 
 static int collect(void)
@@ -363,6 +490,7 @@ void probe_start(void)
     evidence_start();
     outside_resume(now());
     zend_observer_fiber_switch_register(switch_fiber);
+    zend_observer_fiber_destroy_register(destroy_fiber);
     previous_gc = gc_collect_cycles;
     gc_collect_cycles = collect;
 }
