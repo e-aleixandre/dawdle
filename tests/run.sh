@@ -57,9 +57,17 @@ echo 'OK: compiler, reusable private cache, phpize, spool validation'
 # Run one family's integration cases in its project and check every report.
 integration() {
     case $1 in
-        orm) tests='PrepareTest RuntimeTest RetentionTest RecoveryTest FiberTest FiberResetTest DepthTest ObservationTest AdapterTest ToolsTest KernelTest ComponentsTest DoctrineSuiteTest DoctrineDiagnosticsTest DoctrineReadsTest FoundryCascadeTest FlushCascadeTest CallSiteTest SqlFloodTest RepeatedReadTimeTest DoctrineResetTest' ;;
+        orm) tests='PrepareTest RuntimeTest RetentionTest RecoveryTest FiberTest FiberResetTest DepthTest ObservationTest AdapterTest ToolsTest KernelTest ComponentsTest DoctrineSuiteTest DoctrineDiagnosticsTest DoctrineReadsTest FoundryCascadeTest FlushCascadeTest CallSiteTest SqlFloodTest RepeatedReadTimeTest DoctrineResetTest DriverTest' ;;
         modern) tests='HookTest IsolationTest EcosystemTest LazyDatabaseTest MigrationsTest SchemaDumpTest TruncationTest LaravelSuiteTest LaravelBootTest LaravelCachedConfigTest LaravelCachedBootTest LaravelDiagnosticsTest CakeOrmTest PestFileTest LaravelReadsTest LazyFiberTest LaravelCascadeTest InfrastructureTest TransportTest VendorPathTest SideEffectsTest IsolatedFixtureTest Lifecycle SharedReset HookTable PestLifecycle SharedChild DatasetChurn PestDatasetChurn' ;;
     esac
+    # mysqli needs a MySQL or MariaDB server; CI provides one.
+    if [ "$1" = orm ]; then
+        if [ -n "${MYSQL_TEST_HOST-}" ]; then
+            tests="$tests MysqliTest"
+        else
+            echo 'SKIP: MysqliTest (set MYSQL_TEST_HOST, _PORT, _USER, _PASSWORD and _DATABASE to run it)'
+        fi
+    fi
     for test in $tests; do
         runner=vendor/bin/phpunit
         directory=

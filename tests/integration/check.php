@@ -718,10 +718,38 @@ $checks = [
         }
     },
 
+    // mysqli statements feed the same SQL layer and detectors as PDO's; see MysqliTest.php for the counts.
+    'MysqliTest' => static function (string $raw, string $name): void {
+        $r = validate($name, $raw, 3);
+        $t = $r['totals'];
+        exact($t, ['Connect' => 4, 'Direct' => 12, 'Prepare' => 8, 'Execute' => 13, 'Fetch' => 14], $name);
+        ensure($t['sql_ops'] === 25 && $t['layers_ns']['pdo'] > 0 && $t['db_without_pdo_tests'] === 0 && $r['outside']['sql_ops'] === 2,
+            "$name: mysqli statements in and outside the cases");
+        ensure($r['database_drivers'] === ['mysqli', 'sqlite'], "$name: drivers " . json_encode($r['database_drivers']));
+        $reads = found($r, 'repeated_reads');
+        ensure(count($reads) === 1 && $reads[0]['scope'] === 'body' && $reads[0]['peak_select_count'] === 6
+            && ($reads[0]['site'] ?? '') === markedSite($name, 'query') && array_keys(examples($reads)) === ['testObjectApiRepeatsReads'],
+            "$name: repeated reads through mysqli, and none for one statement executed six times");
+        $resets = found($r, 'destructive_db_reset');
+        ensure(count($resets) === 1 && $resets[0]['scope'] === 'body' && $resets[0]['truncate_ops'] === 1 && $resets[0]['ddl_ops'] === 2
+            && siteOf($resets[0], $name) && array_keys(examples($resets)) === ['testManualResetInBody'],
+            "$name: a manual reset, also through a prepared statement");
+    },
+
+    // The DSN's scheme, lowercased, and only for a connection that opened.
+    'DriverTest' => static function (string $raw, string $name): void {
+        $r = validate($name, $raw, 5);
+        ensure($r['database_drivers'] === ['sqlite'] && calls($r['totals'], 'Connect') === 5, "$name: drivers " . json_encode($r['database_drivers']));
+    },
+
     'TruncationTest' => static function (string $raw, string $name): void {
-        $r = validate($name, $raw, 1);
-        exact($r['totals'], ['DatabaseTruncation' => 1], $name);
+        $r = validate($name, $raw, 3);
+        exact($r['totals'], ['DatabaseTruncation' => 3], $name);
         ensure(!found($r, 'destructive_db_reset'), 'truncation trait is not a manual reset');
+        // A reset before each test names the trait, not the one migrate:fresh of its first run.
+        $reset = found($r, 'hotspot', 'database_reset');
+        ensure(count($reset) === 1 && str_contains($reset[0]['advice'], 'DatabaseTruncation ran 3 time(s), once before each test')
+            && !str_contains($reset[0]['advice'], 'migrate:fresh'), "$name: the reset hint names DatabaseTruncation");
     },
 
     'LazyDatabaseTest' => static function (string $raw, string $name): void {

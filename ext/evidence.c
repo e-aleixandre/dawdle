@@ -135,8 +135,8 @@ static size_t vendor_package(const char *path, const char **name)
     return (size_t)(end - p);
 }
 
-/* Append a package once; a name that no longer fits is dropped, not cut. */
-static void add_package(char *list, const char *name, size_t n)
+/* Append a word to a space-separated list once; a word that no longer fits is dropped, not cut. */
+static void add_word(char *list, size_t size, const char *name, size_t n)
 {
     for (const char *t = list; *t;) {
         size_t len = strcspn(t, " ");
@@ -145,7 +145,7 @@ static void add_package(char *list, const char *name, size_t n)
         t += len + (t[len] == ' ');
     }
     size_t used = strlen(list);
-    if (used + (used > 0) + n >= PACKAGES_SIZE)
+    if (used + (used > 0) + n >= size)
         return;
     if (used)
         list[used++] = ' ';
@@ -195,7 +195,7 @@ static zend_execute_data *app_caller(zend_execute_data *e, char *packages, int s
         }
         size_t n = packages ? vendor_package(path, &name) : 0;
         if (n)
-            add_package(packages, name, n);
+            add_word(packages, PACKAGES_SIZE, name, n);
     }
     return NULL;
 }
@@ -404,11 +404,12 @@ static int sql_template(zend_execute_data *e, zend_string *query, int select)
     return slot;
 }
 
-/* Bound prefix work even on malformed or heavily indented statements. */
+/* A statement after its leading blanks, or NULL for no statement. Bound
+ * prefix work even on malformed or heavily indented statements. */
 static const char *sql_prefix(zval *z)
 {
     if (!z || Z_TYPE_P(z) != IS_STRING)
-        return "";
+        return NULL;
     const char *q = Z_STRVAL_P(z);
     for (unsigned i = 0; i < 64 && (*q == ' ' || *q == '\t' || *q == '\n' || *q == '\r'); ++i)
         ++q;
@@ -421,43 +422,179 @@ static inline int keyword(const char *q, const char *word)
     return !strncasecmp(q, word, n) && q[n] && strchr(" \r\n\t", q[n]);
 }
 
+/* What a statement does to the schema, from its first keyword. */
+enum statement { PLAIN, TRUNCATE, SCHEMA };
+
+static enum statement statement_kind(const char *q)
+{
+    if (!q)
+        return PLAIN;
+    if (keyword(q, "TRUNCATE"))
+        return TRUNCATE;
+    if (keyword(q, "DROP") || keyword(q, "CREATE") || keyword(q, "ALTER"))
+        return SCHEMA;
+    return PLAIN;
+}
+
 /* Schema work issued by hand, outside a framework reset. */
-static int manual_reset(const char *q)
+static int manual_reset(enum statement kind)
 {
     struct evidence *ev = &probe_evidence;
-    if (resetting() || ACTIVE(LazyRefresh))
+    if (kind == PLAIN || resetting() || ACTIVE(LazyRefresh))
         return 0;
-    if (keyword(q, "TRUNCATE"))
+    if (kind == TRUNCATE)
         ev->sql.truncates++;
-    else if (keyword(q, "DROP") || keyword(q, "CREATE") || keyword(q, "ALTER"))
-        ev->sql.ddl++;
     else
-        return 0;
+        ev->sql.ddl++;
     return 1;
 }
 
+/* mysqli statements, unlike PDO's, declare no query string to read at execute:
+ * each one's template and kind are kept by object handle when it is prepared.
+ * Every new statement passes through a prepare, the constructor or stmt_init,
+ * which overwrite its row, so a reused handle never inherits a template; a
+ * row taken by another handle only loses one. */
+#define MAX_STATEMENTS 4096
+static struct {
+    uint32_t handle; /* 0: free. The engine never hands out handle 0. */
+    enum statement kind;
+    uint64_t hash;
+} statements[MAX_STATEMENTS];
+
+/* The statement of a mysqli_stmt call: $this, or the procedural function's first argument. */
+static zend_object *mysqli_statement(zend_execute_data *e)
+{
+    if (Z_TYPE(e->This) == IS_OBJECT)
+        return Z_OBJ(e->This);
+    zval *arg = ZEND_CALL_NUM_ARGS(e) ? ZEND_CALL_ARG(e, 1) : NULL;
+    return arg && Z_TYPE_P(arg) == IS_OBJECT ? Z_OBJ_P(arg) : NULL;
+}
+
+static inline int pdo_call(const zend_execute_data *e)
+{
+    const zend_class_entry *ce = e->func->common.scope;
+    return ce && !strncmp(ZSTR_VAL(ce->name), "PDO", 3);
+}
+
+/* A mysqli_stmt method, or a procedural mysqli_stmt_* function. */
+static inline int mysqli_stmt_call(const zend_execute_data *e)
+{
+    const zend_class_entry *ce = e->func->common.scope;
+    return ce ? zend_string_equals_literal(ce->name, "mysqli_stmt")
+              : !strncmp(ZSTR_VAL(e->func->common.function_name), "mysqli_stmt_", strlen("mysqli_stmt_"));
+}
+
+/* The SQL argument of a statement call: mysqli's procedural functions take the link first. */
+static zval *sql_argument(zend_execute_data *e)
+{
+    uint32_t n = e->func->common.scope ? 1 : 2;
+    return ZEND_CALL_NUM_ARGS(e) >= n ? ZEND_CALL_ARG(e, n) : NULL;
+}
+
+/* The template slot of a statement being executed or fetched, and its kind,
+ * from its declared queryString (PDO) or from its prepare (mysqli). Results
+ * read with mysqli_result have no known template. */
+static int statement_template(zend_execute_data *e, enum statement *kind)
+{
+    *kind = PLAIN;
+    if (pdo_call(e)) {
+        zval *query = declared_property(e, "queryString");
+        *kind = statement_kind(sql_prefix(query));
+        return statement_slot(query);
+    }
+    const zend_object *o = mysqli_stmt_call(e) ? mysqli_statement(e) : NULL;
+    if (!o || statements[o->handle % MAX_STATEMENTS].handle != o->handle)
+        return -1;
+    *kind = statements[o->handle % MAX_STATEMENTS].kind;
+    return template_slot(statements[o->handle % MAX_STATEMENTS].hash, 0);
+}
+
+/* A mysqli prepare, mysqli_stmt::__construct or stmt_init returned: the
+ * statement it filled (the one it returns, or $this or the first argument of
+ * the mysqli_stmt calls) now holds that SQL, or none if the call failed. */
+void evidence_statement(zend_execute_data *e, zval *value)
+{
+    if (!probe_observing())
+        return;
+    zend_object *o = value && Z_TYPE_P(value) == IS_OBJECT ? Z_OBJ_P(value) : NULL;
+    if (!o && mysqli_stmt_call(e))
+        o = mysqli_statement(e);
+    if (!o)
+        return;
+    int constructor = zend_string_equals_literal(e->func->common.function_name, "__construct");
+    zval *sql = constructor ? (ZEND_CALL_NUM_ARGS(e) >= 2 ? ZEND_CALL_ARG(e, 2) : NULL) : sql_argument(e);
+    int ok = !EG(exception) && !(value && Z_TYPE_P(value) == IS_FALSE) && sql && Z_TYPE_P(sql) == IS_STRING;
+    unsigned row = o->handle % MAX_STATEMENTS;
+    if (ok) {
+        statements[row].handle = o->handle;
+        statements[row].kind = statement_kind(sql_prefix(sql));
+        statements[row].hash = ZSTR_HASH(Z_STR_P(sql));
+    } else if (statements[row].handle == o->handle)
+        statements[row].handle = 0;
+}
+
+/* Database drivers this process connected with, as words such as mysql or mysqli. */
+static char drivers[128];
+
+const char *evidence_drivers(void)
+{
+    return drivers;
+}
+
+/* A PDO DSN's driver is its scheme before the colon: never the rest, which
+ * holds hosts, files and credentials. A uri: DSN only names where the real one
+ * is, and a name without a colon is a php.ini alias: neither names a driver. */
+static void dsn_driver(const zval *dsn)
+{
+    if (!dsn || Z_TYPE_P(dsn) != IS_STRING)
+        return;
+    const char *s = Z_STRVAL_P(dsn);
+    char name[16];
+    size_t n = 0, len = Z_STRLEN_P(dsn);
+    while (n < len && n < sizeof name && (isalnum((unsigned char)s[n]) || s[n] == '_')) {
+        name[n] = (char)tolower((unsigned char)s[n]);
+        ++n;
+    }
+    if (n && n < len && s[n] == ':' && !(n == 3 && !memcmp(name, "uri", 3)))
+        add_word(drivers, sizeof drivers, name, n);
+}
+
+void evidence_driver(zend_execute_data *e)
+{
+    if (!probe_observing())
+        return;
+    if (pdo_call(e))
+        dsn_driver(ZEND_CALL_NUM_ARGS(e) ? ZEND_CALL_ARG(e, 1) : NULL);
+    else
+        add_word(drivers, sizeof drivers, "mysqli", strlen("mysqli"));
+}
+
 /* Prepare counts templates, not executions. At execute, inspect only the
- * declared queryString prefix, not bound values or driver-expanded SQL. */
+ * prepared statement's prefix, not bound values or driver-expanded SQL. */
 static int sql_begin(int g, zend_execute_data *e, struct case_frame *f)
 {
-    zval *z = NULL;
+    enum statement kind;
+    /* A connection made before this process was observed still names its driver. */
+    if (!pdo_call(e))
+        add_word(drivers, sizeof drivers, "mysqli", strlen("mysqli"));
     if (g == Execute)
-        z = declared_property(e, "queryString");
-    else if (ZEND_CALL_NUM_ARGS(e))
-        z = ZEND_CALL_ARG(e, 1);
-    const char *q = sql_prefix(z);
-    if (g != Execute && z && Z_TYPE_P(z) == IS_STRING) {
-        /* Preserve the original template/savepoint semantics beyond the DDL prefix. */
-        const char *sql = q + strspn(q, " \r\n\t");
-        if (g == Direct && (!strncasecmp(sql, "SAVEPOINT ", 10) || !strncasecmp(sql, "RELEASE SAVEPOINT ", 18) ||
-                            !strncasecmp(sql, "ROLLBACK TO ", 12)))
-            return Transaction;
-        f->slot = sql_template(e, Z_STR_P(z), keyword(sql, "SELECT"));
-    } else if (g == Execute)
-        f->slot = statement_slot(z);
-    if (g == Prepare)
-        return g;
-    f->destructive = manual_reset(q);
+        f->slot = statement_template(e, &kind);
+    else {
+        zval *z = sql_argument(e);
+        const char *q = sql_prefix(z);
+        kind = statement_kind(q);
+        if (q) {
+            /* Preserve the original template/savepoint semantics beyond the DDL prefix. */
+            const char *sql = q + strspn(q, " \r\n\t");
+            if (g == Direct && (!strncasecmp(sql, "SAVEPOINT ", 10) || !strncasecmp(sql, "RELEASE SAVEPOINT ", 18) ||
+                                !strncasecmp(sql, "ROLLBACK TO ", 12)))
+                return Transaction;
+            f->slot = sql_template(e, Z_STR_P(z), keyword(sql, "SELECT"));
+        }
+        if (g == Prepare)
+            return g;
+    }
+    f->destructive = manual_reset(kind);
     struct lifecycle_hook *hook = current_hook();
     if (hook)
         hook->ops++;
@@ -761,8 +898,10 @@ int evidence_enter(int g, zend_execute_data *e, struct case_frame *f)
     f->slot = f->site = -1;
     if (g == Direct || g == Prepare || g == Execute)
         g = sql_begin(g, e, f);
-    else if (g == Fetch)
-        f->slot = statement_slot(declared_property(e, "queryString"));
+    else if (g == Fetch) {
+        enum statement kind;
+        f->slot = statement_template(e, &kind);
+    }
     if (building_scenario())
         setup_work(g);
     switch (g) {

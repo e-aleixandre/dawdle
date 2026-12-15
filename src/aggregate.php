@@ -19,8 +19,14 @@ final class Aggregate
     private array $outside = [];
     /** @var array<string, mixed> Site and packages of the slowest outside wait. */
     private array $wait = [];
+    /** @var array<string, true> */
+    private array $drivers = [];
     private readonly Findings $findings;
     private int $offset = 0;
+    /** Test processes behind the cases, summed over shards. */
+    private int $processes = 0;
+    /** Every report counted its excluded cases by reason; shards from older versions did not. */
+    private bool $reasons = true;
 
     public function __construct()
     {
@@ -32,6 +38,9 @@ final class Aggregate
     {
         $totals = $report['totals'];
         add($this->totals, $totals);
+        $this->reasons = $this->reasons && array_sum($totals['excluded_by_reason'] ?? []) === $totals['invalid_tests'];
+        $this->drivers += array_fill_keys($report['database_drivers'] ?? [], true);
+        $this->processes += $report['processes'] ?? 1;
         foreach ($report['files'] as $path => $metrics) {
             $this->files[$path] ??= [];
             add($this->files[$path], $metrics);
@@ -92,9 +101,19 @@ final class Aggregate
     {
         uasort($this->files, static fn(array $a, array $b): int => $b['wall_ns'] <=> $a['wall_ns']);
         $outside = $this->outside ? ['outside' => $this->outside + $this->wait] : [];
+        $totals = $this->totals;
+        if (isset($totals['excluded_by_reason'])) {
+            ksort($totals['excluded_by_reason']);
+        }
+        // A partial count by reason would pass for the whole one.
+        if (!$this->reasons) {
+            unset($totals['excluded_by_reason']);
+        }
+        $drivers = array_keys($this->drivers);
+        sort($drivers);
         return ['frameworks' => frameworks($this->totals['events'] ?? [], $this->outside['events'] ?? []),
-            'totals' => $this->totals] + $outside + ['excluded' => $this->excluded,
-            'findings' => $this->findings->report($minNs, $this->totals, $this->files, $project),
+            'database_drivers' => $drivers, 'totals' => $totals] + $outside + ['excluded' => $this->excluded,
+            'findings' => $this->findings->report($minNs, $this->totals, $this->files, $project, $this->processes),
             'slowest' => $this->slowest, 'files' => $this->files];
     }
 }

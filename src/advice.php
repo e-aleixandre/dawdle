@@ -56,7 +56,7 @@ const LAYER_HINTS = [
     'twig' => 'Templates compile and render here. Check that the Twig cache survives between tests.',
 ];
 
-/** A reset statement this slow on average depends on the database server more than on the tests. */
+/** A reset statement, or a parametrized row's reset, this slow on average depends on the database server more than on the tests. */
 const SLOW_RESET_STATEMENT_NS = 10_000_000;
 
 /** Database reset time at stake from which the server's write durability is worth checking first. */
@@ -65,6 +65,9 @@ const DURABLE_RESET_NS = 5_000_000_000;
 /** Config and route reloads lead the Laravel boot advice from this share of the boot layer and this time. */
 const MATERIAL_RELOAD_SHARE = .15;
 const MATERIAL_RELOAD_NS = 100_000_000;
+
+/** On average at most this many cases per test process: each process compiles the classes it loads again. */
+const CASES_PER_PROCESS = 2;
 
 const DURABILITY = "This cost can depend heavily on the database server's fsync and durability settings: compare with the "
     . 'database on tmpfs, or with real CI times, before changing the tests.';
@@ -129,12 +132,19 @@ function pick(array $texts, string $framework): string
     return $texts[$framework] ?? $texts['generic'];
 }
 
+/** Process isolation, or as many workers as cases: few cases share what a process compiles and caches in memory. */
+function fewCasesPerProcess(int $tests, int $processes): bool
+{
+    return $tests >= 2 && CASES_PER_PROCESS * $processes >= $tests;
+}
+
 /** The next step for a finding, specific to the framework its cases use.
  * @param array<string, mixed> $f
  * @param array<string, mixed> $events Events of the whole run.
  * @param ?string $project The profiled project's directory; null when its packages are unknown, as in a merge.
+ * @param bool $isolated Few cases ran in each test process (see fewCasesPerProcess).
  */
-function advice(array $f, array $events, ?string $project = null): string
+function advice(array $f, array $events, ?string $project = null, bool $isolated = false): string
 {
     $fw = $f['framework'];
     return match ($f['kind']) {
@@ -150,15 +160,7 @@ function advice(array $f, array $events, ?string $project = null): string
             'generic' => 'Related records load one at a time. Load them together where this code needs them.',
         ], $fw),
         'factory_cascade' => cascadeAdvice($f),
-        'password_hashing' => pick([
-            'laravel' => 'Use the lowest hashing cost in tests: <env name="BCRYPT_ROUNDS" value="4"/> in phpunit.xml '
-                . '(or lower the Argon settings in config/hashing.php).'
-                . (($f['scope'] ?? '') === 'factory' ? " Hash the factory's password once: static::\$password ??= Hash::make('password')." : ''),
-            'symfony' => 'Use the lowest hashing cost in tests: under when@test in config/packages/security.yaml, set the '
-                . 'password hasher to algorithm: auto, cost: 4, time_cost: 3, memory_cost: 10.',
-            'generic' => 'Use the lowest hashing cost in the test environment, for example password_hash() with cost 4. '
-                . 'Never lower production settings.',
-        ], $fw),
+        'password_hashing' => hashingAdvice($f),
         'destructive_db_reset' => resetAdvice($f) . resetCost($f),
         'growing_managed_set' => 'Every flush() scans a growing set of managed entities. Flush in batches and clear() the '
             . 'EntityManager between them, then check the test still verifies the same thing.',
@@ -173,7 +175,9 @@ function advice(array $f, array $events, ?string $project = null): string
             'symfony' => 'If they need no container, extend PHPUnit\Framework\TestCase instead of KernelTestCase.',
             'generic' => 'If they need no framework, extend PHPUnit\Framework\TestCase.',
         ], $fw),
-        'kernel_reboot_churn' => pick([
+        'kernel_reboot_churn' => ($f['container_builds'] ?? 0) > 1
+            ? 'The kernel boots several times per test, and its container is built again. ' . containerHint($f['container_builds'], $f['container_build_ns'] ?? 0)
+            : pick([
             'symfony' => 'The kernel boots several times per test. Call $client->disableReboot() when requests can share a kernel.',
             'laravel' => 'The application is created several times per test. Avoid refreshApplication() or createApplication() inside a test.',
             'generic' => 'The application boots several times per test. Reuse it within the test where requests allow.',
@@ -185,9 +189,35 @@ function advice(array $f, array $events, ?string $project = null): string
             . 'runs. Look for static caches and references that survive tearDown() before suspecting a leak.',
         'shared_lifecycle' => lifecycleAdvice($f, $events),
         'dataset_churn' => datasetAdvice($f),
-        'hotspot' => hotspotAdvice($f, $events, $project),
+        'hotspot' => hotspotAdvice($f, $events, $project, $isolated),
         default => '',
     };
+}
+
+/**
+ * Test settings only reach the hashes the framework's hasher computes. A
+ * password_hash() call that reaches no hasher package was made directly at
+ * the site, and the settings that are already in place may not reach it.
+ * @param array<string, mixed> $f
+ */
+function hashingAdvice(array $f): string
+{
+    $hasher = ['laravel' => 'laravel/framework', 'symfony' => 'symfony/password-hasher'][$f['framework']] ?? null;
+    if ($hasher !== null && isset($f['site']) && !in_array($hasher, $f['packages'] ?? [], true)) {
+        return 'password_hash() runs at the site without the framework\'s hasher, so its test settings do not apply to it. '
+            . 'Make the cost configurable there and use the lowest one in tests (cost 4 for bcrypt); never lower production settings.';
+    }
+    return pick([
+        'laravel' => 'Use the lowest hashing cost in tests: <env name="BCRYPT_ROUNDS" value="4"/> in phpunit.xml '
+            . '(or lower the Argon settings in config/hashing.php). If it is already set, check that config/hashing.php '
+            . "reads it (env('BCRYPT_ROUNDS')): a fixed rounds value ignores it."
+            . (($f['scope'] ?? '') === 'factory' ? " Hash the factory's password once: static::\$password ??= Hash::make('password')." : ''),
+        'symfony' => 'Use the lowest hashing cost in tests: under when@test in config/packages/security.yaml, set the '
+            . 'password hasher to algorithm: auto, cost: 4, time_cost: 3, memory_cost: 10. If it already is, the time is in how '
+            . 'many hashes the tests compute, or in hashers configured outside security.yaml.',
+        'generic' => 'Use the lowest hashing cost in the test environment, for example password_hash() with cost 4. '
+            . 'Never lower production settings.',
+    ], $f['framework']);
 }
 
 /** Points to the sleep finding when sleep is most of a finding's time.
@@ -238,6 +268,11 @@ function datasetAdvice(array $f): string
     $share = $f['wall_ns'] > 0 ? (int) round(100 * $f['exposed_ns'] / $f['wall_ns']) : 0;
     $repeats = $f['framework'] === 'generic' ? 'setUp() and tearDown()' : 'application boot, database reset, setUp() and tearDown()';
     $lead = sprintf('This test runs %d rows and spends %d%% of their time on work each row repeats: %s. ', $f['cases'], $share, $repeats);
+    // A reset this slow per row depends on the server's durability as much as on the rows.
+    $reset = $f['database_reset_ns'] ?? 0;
+    if (2 * $reset >= $f['exposed_ns'] && $reset >= SLOW_RESET_STATEMENT_NS * $f['cases']) {
+        $lead .= 'Most of it is the database reset. ' . DURABILITY . ' ';
+    }
     $once = 'Rows that only read, and change no state between them, can be asserted together in one test.';
     if (($f['body_requests'] ?? 0) === 0 && ($f['body_sql_ops'] ?? 0) === 0 && ($f['body_other_cases'] ?? 0) === 0) {
         return $lead . 'The rows run no SQL or request: ' . pick([
@@ -516,12 +551,14 @@ function laravelBootHint(array $events, int $bootNs, ?string $project): string
  * @param array<string, mixed> $f
  * @param array<string, mixed> $events
  * @param ?string $project The profiled project's directory; null when unknown.
+ * @param bool $isolated Few cases ran in each test process.
  */
-function hotspotAdvice(array $f, array $events, ?string $project = null): string
+function hotspotAdvice(array $f, array $events, ?string $project = null, bool $isolated = false): string
 {
     $layer = $f['layer'];
     if (isset($f['top_files'])) {
         $migrating = $events['DatabaseMigrations']['calls'] ?? 0;
+        $truncating = $events['DatabaseTruncation']['calls'] ?? 0;
         $fresh = $events['MigrateFresh']['calls'] ?? 0;
         // Laravel already loads a schema dump when it migrates: schema:dump has nothing left to shorten.
         $dumped = ($events['SchemaLoad']['calls'] ?? 0) > 0;
@@ -532,6 +569,11 @@ function hotspotAdvice(array $f, array $events, ?string $project = null): string
             $layer === 'database_reset' && $migrating > 0 => "$migrating case(s) use DatabaseMigrations, which runs every migration "
                 . 'before each test. RefreshDatabase migrates once per process and rolls back each test'
                 . ($dumped ? '.' : '; php artisan schema:dump also shortens migrations.'),
+            // A transaction cannot stand in for truncation when tests read committed data from another connection or rely on restarted ids.
+            $layer === 'database_reset' && $truncating > 0 => "DatabaseTruncation ran $truncating time(s), once before each test "
+                . 'that uses it: it truncates every table, and seeds again when $seed is set. RefreshDatabase or DatabaseTransactions '
+                . 'roll back a transaction instead, but only suit tests that need no data committed for other connections or '
+                . 'processes and no ids restarting after TRUNCATE (AUTO_INCREMENT): check both before switching.',
             $layer === 'database_reset' && $fresh > 0 => "Laravel rebuilt the database $fresh time(s) with migrate:fresh, which "
                 . 'drops every table and migrates again. Once per process or worker is expected: check what makes one '
                 . 'rebuild more often' . ($dumped ? '.' : '; php artisan schema:dump shortens each rebuild.'),
@@ -540,6 +582,11 @@ function hotspotAdvice(array $f, array $events, ?string $project = null): string
             $layer === 'database_reset' => doctrineResetHint($events),
             $layer === 'kernel' && $compiling > 0 => containerHint($events['BuildContainer']['calls'] ?? 0, $compiling),
             $layer === 'laravel_app' => laravelBootHint($events, $f['exposed_ns'], $project),
+            $layer === 'autoload' && $isolated => 'Classes load and compile again in each test process: most cases run in a '
+                . "process of their own (process isolation or one worker per case), so OPcache's memory starts empty for each. "
+                . 'Keep compiled code on disk across processes with opcache.enable_cli=1 and opcache.file_cache set to a '
+                . 'directory, with opcache.validate_timestamps on if tests write PHP files. An authoritative classmap only '
+                . 'shortens finding the files.',
             $layer === 'gc' && $collections > 0 && 2 * $kernels >= $collections => 'Symfony starts a kernel at least once for '
                 . 'every two cycle collections: many of them can follow a kernel shutdown (ensureKernelShutdown() between '
                 . 'tests), which releases a whole container. Boot the kernel only in tests that need it; do not disable GC.',

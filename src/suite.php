@@ -143,8 +143,9 @@ final class DatasetSeries
     private const OVERHEAD_TENTHS = 6;
     private const WRAPPER_LAYERS = ['laravel_app', 'kernel', 'database_reset', 'setup', 'teardown'];
 
-    /** @var array<string, array{int, int, int, int, int, int, int, string}> Per file::method, as ints: a suite has many methods.
-     * [rows, wall, wrapper time, body statements, body requests, rows with other body I/O, first case index, framework]. */
+    /** @var array<string, array{int, int, int, int, int, int, int, string, int}> Per file::method, as ints: a suite has many methods.
+     * [rows, wall, wrapper time, body statements, body requests, rows with other body I/O, first case index, framework,
+     * database reset time]. */
     private array $methods = [];
     private int $offset = 0;
 
@@ -163,7 +164,7 @@ final class DatasetSeries
             return;
         }
         $key = $identity['file'] . '::' . $identity['method'];
-        $this->methods[$key] ??= [0, 0, 0, 0, 0, 0, $identity['case_index'] + $this->offset, 'generic'];
+        $this->methods[$key] ??= [0, 0, 0, 0, 0, 0, $identity['case_index'] + $this->offset, 'generic', 0];
         $row = &$this->methods[$key];
         $events = $m['events'];
         ++$row[0];
@@ -172,6 +173,7 @@ final class DatasetSeries
         $row[3] += max(0, $m['sql_ops'] - $m['setup_sql_ops']);
         $row[4] += $events['Request']['calls'] ?? 0;
         $row[5] += (int) ($m['http_ns'] > 0 || $m['spawns'] > 0 || $m['db_without_pdo_tests'] > 0);
+        $row[8] += $m['layers_ns']['database_reset'];
         if ($row[7] === 'generic') {
             $row[7] = stack('app', $events);
         }
@@ -179,7 +181,7 @@ final class DatasetSeries
 
     public function finish(Findings $findings): void
     {
-        foreach ($this->methods as $site => [$rows, $wall, $wrapper, $sql, $requests, $other, $first, $framework]) {
+        foreach ($this->methods as $site => [$rows, $wall, $wrapper, $sql, $requests, $other, $first, $framework, $reset]) {
             if ($rows < self::ROWS || $wrapper * 10 < self::OVERHEAD_TENTHS * $wall) {
                 continue;
             }
@@ -187,7 +189,7 @@ final class DatasetSeries
             $cut = (int) strrpos($site, '::');
             $identity = ['file' => substr($site, 0, $cut), 'method' => substr($site, $cut + 2), 'case_index' => $first];
             $findings->observe('dataset_churn', ['site' => $site], $framework, $identity, ['exposed_ns' => $wrapper, 'wall_ns' => $wall,
-                'body_sql_ops' => $sql, 'body_requests' => $requests, 'body_other_cases' => $other], $rows);
+                'body_sql_ops' => $sql, 'body_requests' => $requests, 'body_other_cases' => $other, 'database_reset_ns' => $reset], $rows);
         }
     }
 }
@@ -234,8 +236,10 @@ function suiteLeads(array $m, array $scans, array &$leads): void
     $requests = $events['Request']['calls'] ?? 0;
     $bootTime = $layers['kernel'] + $layers['laravel_app'];
     if ($m['kernel_inits'] + $refreshes >= 5) {
+        // Builds beyond a cold cache's first mean the reboots find the cached container invalid.
         $leads['kernel_reboot_churn'] = ['exposed_ns' => $bootTime, 'kernel_inits' => $m['kernel_inits'],
-            'app_refreshes' => $refreshes, 'requests' => $requests];
+            'app_refreshes' => $refreshes, 'requests' => $requests, 'container_builds' => $events['BuildContainer']['calls'] ?? 0,
+            'container_build_ns' => $events['BuildContainer']['inclusive_ns'] ?? 0];
     }
     if (($boots || $layers['database_reset']) && !$m['sql_ops'] && !$requests && !$m['http_ns']
         && !$m['db_without_pdo_tests'] && !$m['spawns'] && !isset($events['Prepare'])) {

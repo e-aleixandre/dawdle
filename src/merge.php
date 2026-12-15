@@ -99,5 +99,5 @@ function mergeReports(array $paths, int $buckets): array
         'scope' => 'Sum of shard case times; runner_ns is the longest runner, assuming simultaneous starts',
         'runner_ns' => $pipeline['critical_path_ns'], 'runner_exit' => $exit, 'min_ms' => $min,
         'partial' => $incomplete > 0, 'incomplete_processes' => $incomplete, 'warnings' => $warnings]
-        + keysInOrder($summary, ['frameworks', 'totals', 'outside', 'excluded', 'findings']) + ['pipeline' => $pipeline] + $summary;
+        + keysInOrder($summary, ['frameworks', 'database_drivers', 'totals', 'outside', 'excluded', 'findings']) + ['pipeline' => $pipeline] + $summary;
 }

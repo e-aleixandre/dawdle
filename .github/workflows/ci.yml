@@ -26,10 +26,26 @@ jobs:
           - runner: ubuntu-24.04-arm
             php: '8.4'
     container: php:${{ matrix.php }}-cli
+    # mysqli runs against a real server on x86-64; the ARM64 job checks a PHP without mysqli.
+    services:
+      mariadb:
+        image: ${{ matrix.runner == 'ubuntu-24.04' && 'mariadb:11.4' || '' }}
+        env:
+          MARIADB_DATABASE: dawdle
+          MARIADB_USER: dawdle
+          MARIADB_PASSWORD: canary-secret
+          MARIADB_RANDOM_ROOT_PASSWORD: '1'
+        options: >-
+          --health-cmd "healthcheck.sh --connect --innodb_initialized"
+          --health-interval 5s --health-timeout 5s --health-retries 30
     env:
       COMPOSER_ALLOW_SUPERUSER: '1'
       CC: ${{ matrix.php == '8.4' && 'clang' || 'gcc' }}
       EXPECTED_ARCH: ${{ matrix.runner == 'ubuntu-24.04-arm' && 'aarch64' || 'x86_64' }}
+      MYSQL_TEST_HOST: ${{ matrix.runner == 'ubuntu-24.04' && 'mariadb' || '' }}
+      MYSQL_TEST_USER: dawdle
+      MYSQL_TEST_PASSWORD: canary-secret
+      MYSQL_TEST_DATABASE: dawdle
     steps:
       - name: Install build dependencies and Composer
         run: |
@@ -37,6 +53,7 @@ jobs:
           DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends git unzip libicu-dev libonig-dev $(if [ "$CC" = clang ]; then echo clang; fi)
           extensions="intl pcntl"
           if ! php -m | grep -q '^mbstring$'; then extensions="$extensions mbstring"; fi
+          if [ -n "$MYSQL_TEST_HOST" ]; then extensions="$extensions mysqli"; fi
           docker-php-ext-install -j2 $extensions
           curl -fsSL https://getcomposer.org/download/2.11.3/composer.phar -o /usr/local/bin/composer
           echo '04f8b003da4e3a2459056591fbfebd02b4dc3e5adeb158616b90cf55a65113ec  /usr/local/bin/composer' | sha256sum -c -
@@ -69,6 +86,8 @@ jobs:
           sh tests/install.sh
       - name: Native warnings, both build paths and PHPUnit / Pest
         run: |
+          # Without a server this PHP must not have mysqli: Dawdle runs there too.
+          if [ -z "$MYSQL_TEST_HOST" ]; then ! php -m | grep -qx mysqli; fi
           "$CC" -O3 -Wall -Wextra -Werror -fPIC -shared -DCOMPILE_DL_DAWDLE=1 $(php-config --includes) ext/*.c -o /tmp/check.so
           composer test
           composer test:dist
@@ -87,6 +106,10 @@ jobs:
       HOMEBREW_NO_INSTALL_CLEANUP: '1'
       HOMEBREW_NO_ENV_HINTS: '1'
       CC: clang
+      MYSQL_TEST_HOST: 127.0.0.1
+      MYSQL_TEST_USER: dawdle
+      MYSQL_TEST_PASSWORD: canary-secret
+      MYSQL_TEST_DATABASE: dawdle
     steps:
       - name: Install Homebrew PHP and Composer
         run: |
@@ -97,6 +120,13 @@ jobs:
           echo '04f8b003da4e3a2459056591fbfebd02b4dc3e5adeb158616b90cf55a65113ec  '"$RUNNER_TEMP/bin/composer" | shasum -a 256 -c -
           chmod +x "$RUNNER_TEMP/bin/composer"
           echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+      - name: Start MariaDB for the mysqli checks
+        run: |
+          brew install mariadb
+          brew services start mariadb
+          for i in $(seq 60); do mariadb -e 'SELECT 1' >/dev/null 2>&1 && break; sleep 1; done
+          mariadb -e "CREATE DATABASE dawdle; CREATE USER 'dawdle'@'%' IDENTIFIED BY 'canary-secret'; CREATE USER 'dawdle'@'localhost' IDENTIFIED BY 'canary-secret'; GRANT ALL ON dawdle.* TO 'dawdle'@'%'; GRANT ALL ON dawdle.* TO 'dawdle'@'localhost';"
+          php -m | grep -qx mysqli
       - name: Confirm the native architecture
         run: |
           php -v

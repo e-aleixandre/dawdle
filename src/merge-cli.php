@@ -64,6 +64,9 @@ function humanMerge(array $doc): void
     foreach ($doc['warnings'] as $warning) {
         echo "WARNING: $warning\n";
     }
+    if ($doc['database_drivers']) {
+        printf("Database drivers: %s\n", implode(', ', $doc['database_drivers']));
+    }
     printf("Critical path (simultaneous start): %.3f s | straggler #%d %s\n",
         $p['critical_path_ns'] / 1e9, $p['straggler_unit'], reportLabel($p['straggler']));
     printf("Mean %.3f s | median %.3f s | imbalance (max / mean) %s\n", $p['mean_unit_ns'] / 1e9,

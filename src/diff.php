@@ -49,6 +49,11 @@ function comparisonWarnings(stdClass $base, stdClass $head): array
     if ($a['php'] !== $b['php']) {
         $warnings[] = "PHP version differs: $a[php] -> $b[php].";
     }
+    // Reports before 0.6.0 name no drivers: only compare two that do.
+    if (isset($base->database_drivers, $head->database_drivers) && $base->database_drivers !== $head->database_drivers) {
+        $names = static fn(array $drivers): string => $drivers ? implode(', ', $drivers) : 'none';
+        $warnings[] = 'Database drivers differ: ' . $names($base->database_drivers) . ' -> ' . $names($head->database_drivers) . '.';
+    }
     if ((float) $a['min_ms'] !== (float) $b['min_ms']) {
         $warnings[] = "min_ms: $a[min_ms] -> $b[min_ms] (different finding thresholds).";
     }

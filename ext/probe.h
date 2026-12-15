@@ -12,9 +12,9 @@
 
 typedef int64_t ns;
 
-/* Every observed kind of work. Names are the trace's event names. The PDO
- * groups (Prepare..Transaction) and the boundary groups (OutboundHttp..
- * FilesystemScan) are ranges, so their order is checked below. */
+/* Every observed kind of work. Names are the trace's event names. The SQL
+ * groups (Prepare..Transaction, for PDO and mysqli alike) and the boundary
+ * groups (OutboundHttp..FilesystemScan) are ranges, so their order is checked below. */
 /* clang-format off */
 #define GROUPS(X) X(Case) X(Setup) X(Body) X(Teardown) X(Scan) X(Insert) \
     X(Managed) X(Recompute) X(Write) X(Flush) X(Clear) X(Read) \
@@ -350,6 +350,12 @@ const struct site *evidence_boundary_site(int group);
 const struct site *evidence_sleep_site(void);
 const struct site *evidence_lazy_site(void);
 void first_site(zend_execute_data *e, struct site *site);
+/* A mysqli statement was prepared, created or initialized (see evidence.c). */
+void evidence_statement(zend_execute_data *e, zval *value);
+/* A PDO or mysqli connection opened: remember its driver. */
+void evidence_driver(zend_execute_data *e);
+/* The drivers this process connected with, space-separated. */
+const char *evidence_drivers(void);
 zval *declared_property(zend_execute_data *e, const char *name);
 
 /* Trace records (records.c). */

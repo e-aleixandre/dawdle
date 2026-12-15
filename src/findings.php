@@ -11,7 +11,8 @@ const LOCATION = ['layer', 'pattern', 'scope', 'site', 'packages', 'file', 'fact
 
 /** Example evidence summed or maximized into the finding itself. */
 const FINDING_SUMS = ['calls', 'retry_sleep_ns', 'nested_sleep_ns', 'nested_scan_ns', 'nested_hash_ns', 'nested_reset_ns', 'stalled_ops', 'processes',
-    'ddl_ops', 'truncate_ops', 'phase_ns', 'unused_db_cases', 'wall_ns', 'body_sql_ops', 'body_requests', 'body_other_cases'];
+    'ddl_ops', 'truncate_ops', 'phase_ns', 'unused_db_cases', 'wall_ns', 'body_sql_ops', 'body_requests', 'body_other_cases',
+    'database_reset_ns', 'container_builds', 'container_build_ns'];
 const FINDING_PEAKS = ['peak_select_count', 'max_sql_op_ns', 'max_sleep_ns', 'spawns_in_case'];
 
 /** Example cases kept per finding. */
@@ -101,9 +102,10 @@ final class Findings
      * @param array<string, mixed> $totals
      * @param array<string, array<string, mixed>> $files
      * @param ?string $project The profiled project's directory, whose installed packages advice can check; null in a merge.
+     * @param int $processes Test processes that ran the cases.
      * @return list<array<string, mixed>>
      */
-    public function report(float $minNs, array $totals, array $files, ?string $project = null): array
+    public function report(float $minNs, array $totals, array $files, ?string $project = null, int $processes = 1): array
     {
         $found = [];
         foreach ($this->groups as $g) {
@@ -118,7 +120,7 @@ final class Findings
         usort($found, static fn(array $a, array $b): int
             => [weight($b, $explained), $b['cases'] ?? 0] <=> [weight($a, $explained), $a['cases'] ?? 0]);
         foreach ($found as &$f) {
-            $f['advice'] = advice($f, $totals['events'] ?? [], $project);
+            $f['advice'] = advice($f, $totals['events'] ?? [], $project, fewCasesPerProcess($totals['tests'] ?? 0, $processes));
         }
         unset($f);
         return array_map(order(...), $found);

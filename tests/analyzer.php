@@ -51,7 +51,7 @@ try {
 
     $ok($case);
     $r = analyze($f);
-    check($r['schema'] === 'dawdle/2' && $r['min_ms'] === 10.0 && $r['frameworks'] === [], 'envelope');
+    check($r['schema'] === 'dawdle/2' && $r['min_ms'] === 10.0 && $r['frameworks'] === [] && $r['database_drivers'] === [], 'envelope');
     $sleep = found($r, 'sleep')[0];
     check($sleep['site'] === 'Test.php:7' && !isset($sleep['packages']) && $sleep['cases'] === 1 && $sleep['files'] === 1
         && $sleep['examples'][0]['method'] === 'testSlow', 'sleep site');
@@ -81,14 +81,19 @@ try {
     }
 
     // The outside block: balanced layers, positional phases, footer only after it.
-    $outside = "O\t3000\t1000\t500\t1\t2000\tboot.php:3\tsymfony/process\nG\tOther\t0\t1000\t0\nG\tWait\t1\t2000\t2000\n.\n";
+    $outside = "O\t3000\t1000\t500\t1\t2000\tboot.php:3\tsymfony/process\tsqlite mysqli\nG\tOther\t0\t1000\t0\nG\tWait\t1\t2000\t2000\n.\n";
     $ok($case . $outside);
-    $o = analyze($f)['outside'];
+    $r = analyze($f);
+    $o = $r['outside'];
     check($o['wall_ns'] === 3000 && $o['between_ns'] === 1500 && $o['layers_ns']['process'] === 2000
         && $o['spawns'] === 1 && $o['max_wait_site'] === 'boot.php:3' && $o['max_wait_packages'] === ['symfony/process'], 'outside block');
+    // The process's drivers head the report, sorted, and never enter the additive outside block.
+    check($r['database_drivers'] === ['mysqli', 'sqlite'] && !isset($o['database_drivers'])
+        && array_slice(array_keys($r), 8, 3) === ['frameworks', 'database_drivers', 'totals'], 'database drivers');
     foreach ([str_replace("O\t3000", "O\t3001", $outside), str_replace("1000\t500", "2600\t500", $outside),
         str_replace("2000\tboot", "2001\tboot", $outside), $outside . $outside, str_replace(".\n", '', $outside),
-        $outside . $case] as $bad) {
+        $outside . $case, str_replace("\tsqlite mysqli", '', $outside), str_replace('sqlite mysqli', 'sqlite My-SQL', $outside),
+        str_replace('sqlite mysqli', 'sqlite  mysqli', $outside)] as $bad) {
         $ok($case . $bad);
         check(fails(fn() => analyze($f)), 'invalid outside block');
     }

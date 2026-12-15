@@ -126,6 +126,8 @@ function shardData(stdClass $doc, int $limit): array
     $located = array_filter($doc->findings, static fn(stdClass $f): bool => !isset($f->top_files));
     $findings->import(array_values(array_map(shardFinding(...), $located)), 0);
     $outside = isset($doc->outside) ? ['outside' => shardOutside($doc->outside, $limit)] : [];
+    // Reports before 0.6.0 name no drivers, and a serial report ran in one process.
     return ['totals' => shardMetrics($doc->totals, $limit), 'files' => $files, 'findings' => $findings,
-        'excluded' => array_map(shardEntry(...), $doc->excluded), 'slowest' => array_map(shardEntry(...), $doc->slowest)] + $outside;
+        'excluded' => array_map(shardEntry(...), $doc->excluded), 'slowest' => array_map(shardEntry(...), $doc->slowest),
+        'database_drivers' => $doc->database_drivers ?? [], 'processes' => $doc->workers ?? 1] + $outside;
 }

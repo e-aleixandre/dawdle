@@ -228,6 +228,26 @@ static void routes_begin(zend_execute_data *e)
     reload_begin(e, &first, RouteReload);
 }
 
+/* A connection that opened names its driver in the report. */
+static void connect_end(zend_execute_data *e, zval *value)
+{
+    if (!EG(exception))
+        evidence_driver(e);
+    probe_leave(e, value);
+}
+
+static void prepare_end(zend_execute_data *e, zval *value)
+{
+    evidence_statement(e, value);
+    probe_leave(e, value);
+}
+
+/* A mysqli statement created without a prepare we time: only remember what it holds. */
+static void statement_end(zend_execute_data *e, zval *value)
+{
+    evidence_statement(e, value);
+}
+
 enum {
     SCOPE_PREFIX = 1,      /* scope is a namespace or class-name prefix */
     NAME_PREFIX = 2,       /* name is a method or function name prefix */
@@ -239,7 +259,7 @@ enum {
 /* Begin/end pairs beyond a plain group frame, numbered after the groups. */
 enum special {
     RUN = GROUP_COUNT, ISOLATION_PARENT, COMMAND, HASHING, ENTITY, PROXY_LOAD, QUERY_EVENT, COLLECTOR,
-    SCAN, BOOTSTRAP, CONFIG_FILES, ROUTE_FILES
+    SCAN, BOOTSTRAP, CONFIG_FILES, ROUTE_FILES, CONNECT, PREPARE_STATEMENT, NEW_STATEMENT
 };
 static const zend_observer_fcall_handlers specials[] = {
     [RUN - GROUP_COUNT] = {probe_run, probe_leave},
@@ -254,6 +274,9 @@ static const zend_observer_fcall_handlers specials[] = {
     [BOOTSTRAP - GROUP_COUNT] = {bootstrap_begin, probe_leave},
     [CONFIG_FILES - GROUP_COUNT] = {config_begin, conditional_end},
     [ROUTE_FILES - GROUP_COUNT] = {routes_begin, conditional_end},
+    [CONNECT - GROUP_COUNT] = {begin_Connect, connect_end},
+    [PREPARE_STATEMENT - GROUP_COUNT] = {begin_Prepare, prepare_end},
+    [NEW_STATEMENT - GROUP_COUNT] = {NULL, statement_end},
 };
 
 struct rule {
@@ -288,6 +311,25 @@ static const struct rule functions[] = {
     {NULL, "glob", INTERNAL_FUNCTION, SCAN},
     {NULL, "password_hash", 0, HASHING},
     {NULL, "password_verify", 0, PasswordVerify},
+    /* mysqli's procedural API, in the same groups as its methods. */
+    {NULL, "mysqli_connect", INTERNAL_FUNCTION, CONNECT},
+    {NULL, "mysqli_real_connect", INTERNAL_FUNCTION, CONNECT},
+    {NULL, "mysqli_query", INTERNAL_FUNCTION, Direct},
+    {NULL, "mysqli_real_query", INTERNAL_FUNCTION, Direct},
+    {NULL, "mysqli_multi_query", INTERNAL_FUNCTION, Direct},
+    {NULL, "mysqli_execute_query", INTERNAL_FUNCTION, Direct},
+    {NULL, "mysqli_prepare", INTERNAL_FUNCTION, PREPARE_STATEMENT},
+    {NULL, "mysqli_stmt_prepare", INTERNAL_FUNCTION, PREPARE_STATEMENT},
+    {NULL, "mysqli_stmt_init", INTERNAL_FUNCTION, NEW_STATEMENT},
+    {NULL, "mysqli_stmt_execute", INTERNAL_FUNCTION, Execute},
+    {NULL, "mysqli_execute", INTERNAL_FUNCTION, Execute},
+    {NULL, "mysqli_stmt_fetch", INTERNAL_FUNCTION, Fetch},
+    {NULL, "mysqli_fetch_", NAME_PREFIX | INTERNAL_FUNCTION, Fetch},
+    {NULL, "mysqli_begin_transaction", INTERNAL_FUNCTION, Transaction},
+    {NULL, "mysqli_commit", INTERNAL_FUNCTION, Transaction},
+    {NULL, "mysqli_rollback", INTERNAL_FUNCTION, Transaction},
+    {NULL, "mysqli_savepoint", INTERNAL_FUNCTION, Transaction},
+    {NULL, "mysqli_release_savepoint", INTERNAL_FUNCTION, Transaction},
 };
 
 /* Laravel testing traits keep their source file, but the scope is the consuming class. */
@@ -324,10 +366,31 @@ static const struct rule methods[] = {
     {"PDO", "commit", 0, Transaction},
     {"PDO", "rollBack", 0, Transaction},
     {"PDO", "beginTransaction", 0, Transaction},
-    {"PDO", "__construct", 0, Connect},
-    {"PDO", "connect", 0, Connect},
+    {"PDO", "__construct", 0, CONNECT},
+    {"PDO", "connect", 0, CONNECT},
     {"PDOStatement", "execute", 0, Execute},
     {"PDOStatement", "fetch", NAME_PREFIX, Fetch},
+
+    /* mysqli: its statements count in the same groups as PDO's. */
+    {"mysqli", "__construct", INTERNAL_CLASS, CONNECT},
+    {"mysqli", "connect", INTERNAL_CLASS, CONNECT},
+    {"mysqli", "real_connect", INTERNAL_CLASS, CONNECT},
+    {"mysqli", "query", INTERNAL_CLASS, Direct},
+    {"mysqli", "real_query", INTERNAL_CLASS, Direct},
+    {"mysqli", "multi_query", INTERNAL_CLASS, Direct},
+    {"mysqli", "execute_query", INTERNAL_CLASS, Direct},
+    {"mysqli", "prepare", INTERNAL_CLASS, PREPARE_STATEMENT},
+    {"mysqli", "stmt_init", INTERNAL_CLASS, NEW_STATEMENT},
+    {"mysqli", "begin_transaction", INTERNAL_CLASS, Transaction},
+    {"mysqli", "commit", INTERNAL_CLASS, Transaction},
+    {"mysqli", "rollback", INTERNAL_CLASS, Transaction},
+    {"mysqli", "savepoint", INTERNAL_CLASS, Transaction},
+    {"mysqli", "release_savepoint", INTERNAL_CLASS, Transaction},
+    {"mysqli_stmt", "__construct", INTERNAL_CLASS, NEW_STATEMENT},
+    {"mysqli_stmt", "prepare", INTERNAL_CLASS, PREPARE_STATEMENT},
+    {"mysqli_stmt", "execute", INTERNAL_CLASS, Execute},
+    {"mysqli_stmt", "fetch", INTERNAL_CLASS, Fetch},
+    {"mysqli_result", "fetch_", INTERNAL_CLASS | NAME_PREFIX, Fetch},
 
     /* Doctrine resets: they own the statements they run. */
     {"Doctrine\\ORM\\Tools\\SchemaTool", "createSchema", 0, SchemaTool},

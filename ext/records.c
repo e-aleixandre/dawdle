@@ -224,6 +224,7 @@ void record_outside(ns now)
     trace_number(o->commands);
     trace_number((uint64_t)o->max_wait);
     site_fields(&o->wait_site);
+    trace_text(evidence_drivers());
     trace_end_line();
     for (int g = 0; g < GROUP_COUNT; g++) {
         if (o->time.calls[g] || o->time.exclusive[g]) {

@@ -242,13 +242,18 @@ foreach (['aws', 'aws/sdk/php', 'aws//php', 'aws/aws-sdk-php  laravel/framework'
 echo "OK: vendor packages\n";
 
 // Recipes follow the framework of the cases that contributed.
-$hash = fn(string $event) => findings(sample([$event => [1, 2_000_000]], hash: "app/User.php:7\t"))['password_hashing'][0];
-$laravelHash = $hash('LaravelHash');
-$symfonyHash = $hash('Hasher');
+$hash = fn(string $event, string $packages) => findings(sample([$event => [1, 2_000_000]], hash: "app/User.php:7\t$packages"))['password_hashing'][0];
+$laravelHash = $hash('LaravelHash', 'laravel/framework');
+$symfonyHash = $hash('Hasher', 'symfony/password-hasher');
 expect($laravelHash['scope'] === 'app' && $laravelHash['site'] === 'app/User.php:7' && $laravelHash['framework'] === 'laravel'
-    && str_contains($laravelHash['advice'], 'BCRYPT_ROUNDS'), 'Laravel hashing recipe');
+    && str_contains($laravelHash['advice'], 'BCRYPT_ROUNDS') && str_contains($laravelHash['advice'], 'If it is already set'), 'Laravel hashing recipe');
 expect($symfonyHash['framework'] === 'symfony' && str_contains($symfonyHash['advice'], 'security.yaml')
     && str_contains($symfonyHash['advice'], 'cost: 4') && !str_contains($symfonyHash['advice'], 'BCRYPT'), 'Symfony hashing recipe');
+// A direct password_hash() call gets none of the framework's test settings: the recipe points at the site.
+foreach ([$hash('LaravelHash', ''), $hash('Hasher', '')] as $direct) {
+    expect(str_starts_with($direct['advice'], "password_hash() runs at the site without the framework's hasher")
+        && !str_contains($direct['advice'], 'BCRYPT_ROUNDS') && !str_contains($direct['advice'], 'security.yaml'), 'direct hashing recipe');
+}
 $factories = "F\t2\t2\t3\t600\t500\t0\nC\tRootFactory\t2\t0\t600\t0\nC\tChildFactory\t0\t2\t400\t400\n";
 $cascade = fn(string $event) => findings(sample([$event => [4, 600]], RUNTIME_ROW . $factories))['factory_cascade'][0];
 $laravelCascade = $cascade('Factory');
@@ -522,7 +527,7 @@ echo "OK: safe recipes\n";
 
 // The summary leads and the per-file metrics close the report, for readers that stop early.
 $keys = array_keys(report(sample(['Sleep' => [1, 1000]])));
-expect($keys === ['frameworks', 'totals', 'excluded', 'findings', 'slowest', 'files'], 'excluded and findings right after totals');
+expect($keys === ['frameworks', 'database_drivers', 'totals', 'excluded', 'findings', 'slowest', 'files'], 'excluded and findings right after totals');
 echo "OK: report order\n";
 
 // What findings explain of a layer: each finding's own time, shared by its layers, never more than a layer holds.
@@ -822,3 +827,60 @@ try {
     rmdir($dataSpool);
 }
 echo "OK: dataset churn\n";
+
+// A per-test truncation names itself, and the conditions under which a transaction could replace it.
+$truncated = $resetHotspot(['DatabaseTruncation' => ['calls' => 40, 'inclusive_ns' => 6_000_000_000],
+    'MigrateFresh' => ['calls' => 1, 'inclusive_ns' => 1_000_000_000]], 6_000_000_000);
+expect(str_contains($truncated, 'DatabaseTruncation ran 40 time(s)') && str_contains($truncated, '$seed')
+    && str_contains($truncated, 'AUTO_INCREMENT') && str_contains($truncated, 'committed') && !str_contains($truncated, 'migrate:fresh')
+    && str_contains($truncated, 'fsync'), 'DatabaseTruncation before each test');
+// Rows that mostly reset the database, slowly, may only be waiting for the server to write.
+$resetRows = static fn(int $reset): array => found(report(str_repeat(sample(['DatabaseTruncation' => [1, $reset], 'AppRefresh' => [1, 1_000_000]],
+    method: 'testRules', wall: $reset + 2_000_000), 10)), 'dataset_churn');
+$slowReset = $resetRows(20_000_000)[0];
+expect($slowReset['database_reset_ns'] === 200_000_000 && str_contains($slowReset['advice'], 'Most of it is the database reset. ' . Dawdle\DURABILITY),
+    'dataset churn of slow resets warns about durability');
+expect(!str_contains($resetRows(9_000_000)[0]['advice'], 'fsync') && !str_contains($advice(['AppRefresh' => [1, 7_000_000]]), 'fsync'),
+    'control: fast resets and boots');
+// A kernel that rebuilds its container on reboot is not fixed by sharing one kernel per test.
+$rebooting = static fn(int $builds): string => found(report(sample(['InitContainer' => [5, 5_000_000], 'BuildContainer' => [$builds, 2_000_000]])),
+    'kernel_reboot_churn')[0]['advice'];
+expect(str_contains($rebooting(2), 'built the kernel container 2 times') && str_contains($rebooting(2), 'invalidates it')
+    && !str_contains($rebooting(2), 'disableReboot'), 'repeated container builds lead the reboot recipe');
+expect(str_contains($rebooting(1), 'disableReboot()'), 'control: a cold cache builds once');
+$churned = found(report(str_repeat(sample(['InitContainer' => [5, 5_000_000], 'BuildContainer' => [1, 2_000_000]]), 2)), 'kernel_reboot_churn')[0];
+expect($churned['container_builds'] === 2 && $churned['container_build_ns'] === 4_000_000 && !str_contains($churned['advice'], 'disableReboot'),
+    'builds add up across the cases of a finding');
+// With few cases per process, compiled code is only reused across processes through OPcache's file cache.
+$autoloadHint = static fn(bool $isolated): string => Dawdle\advice(['kind' => 'hotspot', 'layer' => 'autoload', 'framework' => 'generic',
+    'exposed_ns' => 1, 'top_files' => []], [], null, $isolated);
+expect(str_contains($autoloadHint(true), 'opcache.file_cache') && !str_contains($autoloadHint(true), 'dump-autoload')
+    && str_starts_with($autoloadHint(false), 'No specific cause found. Classes load and compile during the cases. Optimize the autoloader'),
+    'autoload recipe follows the cases per process');
+expect(Dawdle\fewCasesPerProcess(10, 5) && !Dawdle\fewCasesPerProcess(10, 4) && !Dawdle\fewCasesPerProcess(1, 1), 'cases per process');
+$isolatedSpool = sys_get_temp_dir() . '/dawdle-isolated-' . getmypid();
+mkdir($isolatedSpool, 0700);
+try {
+    foreach ([1, 2, 3] as $worker) {
+        file_put_contents("$isolatedSpool/$worker-0.trace", "W\t1\n" . sample(['Autoload' => [500, 8_000_000]]) . "END\n");
+    }
+    $isolated = found(Dawdle\readSpool($isolatedSpool, 0.0, serial: false), 'hotspot');
+    expect($isolated[0]['layer'] === 'autoload' && str_contains($isolated[0]['advice'], 'process of their own'), 'one process per case');
+} finally {
+    array_map('unlink', glob("$isolatedSpool/*") ?: []);
+    rmdir($isolatedSpool);
+}
+echo "OK: truncation, durable rows, container rebuilds and isolated autoload\n";
+
+// Every excluded case counts by reason, beyond the ten listed.
+$exclusions = str_repeat("I\tprocess_isolation\t/app/tests/A.php\ttestA\n", 11) . "I\tfiber\t/app/tests/B.php\ttestB\n";
+$excludedReport = report($exclusions . sample());
+expect($excludedReport['totals']['invalid_tests'] === 12 && count($excludedReport['excluded']) === 10
+    && $excludedReport['totals']['excluded_by_reason'] === ['fiber' => 1, 'process_isolation' => 11], 'excluded cases by reason');
+expect(!isset(report(sample())['totals']['excluded_by_reason']), 'no reasons without exclusions');
+ob_start();
+Dawdle\human(['runner_ns' => 1, 'runner_exit' => 0, 'partial' => false, 'min_ms' => 0.0, 'database_drivers' => ['mysql']] + $excludedReport);
+$shown = (string) ob_get_clean();
+expect(str_contains($shown, "Database drivers: mysql\n")
+    && str_contains($shown, '+2 more excluded case(s); all excluded by reason: 1 fiber, 11 process_isolation.'), 'human excluded reasons');
+echo "OK: excluded cases by reason\n";

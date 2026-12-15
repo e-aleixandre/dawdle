@@ -130,6 +130,15 @@ function readReport(string $path, string $side): stdClass
     if (!counter($doc->incomplete_processes ?? null) || ($doc->partial ?? null) !== ($doc->incomplete_processes > 0)) {
         throw new RuntimeException("$error with consistent partial and incomplete_processes.");
     }
+    // Reports before 0.6.0 name no drivers.
+    $drivers = property_exists($doc, 'database_drivers') ? $doc->database_drivers : [];
+    if (!is_array($drivers) || !array_is_list($drivers)
+        || array_filter($drivers, static fn(mixed $d): bool => !is_string($d) || !preg_match(DRIVER_NAME, $d))) {
+        throw new RuntimeException("$error with database_drivers as a list of driver names.");
+    }
+    if (isset($doc->workers) && (!counter($doc->workers) || !$doc->workers)) {
+        throw new RuntimeException("$error with a positive workers count.");
+    }
     $t = $doc->totals;
     foreach (['tests', 'invalid_tests', 'clipped_tests', 'wall_ns', ...ACTIVITY_COUNTERS] as $key) {
         // With every case excluded, the producer omits the activity counters.
@@ -147,6 +156,12 @@ function readReport(string $path, string $side): stdClass
     if (isset($t->clipped_limits) && (!$t->clipped_limits instanceof stdClass
         || array_filter((array) $t->clipped_limits, static fn(mixed $n): bool => !counter($n) || $n > $t->clipped_tests))) {
         throw new RuntimeException("$error totals.clipped_limits.");
+    }
+    // Present only when some case was excluded: those cases by reason.
+    if (isset($t->excluded_by_reason) && (!$t->excluded_by_reason instanceof stdClass
+        || array_filter((array) $t->excluded_by_reason, static fn(mixed $n): bool => !counter($n) || !$n)
+        || array_sum((array) $t->excluded_by_reason) !== $t->invalid_tests)) {
+        throw new RuntimeException("$error totals.excluded_by_reason.");
     }
     validateLayers($t, $error);
     foreach (['tests', 'wall_ns', 'sql_ops'] as $key) {

@@ -194,6 +194,34 @@ try {
         check($rc === 2 && $out === '' && str_contains($err, 'outside block'), 'invalid outside block fails closed');
     }
     check(!file_exists("$dir/cache") && !file_exists("$dir/missing"), 'no build side effects');
+
+    // Database drivers head the merged report as a sorted union; shards from 0.5.0 name none and still merge.
+    check($doc['database_drivers'] === [], '0.5.0 shards name no drivers');
+    $mysql = write('mysql.json', ['database_drivers' => ['mysqli', 'pgsql']] + $a);
+    $sqlite = write('sqlite.json', ['database_drivers' => ['mysqli', 'sqlite']] + $c);
+    $named = merged([$mysql, $sqlite, $paths[1]]);
+    check($named['database_drivers'] === ['mysqli', 'pgsql', 'sqlite']
+        && array_slice(array_keys($named), array_search('frameworks', array_keys($named), true), 3) === ['frameworks', 'database_drivers', 'totals'],
+        'drivers merged after frameworks');
+    [$rc, $out] = offline('merge', [$mysql, $sqlite]);
+    check($rc === 0 && str_contains($out, "Database drivers: mysqli, pgsql, sqlite\n"), 'human merge names the drivers');
+    foreach (['mysql', ['My SQL'], [1], ['mysql', null]] as $drivers) {
+        [$rc, $out, $err] = offline('merge', ['--format=json', $paths[1], write('bad.json', ['database_drivers' => $drivers] + $a)]);
+        check($rc === 2 && $out === '' && str_contains($err, 'database_drivers'), 'invalid drivers fail closed');
+    }
+    // Excluded cases by reason add up, unless a shard from 0.5.0 left its own uncounted.
+    $excluding = static fn(array $reasons): array => with(with(with($c, ['totals', 'invalid_tests'], array_sum($reasons)),
+        ['totals', 'excluded_by_reason'], $reasons), ['excluded'], array_map(static fn(int $i, string $reason): array => ['file' => 'X.php',
+        'method' => "test$i", 'reason' => $reason, 'case_index' => $i + 2], array_keys(array_keys($reasons)), array_keys($reasons)));
+    $counted = write('counted.json', $excluding(['fiber' => 1, 'depth' => 1]));
+    check(merged([$counted, $counted])['totals']['excluded_by_reason'] === ['depth' => 2, 'fiber' => 2], 'reasons add up across shards');
+    $uncounted = with($c, ['totals', 'invalid_tests'], 1);
+    $uncounted['excluded'] = [['file' => 'X.php', 'method' => 'testOld', 'reason' => 'fiber', 'case_index' => 2]];
+    $mixed = merged([$counted, write('uncounted.json', $uncounted)]);
+    check($mixed['totals']['invalid_tests'] === 3 && !isset($mixed['totals']['excluded_by_reason']), 'a partial count by reason is dropped');
+    [$rc, $out, $err] = offline('merge', ['--format=json', $paths[1], write('bad.json', with($excluding(['fiber' => 1]),
+        ['totals', 'excluded_by_reason', 'fiber'], 2))]);
+    check($rc === 2 && str_contains($err, 'excluded_by_reason'), 'reasons must add up to invalid_tests');
     echo "OK: offline merge, critical path, file LPT, warnings, diff and failure handling\n";
 } finally {
     rmtree($dir);

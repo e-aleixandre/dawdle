@@ -200,6 +200,7 @@ try {
         'tests' => [report(), report(['tests' => 5])],
         'PHP' => [report(), report([], ['php' => '8.4.0'])],
         'min_ms' => [report(), report([], ['min_ms' => 0])],
+        'Database drivers' => [report([], ['database_drivers' => ['sqlite']]), report([], ['database_drivers' => ['mysql']])],
     ];
     foreach ($cases as $field => [$bb, $hh]) {
         [$j, $c] = jdiff($bb, $hh, ['--fail-on-regression']);
@@ -336,6 +337,8 @@ try {
         'scope' => [false, null], 'excluded' => [42, [[]]], 'slowest' => ['bad', [[]]],
         'slowest:0:wall_ns' => [-1], 'slowest:0:case_index' => [0, 5],
         'schema' => [null, 1, 'dawdle/1'], 'php' => [null, 8, ''], 'frameworks' => [null, 'laravel'],
+        'database_drivers' => [null, 'mysql', [1], ['My SQL'], [''], ['a' => 'mysql']], 'workers' => [0, '2', -1],
+        'totals:excluded_by_reason' => [['fiber' => 1], ['fiber' => 0], [1], 'fiber'],
         'partial' => [true, null], 'incomplete_processes' => [1, -1, null],
         'runner_ns' => ['x', -5], 'runner_exit' => ['0', 0.5], 'min_ms' => ['10', -1],
         'totals' => [null, [1]], 'totals:wall_ns' => ['5', 1.5, -1, true, null],
@@ -379,6 +382,10 @@ try {
     check(str_contains(implode(' ', $scopes['warnings']), 'scopes differ'), 'scope changes');
     [$workers] = jdiff(report([], ['workers' => 2]), report([], ['workers' => 3]));
     check(str_contains(implode(' ', $workers['warnings']), 'observed test processes'), 'worker changes');
+    // A report from before 0.6.0 names no drivers: nothing to compare, nothing to warn about.
+    [$older] = jdiff(report(), report([], ['database_drivers' => ['mysql']]));
+    [$same] = jdiff(report([], ['database_drivers' => ['mysqli', 'sqlite']]), report([], ['database_drivers' => ['mysqli', 'sqlite']]));
+    check($older['warnings'] === [] && $same['warnings'] === [], 'drivers compared only when both reports name them');
 
     // --out and paths.
     $bf = write('base.json', report());

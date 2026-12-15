@@ -29,7 +29,7 @@ Use the same filter, working directory, PHP version, database state, coverage
 settings and `--min-ms` threshold. Check `warnings` before attributing a change to
 an optimization. Dawdle warns about nonzero runner exits (even if equal),
 different valid case counts overall or by file, partial reports (a side with `incomplete_processes`), exclusions, clipped counters,
-and differences in PHP version, `min_ms`, report scope or observed process count. Matching counts do **not** prove
+and differences in PHP version, `min_ms`, report scope, observed process count or database drivers (when both reports name them, since 0.6.0). Matching counts do **not** prove
 the same cases ran. A removed file may just be a rename or a changed filter.
 
 Only valid cases contribute to totals. In an entirely excluded run, omitted

@@ -58,9 +58,9 @@ before moving a file. Then measure again without the profiler.
 
 Use the same working directory layout and disjoint selections. Identical
 relative paths are combined into one file; repeated inputs count repeatedly.
-The aggregate sums case metrics and takes maxima for peaks. The `outside` blocks of the shards are summed too, as for workers (it can exceed `runner_ns`): phases, layers, events, `sql_ops` and `spawns` add up, `max_wait_ns` is the maximum, and `max_wait_site` and `max_wait_packages` come from the shard with that slowest wait. A shard without `outside` adds nothing to it. `frameworks` is recomputed from the merged events. As with workers,
+The aggregate sums case metrics and takes maxima for peaks. The `outside` blocks of the shards are summed too, as for workers (it can exceed `runner_ns`): phases, layers, events, `sql_ops` and `spawns` add up, `max_wait_ns` is the maximum, and `max_wait_site` and `max_wait_packages` come from the shard with that slowest wait. A shard without `outside` adds nothing to it. `frameworks` is recomputed from the merged events. `database_drivers` is the sorted union of the shards' drivers; a shard from before 0.6.0 has none and adds none, and the summary names them. As with workers,
 case indices include exclusions and are offset in input order. The ten slowest cases come from each input's bounded lists.
-The first ten exclusions are retained.
+The first ten exclusions are retained. `totals.excluded_by_reason` adds up across shards, and is left out when a shard from before 0.6.0 excluded cases without counting them by reason, since a partial count would pass for the whole one. Advice that depends on how many cases each test process ran (the `autoload` hotspot) counts a shard's `workers`, or one process for a serial shard.
 
 Check `warnings` before comparing. Different PHP versions produce `php: "mixed"`.
 Different thresholds use the largest `min_ms` and discard weaker findings;

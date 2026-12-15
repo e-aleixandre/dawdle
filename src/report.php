@@ -69,6 +69,9 @@ const PEAK_METRICS = ['peak_template_count' => 1, 'factory_peak_template_count' 
 /** Slowest and excluded cases listed in the report. */
 const MAX_LISTED = 10;
 
+/** A database driver as the extension names it: a PDO DSN scheme, or mysqli. */
+const DRIVER_NAME = '/^[a-z0-9_]{1,16}$/D';
+
 /** Findings shown by human(), in rank order. */
 const HUMAN_FINDINGS = 6;
 
@@ -548,7 +551,7 @@ function ranked(array $entries, string $by, int $limit = MAX_LISTED): array
  */
 function readTrace($fp, ?bool &$complete = null, bool $allowEmpty = false, ?FixtureSeries $fixtures = null, ?DatasetSeries $datasets = null): array
 {
-    $files = $total = $groups = $scans = $slowest = $excluded = $leads = $hooks = [];
+    $files = $total = $groups = $scans = $slowest = $excluded = $reasons = $leads = $hooks = $drivers = [];
     $findings = new Findings();
     $aborted = false;
     $case = $context = $factory = $outside = $outsideHeader = null;
@@ -581,6 +584,7 @@ function readTrace($fp, ?bool &$complete = null, bool $allowEmpty = false, ?Fixt
                         [$reason, $path, $method] = $row;
                         ++$index;
                         $aborted = $aborted || $reason === 'aborted';
+                        $reasons[$reason] = ($reasons[$reason] ?? 0) + 1;
                         if (++$invalid <= MAX_LISTED) {
                             $excluded[] = ['case_index' => $index, 'file' => relative($path), 'method' => $method, 'reason' => $reason];
                         }
@@ -707,8 +711,12 @@ function readTrace($fp, ?bool &$complete = null, bool $allowEmpty = false, ?Fixt
                     }
                     break;
                 case 'O':
-                    if ($case === null && $outside === null && $outsideHeader === null && $n === 7) {
+                    if ($case === null && $outside === null && $outsideHeader === null && $n === 8) {
                         $outsideHeader = [...ints(array_slice($row, 0, 5)), $row[5], $row[6]];
+                        $drivers = $row[7] === '' ? [] : explode(' ', $row[7]);
+                        if (array_filter($drivers, static fn(string $d): bool => !preg_match(DRIVER_NAME, $d))) {
+                            throw new \RuntimeException('Invalid database driver');
+                        }
                         $groups = [];
                         continue 2;
                     }
@@ -777,6 +785,10 @@ function readTrace($fp, ?bool &$complete = null, bool $allowEmpty = false, ?Fixt
     }
     // Even an entirely excluded selection must explain what happened.
     $total['invalid_tests'] = $invalid;
+    if ($reasons) {
+        ksort($reasons);
+        $total['excluded_by_reason'] = $reasons;
+    }
     $total += ['tests' => 0, 'wall_ns' => 0, 'layers_ns' => [], 'clipped_tests' => 0, 'db_without_pdo_tests' => 0];
     $memory->finish($findings);
     if (!$shared) {
@@ -786,7 +798,7 @@ function readTrace($fp, ?bool &$complete = null, bool $allowEmpty = false, ?Fixt
         $datasets->finish($findings);
     }
     return ['totals' => $total, 'files' => $files, 'slowest' => ranked($slowest, 'wall_ns'), 'excluded' => $excluded,
-        'findings' => $findings] + ($outside !== null ? ['outside' => $outside] : []);
+        'findings' => $findings, 'database_drivers' => $drivers] + ($outside !== null ? ['outside' => $outside] : []);
 }
 
 /** Show work outside cases only when it is a material share of the observed time.
@@ -842,6 +854,9 @@ function human(array $doc): void
     if (isset($doc['workers'])) {
         printf("%d observed test process(es); case times are summed across processes.\n", $doc['workers']);
     }
+    if ($doc['database_drivers'] ?? []) {
+        printf("Database drivers: %s\n", implode(', ', $doc['database_drivers']));
+    }
     if ($doc['partial']) {
         printf("WARNING: partial report; %d test process(es) stopped before finishing. Only cases completed before then are included.\n",
             $doc['incomplete_processes']);
@@ -859,14 +874,19 @@ function human(array $doc): void
             printf("  #%d %s::%s (%s)\n", $x['case_index'], $x['file'], $x['method'], $reason);
         }
         if ($a['invalid_tests'] > count($doc['excluded'])) {
-            printf("  +%d more excluded case(s).\n", $a['invalid_tests'] - count($doc['excluded']));
+            $reasons = [];
+            foreach ($a['excluded_by_reason'] ?? [] as $reason => $n) {
+                $reasons[] = "$n $reason";
+            }
+            printf("  +%d more excluded case(s)%s.\n", $a['invalid_tests'] - count($doc['excluded']),
+                $reasons ? '; all excluded by reason: ' . implode(', ', $reasons) : '');
         }
         if (!$a['tests']) {
             return;
         }
     }
     if ($a['db_without_pdo_tests']) {
-        printf("WARNING: database activity without PDO statements in %d case(s); non-PDO queries are not counted.\n",
+        printf("WARNING: database activity without PDO or mysqli statements in %d case(s); queries through other drivers are not counted.\n",
             $a['db_without_pdo_tests']);
     }
     foreach (array_slice($layers, 0, 5, true) as $k => $v) {
