@@ -512,10 +512,11 @@ $checks = [
         $r = validate($name, $raw, 7);
         $t = $r['totals'];
         exact($t, ['Setup' => 7, 'Teardown' => 7, 'Sleep' => 33, 'FixtureConvention' => 5], $name);
-        // A suspended loader is not running: the body's 20 ms sleep while it waits is not its time.
+        // A suspended loader is not running: the body's 200 ms sleep while it waits is not its time.
+        // Its own sleeps add up to 9 ms; the bound leaves room for slow timers.
         $loader = $t['events']['FixtureConvention']['inclusive_ns'];
         ensure($t['layers_ns']['fixture_convention'] > 0 && $loader <= $t['layers_ns']['fixture_convention'] + $t['layers_ns']['sleep']
-            && $loader < 20_000_000, "$name: loader time includes its suspension");
+            && $loader < 100_000_000, "$name: loader time includes its suspension");
         ensure($t['events']['Sleep']['inclusive_ns'] === $t['layers_ns']['sleep'], "$name: sleep time");
     },
 

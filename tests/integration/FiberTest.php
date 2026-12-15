@@ -47,12 +47,12 @@ final class FiberTest extends TestCase
         }
     }
 
-    // While the loader waits suspended, the 20 ms sleep belongs to this body, not to the loader.
+    // While the loader waits suspended, the 200 ms sleep belongs to this body, not to the loader.
     public function testSuspendInsideObservedCall(): void
     {
         $fiber = new Fiber(static fn() => (new SuspendingLoader())->load(2000, 1000));
         $fiber->start();
-        usleep(20000);
+        usleep(200000);
         $fiber->resume();
         self::assertTrue($fiber->isTerminated());
     }
