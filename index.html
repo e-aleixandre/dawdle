@@ -36,7 +36,7 @@
         "image": "https://dawdle.run/assets/og-dawdle.png",
         "applicationCategory": "DeveloperApplication",
         "operatingSystem": ["Linux", "macOS"],
-        "softwareVersion": "0.6.0",
+        "softwareVersion": "0.6.1",
         "softwareRequirements": "Linux x86-64 or ARM64, or macOS on Apple Silicon. 64-bit PHP CLI 8.2–8.6 (ZTS only on 8.6). Profiling requires a C compiler and matching php-config. PHPUnit 9.6, 11.5 or 12.5, Pest 3.8 or 4.7, php artisan test or ParaTest.",
         "license": "https://opensource.org/license/mit/",
         "isAccessibleForFree": true,
@@ -45,8 +45,8 @@
           "price": "0",
           "priceCurrency": "USD"
         },
-        "releaseNotes": "https://github.com/e-aleixandre/dawdle/releases/tag/v0.6.0",
-        "downloadUrl": "https://github.com/e-aleixandre/dawdle/releases/tag/v0.6.0"
+        "releaseNotes": "https://github.com/e-aleixandre/dawdle/releases/tag/v0.6.1",
+        "downloadUrl": "https://github.com/e-aleixandre/dawdle/releases/tag/v0.6.1"
       },
       {
         "@type": "SoftwareSourceCode",
@@ -267,7 +267,7 @@ Time several full runs WITHOUT Dawdle. Make one change and repeat WITHOUT profil
       </div>
       <div>
         <h3><a href="https://github.com/e-aleixandre/dawdle/blob/main/docs/diff.md"><code>dawdle diff</code></a></h3>
-        <p>Compare two runs, including finding changes by kind and location (<code>dawdle-diff/2</code>). Add <code>--fail-on-regression</code> to fail CI when total case time or PDO operation counts cross your thresholds. Findings alone never fail CI.</p>
+        <p>Compare two runs, including finding changes by kind and location (<code>dawdle-diff/2</code>). Add <code>--fail-on-regression</code> to fail CI when total case time or PDO and mysqli operation counts cross your thresholds. Findings alone never fail CI.</p>
       </div>
       <div>
         <h3><a href="https://github.com/e-aleixandre/dawdle/blob/main/docs/merge.md"><code>dawdle merge</code></a></h3>
@@ -281,12 +281,12 @@ Time several full runs WITHOUT Dawdle. Make one change and repeat WITHOUT profil
     <section id="release" class="release"><div class="wrap">
       <img alt="" src="assets/dawdle-siesta-mark-dark.svg" width="320" height="320" loading="lazy">
       <div>
-        <p class="eyebrow">v0.6.0 · MIT license</p>
+        <p class="eyebrow">v0.6.1 · MIT license</p>
         <h2>Install with Composer</h2>
         <code class="install">composer require --dev dawdle/dawdle</code>
         <p class="requirements">Linux (x86-64 or ARM64) or macOS (Apple Silicon). Use 64-bit PHP CLI 8.2–8.6 (ZTS only on 8.6). Profiling builds a local extension with <code>cc</code> and matching <code>php-config</code>.</p>
         <p><a href="https://github.com/e-aleixandre/dawdle#first-run">Follow the setup guide</a> or <a href="#agents">get the agent prompt</a>.</p>
-        <p><a href="https://github.com/e-aleixandre/dawdle">GitHub</a> · <a href="https://packagist.org/packages/dawdle/dawdle">Packagist</a> · <a href="https://github.com/e-aleixandre/dawdle/releases/tag/v0.6.0">Release notes</a></p>
+        <p><a href="https://github.com/e-aleixandre/dawdle">GitHub</a> · <a href="https://packagist.org/packages/dawdle/dawdle">Packagist</a> · <a href="https://github.com/e-aleixandre/dawdle/releases/tag/v0.6.1">Release notes</a></p>
       </div>
     </div></section>
   </main>

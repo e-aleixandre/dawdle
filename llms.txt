@@ -1,6 +1,6 @@
 # Dawdle
 
-> Dawdle v0.6.0 is a local, MIT-licensed profiler for PHP functional tests. Think TestProf for PHP. Read the terminal summary or use `dawdle/2` JSON: where the time went across the whole suite, then findings to investigate.
+> Dawdle v0.6.1 is a local, MIT-licensed profiler for PHP functional tests. Think TestProf for PHP. Read the terminal summary or use `dawdle/2` JSON: where the time went across the whole suite, then findings to investigate.
 
 ## Installation and scope
 
@@ -31,7 +31,7 @@ Prompt (identical to the one on the site):
 
 Both read local reports in pure PHP without a compiler or native extension.
 
-- [dawdle diff](https://github.com/e-aleixandre/dawdle/blob/main/docs/diff.md): Compare two `dawdle/2` reports, including finding changes by kind and location. `--fail-on-regression` gates total case time and PDO operation counts, not findings. Warnings do not fail CI. JSON output uses `dawdle-diff/2`.
+- [dawdle diff](https://github.com/e-aleixandre/dawdle/blob/main/docs/diff.md): Compare two `dawdle/2` reports, including finding changes by kind and location. `--fail-on-regression` gates total case time and PDO and mysqli operation counts, not findings. Warnings do not fail CI. JSON output uses `dawdle-diff/2`.
 - [dawdle merge](https://github.com/e-aleixandre/dawdle/blob/main/docs/merge.md): `vendor/bin/dawdle merge --out suite.json shard-*.json` combines disjoint shards of one run into `dawdle/2`, re-aggregating findings across shards. It identifies the slowest shard by runner time and suggests a file split using longest processing time first (LPT). This is an estimate, not a CI configuration change. Check each shard’s exit status separately.
 
 ## Start here
@@ -44,6 +44,6 @@ Both read local reports in pure PHP without a compiler or native extension.
 ## Project
 
 - [Source code](https://github.com/e-aleixandre/dawdle): PHP CLI and native C observer.
-- [v0.6.0 release notes](https://github.com/e-aleixandre/dawdle/releases/tag/v0.6.0)
+- [v0.6.1 release notes](https://github.com/e-aleixandre/dawdle/releases/tag/v0.6.1)
 - [Security and support](https://github.com/e-aleixandre/dawdle/blob/main/SECURITY.md): Supported versions and private reporting.
 - [MIT license](https://github.com/e-aleixandre/dawdle/blob/main/LICENSE)
