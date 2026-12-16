@@ -36,7 +36,7 @@
         "image": "https://dawdle.run/assets/og-dawdle.png",
         "applicationCategory": "DeveloperApplication",
         "operatingSystem": ["Linux", "macOS"],
-        "softwareVersion": "0.6.1",
+        "softwareVersion": "0.7.0",
         "softwareRequirements": "Linux x86-64 or ARM64, or macOS on Apple Silicon. 64-bit PHP CLI 8.2–8.6 (ZTS only on 8.6). Profiling requires a C compiler and matching php-config. PHPUnit 9.6, 11.5 or 12.5, Pest 3.8 or 4.7, php artisan test or ParaTest.",
         "license": "https://opensource.org/license/mit/",
         "isAccessibleForFree": true,
@@ -45,8 +45,8 @@
           "price": "0",
           "priceCurrency": "USD"
         },
-        "releaseNotes": "https://github.com/e-aleixandre/dawdle/releases/tag/v0.6.1",
-        "downloadUrl": "https://github.com/e-aleixandre/dawdle/releases/tag/v0.6.1"
+        "releaseNotes": "https://github.com/e-aleixandre/dawdle/releases/tag/v0.7.0",
+        "downloadUrl": "https://github.com/e-aleixandre/dawdle/releases/tag/v0.7.0"
       },
       {
         "@type": "SoftwareSourceCode",
@@ -177,18 +177,18 @@
         </div>
       </div>
       <div class="signals news">
-        <p class="eyebrow">New in v0.6.0</p>
+        <p class="eyebrow">New in v0.7.0</p>
         <div>
-          <h3>MySQLi, counted like PDO.</h3>
-          <p>Queries through <code>mysqli</code>, object and procedural, reach the same SQL counts and findings as PDO: <code>sql_ops</code>, <code>slow_sql</code>, <code>repeated_reads</code>, <code>destructive_db_reset</code>, <code>setup_sql_ops</code> and <code>dataset_churn</code>. Suites that query only through <code>mysqli</code> now get SQL findings.</p>
+          <h3>Several suites, one report.</h3>
+          <p><code>--children</code> wraps an orchestrator: <code>dawdle --children composer test</code>, <code>bin/runtests --all</code> or any script that starts PHPUnit or Pest processes in turn or at once. Every test process below it joins one <code>dawdle/2</code> report, as workers, and Dawdle exits with the command's status.</p>
         </div>
         <div>
-          <h3>Which database did the tests use?</h3>
-          <p><a href="https://github.com/e-aleixandre/dawdle/blob/main/docs/report.md"><code>database_drivers</code></a> lists the drivers the tests connected with (<code>mysql</code>, <code>pgsql</code>, <code>sqlite</code>, <code>mysqli</code>…), never hosts or credentials. <code>merge</code> takes their union and <code>diff</code> warns when they differ. <code>totals.excluded_by_reason</code> counts every excluded case.</p>
+          <h3>Password cost, as observed.</h3>
+          <p><a href="https://github.com/e-aleixandre/dawdle/blob/main/docs/report.md"><code>password_hashing</code></a> reports <code>max_cost</code> (bcrypt) and <code>max_time_cost</code> (Argon2) from the options the tests passed, never a password or salt. Hashes through the framework's hasher are one finding per <code>scope</code> (<code>app</code> or <code>factory</code>) instead of one per line; a direct <code>password_hash()</code> keeps its <code>site</code>.</p>
         </div>
         <div>
-          <h3>Advice that reads the run.</h3>
-          <p>The <code>database_reset</code> hotspot names <code>DatabaseTruncation</code> when it ran. The <code>autoload</code> hotspot starts with <code>opcache.file_cache</code> when cases ran in about one process each. <code>kernel_reboot_churn</code> counts container builds.</p>
+          <h3>Since v0.6.0: MySQLi and the database used.</h3>
+          <p>Queries through <code>mysqli</code> reach the same SQL findings as PDO. <code>database_drivers</code> lists the drivers the tests connected with, never hosts or credentials, and <code>totals.excluded_by_reason</code> counts every excluded case. The <code>database_reset</code> hotspot names <code>DatabaseTruncation</code> and <code>kernel_reboot_churn</code> counts container builds.</p>
         </div>
         <div>
           <h3>Since v0.4.0: data sets, async and shared setup.</h3>
@@ -281,12 +281,12 @@ Time several full runs WITHOUT Dawdle. Make one change and repeat WITHOUT profil
     <section id="release" class="release"><div class="wrap">
       <img alt="" src="assets/dawdle-siesta-mark-dark.svg" width="320" height="320" loading="lazy">
       <div>
-        <p class="eyebrow">v0.6.1 · MIT license</p>
+        <p class="eyebrow">v0.7.0 · MIT license</p>
         <h2>Install with Composer</h2>
         <code class="install">composer require --dev dawdle/dawdle</code>
         <p class="requirements">Linux (x86-64 or ARM64) or macOS (Apple Silicon). Use 64-bit PHP CLI 8.2–8.6 (ZTS only on 8.6). Profiling builds a local extension with <code>cc</code> and matching <code>php-config</code>.</p>
         <p><a href="https://github.com/e-aleixandre/dawdle#first-run">Follow the setup guide</a> or <a href="#agents">get the agent prompt</a>.</p>
-        <p><a href="https://github.com/e-aleixandre/dawdle">GitHub</a> · <a href="https://packagist.org/packages/dawdle/dawdle">Packagist</a> · <a href="https://github.com/e-aleixandre/dawdle/releases/tag/v0.6.1">Release notes</a></p>
+        <p><a href="https://github.com/e-aleixandre/dawdle">GitHub</a> · <a href="https://packagist.org/packages/dawdle/dawdle">Packagist</a> · <a href="https://github.com/e-aleixandre/dawdle/releases/tag/v0.7.0">Release notes</a></p>
       </div>
     </div></section>
   </main>
