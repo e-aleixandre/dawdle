@@ -7,6 +7,7 @@
 #endif
 #include "probe.h"
 #include "Zend/zend_alloc.h"
+#include "ext/standard/php_password.h"
 #include <ctype.h>
 #include <unistd.h>
 
@@ -1085,21 +1086,45 @@ int evidence_scan_visit(zend_execute_data *e)
     return Managed;
 }
 
-/* Classify only the algorithm token, never inspect plaintext, salt or options. */
+/* A work factor from password_hash()'s $options, never from the password or
+ * a salt: the named integer option within the range PHP accepts, the default
+ * when there are no options or none by that name, 0 for any other value. */
+static unsigned hashing_option(zend_execute_data *e, const char *name, zend_long low, zend_long high, unsigned fallback)
+{
+    const zval *options = ZEND_CALL_NUM_ARGS(e) >= 3 ? ZEND_CALL_ARG(e, 3) : NULL;
+    zval *value = options && Z_TYPE_P(options) == IS_ARRAY ? zend_hash_str_find_deref(Z_ARRVAL_P(options), name, strlen(name)) : NULL;
+    if (!value)
+        return fallback;
+    return Z_TYPE_P(value) == IS_LONG && Z_LVAL_P(value) >= low && Z_LVAL_P(value) <= high ? (unsigned)Z_LVAL_P(value) : 0;
+}
+
+static inline void keep_max(unsigned *peak, unsigned value)
+{
+    if (value > *peak)
+        *peak = value;
+}
+
+/* Classify only the algorithm token, never inspect plaintext or salt. Of the
+ * options, read only the work factor: bcrypt's cost, with this PHP's default
+ * when none is given, and Argon2's time_cost only when given. */
 int evidence_hashing_group(zend_execute_data *e)
 {
     int factory = factory_work();
+    struct hashing_scope *scope = factory ? &probe_evidence.hashing.factory : &probe_evidence.hashing.app;
     int group = factory ? FactoryHash : PasswordHash;
     if (ZEND_CALL_NUM_ARGS(e) >= 2) {
         zval *algo = ZEND_CALL_ARG(e, 2);
         if (Z_TYPE_P(algo) == IS_STRING) {
-            if (zend_string_equals_literal(Z_STR_P(algo), "2y"))
+            if (zend_string_equals_literal(Z_STR_P(algo), "2y")) {
                 group = factory ? FactoryBcrypt : Bcrypt;
-            else if (zend_string_equals_literal(Z_STR_P(algo), "argon2i") ||
-                     zend_string_equals_literal(Z_STR_P(algo), "argon2id"))
+                keep_max(&scope->cost, hashing_option(e, "cost", 4, 31, PHP_PASSWORD_BCRYPT_COST));
+            } else if (zend_string_equals_literal(Z_STR_P(algo), "argon2i") ||
+                       zend_string_equals_literal(Z_STR_P(algo), "argon2id")) {
                 group = factory ? FactoryArgon : Argon;
+                keep_max(&scope->time_cost, hashing_option(e, "time_cost", 1, UINT32_MAX, 0));
+            }
         }
     }
-    first_site(e, factory ? &probe_evidence.hashing.factory_site : &probe_evidence.hashing.site);
+    first_site(e, &scope->site);
     return group;
 }

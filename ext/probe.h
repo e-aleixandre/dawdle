@@ -193,6 +193,14 @@ struct lifecycle_hook {
     ns net, own, sleep, hash, reset;
 };
 
+/* Password hashing in one scope of a case: the site of its first call and the
+ * highest work factor its calls used, bcrypt's cost and Argon2's time_cost
+ * (0: none known). */
+struct hashing_scope {
+    struct site site;
+    unsigned cost, time_cost;
+};
+
 /* A factory class's builds in a case: inclusive is the time of its outermost
  * builds, nested_ns the part of it built for another factory, and cascade_ns
  * the time of its top-level builds that built other factories. */
@@ -236,7 +244,7 @@ struct evidence {
         ns root_scan, cascade_scan;
     } factory;
     struct {
-        struct site site, factory_site;
+        struct hashing_scope app, factory;
     } hashing;
     struct {
         unsigned request_id;

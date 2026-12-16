@@ -66,7 +66,7 @@ function shardEntry(stdClass $entry): array
         if ($key === 'by_class') {
             $result[$key] = evidenceCounters($value, ['top_level', 'nested', 'calls', 'inclusive_ns'], ['nested_ns']);
         } elseif (is_int($value) || is_bool($value) || is_float($value)
-            || (is_string($value) && in_array($key, ['file', 'method', 'reason', 'phase', 'retained_over'], true))) {
+            || (is_string($value) && in_array($key, ['file', 'site', 'method', 'reason', 'phase', 'retained_over'], true))) {
             $result[$key] = $value;
         }
     }

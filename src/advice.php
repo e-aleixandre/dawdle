@@ -200,20 +200,30 @@ function advice(array $f, array $events, ?string $project = null, int $tests = 0
  * Test settings only reach the hashes the framework's hasher computes. A
  * password_hash() call that reaches no hasher package was made directly at
  * the site, and the settings that are already in place may not reach it.
+ * An observed work factor says whether the settings apply: bcrypt's time
+ * doubles with each step of cost, and 4 is its lowest.
  * @param array<string, mixed> $f
  */
 function hashingAdvice(array $f): string
 {
+    $cost = $f['max_cost'] ?? 0;
+    $observed = ($cost ? "Observed bcrypt cost $cost in tests" . ($cost > 4 ? sprintf(' (cost 4 is ~%dx faster)', 2 ** ($cost - 4)) : '') . '. ' : '')
+        . (isset($f['max_time_cost']) ? "Observed Argon2 time_cost {$f['max_time_cost']} in tests. " : '');
+    $factory = $f['framework'] === 'laravel' && ($f['scope'] ?? '') === 'factory'
+        ? " Hash the factory's password once: static::\$password ??= Hash::make('password')." : '';
     $hashers = ['laravel' => ['laravel/framework', 'illuminate/hashing'], 'symfony' => ['symfony/password-hasher']][$f['framework']] ?? null;
     if ($hashers !== null && isset($f['site']) && !array_intersect($hashers, $f['packages'] ?? [])) {
-        return 'password_hash() runs at the site without the framework\'s hasher, so its test settings do not apply to it. '
+        return $observed . 'password_hash() runs at the site without the framework\'s hasher, so its test settings do not apply to it. '
             . 'Make the cost configurable there and use the lowest one in tests (cost 4 for bcrypt); never lower production settings.';
     }
-    return pick([
+    if ($cost === 4 && !isset($f['max_time_cost'])) {
+        return $observed . 'That is already the lowest: the time is in how many passwords the tests hash.'
+            . ($factory ?: ' Hash each fixed test password once and reuse the hash.');
+    }
+    return $observed . pick([
         'laravel' => 'Use the lowest hashing cost in tests: <env name="BCRYPT_ROUNDS" value="4"/> in phpunit.xml '
             . '(or lower the Argon settings in config/hashing.php). If it is already set, check that config/hashing.php '
-            . "reads it (env('BCRYPT_ROUNDS')): a fixed rounds value ignores it."
-            . (($f['scope'] ?? '') === 'factory' ? " Hash the factory's password once: static::\$password ??= Hash::make('password')." : ''),
+            . "reads it (env('BCRYPT_ROUNDS')): a fixed rounds value ignores it." . $factory,
         'symfony' => 'Use the lowest hashing cost in tests: under when@test in config/packages/security.yaml, set the '
             . 'password hasher to algorithm: auto, cost: 4, time_cost: 3, memory_cost: 10. If it already is, the time is in how '
             . 'many hashes the tests compute, or in hashers configured outside security.yaml.',

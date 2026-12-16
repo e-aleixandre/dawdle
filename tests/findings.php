@@ -20,7 +20,7 @@ function expect(bool $ok, string $test): void
  * @param array<string, array{int, int}> $events Event => [calls, exclusive time].
  */
 function sample(array $events = [], string $context = RUNTIME_ROW, int $setup = 0, string $class = 'Sample', int $wall = 10_000_000,
-    string $site = '', string $packages = '', string $file = 'Test.php', int $peak = 0, string $hash = "\t", string $method = 'testRun', int $http = 0): string
+    string $site = '', string $packages = '', string $file = 'Test.php', int $peak = 0, string $hash = "\t", string $method = 'testRun', int $http = 0, string $costs = "0\t0"): string
 {
     $self = $wall;
     $rows = '';
@@ -28,7 +28,7 @@ function sample(array $events = [], string $context = RUNTIME_ROW, int $setup = 
         $self -= $time;
         $rows .= "G\t$name\t$calls\t$time\t$time\n";
     }
-    return "T\t$wall\t0\t0\t0\t$peak\t$setup\t$http\t$file\t$class\t$method\t$site\t$packages\nX\t0\t0\t0\t0\t0\t$hash\t\t\n"
+    return "T\t$wall\t0\t0\t0\t$peak\t$setup\t$http\t$file\t$class\t$method\t$site\t$packages\nX\t0\t0\t0\t0\t0\t$hash\t$costs\t\t\t0\t0\n"
         . $context . $rows . "G\tCase\t1\t$self\t$wall\n.\n";
 }
 
@@ -152,7 +152,7 @@ echo "OK: suite patterns\n";
 function databaseCase(int $max, int $count, int $stalled): string
 {
     $measurements = "D\t$max\t$count\t$stalled\t0\t0\t0\t0\tTest.php:5\t\t\t\n";
-    return "T\t1000000000\t0\t0\t0\t0\t0\t0\tTest.php\tTest\tqueries\t\t\nX\t0\t0\t0\t0\t0\t\t\t\t\n"
+    return "T\t1000000000\t0\t0\t0\t0\t0\t0\tTest.php\tTest\tqueries\t\t\nX\t0\t0\t0\t0\t0\t\t\t0\t0\t\t\t0\t0\n"
         . RUNTIME_ROW . $measurements . "G\tExecute\t1000\t700000000\t700000000\nG\tCase\t1\t300000000\t1000000000\n.\n";
 }
 
@@ -180,7 +180,7 @@ function retryCase(string $extra = '', int $extraNs = 0, int $retryNs = 4_000_00
 {
     $case = 10_000_000 - 1_000_000 - 4_000_000 - $extraNs;
     $retries = $retryNs ? 2 : 0;
-    return "T\t10000000\t0\t0\t0\t0\t0\t0\tTest.php\tSample\ttestRun\t\t\nX\t0\t0\t0\t0\t0\t\t\t\t\n" . RUNTIME_ROW
+    return "T\t10000000\t0\t0\t0\t0\t0\t0\tTest.php\tSample\ttestRun\t\t\nX\t0\t0\t0\t0\t0\t\t\t0\t0\t\t\t0\t0\n" . RUNTIME_ROW
         . "G\tOutboundHttp\t3\t1000000\t1000000\tTest.php:4\t$packages\t0\t0\t$retries\t$retryNs\nG\tSleep\t2\t4000000\t4000000\n"
         . $extra . "G\tCase\t1\t$case\t10000000\n.\n";
 }
@@ -242,11 +242,15 @@ foreach (['aws', 'aws/sdk/php', 'aws//php', 'aws/aws-sdk-php  laravel/framework'
 echo "OK: vendor packages\n";
 
 // Recipes follow the framework of the cases that contributed.
-$hash = fn(string $event, string $packages) => findings(sample([$event => [1, 2_000_000]], hash: "app/User.php:7\t$packages"))['password_hashing'][0];
+$hash = fn(string $event, string $packages, string $costs = "0\t0") => findings(sample([$event => [1, 2_000_000]],
+    hash: "app/User.php:7\t$packages", costs: $costs))['password_hashing'][0];
 $laravelHash = $hash('LaravelHash', 'laravel/framework');
 $symfonyHash = $hash('Hasher', 'symfony/password-hasher');
-expect($laravelHash['scope'] === 'app' && $laravelHash['site'] === 'app/User.php:7' && $laravelHash['framework'] === 'laravel'
-    && str_contains($laravelHash['advice'], 'BCRYPT_ROUNDS') && str_contains($laravelHash['advice'], 'If it is already set'), 'Laravel hashing recipe');
+// The framework's hasher is one setting for the suite: the site only tells its examples apart.
+expect($laravelHash['scope'] === 'app' && !isset($laravelHash['site']) && !isset($laravelHash['packages'])
+    && $laravelHash['examples'][0]['site'] === 'app/User.php:7' && $laravelHash['framework'] === 'laravel'
+    && str_contains($laravelHash['advice'], 'BCRYPT_ROUNDS') && str_contains($laravelHash['advice'], 'If it is already set')
+    && !str_contains($laravelHash['advice'], 'Observed') && !isset($laravelHash['max_cost']), 'Laravel hashing recipe');
 expect($symfonyHash['framework'] === 'symfony' && str_contains($symfonyHash['advice'], 'security.yaml')
     && str_contains($symfonyHash['advice'], 'cost: 4') && !str_contains($symfonyHash['advice'], 'BCRYPT'), 'Symfony hashing recipe');
 // Laravel's hasher also ships alone, as illuminate/hashing.
@@ -257,6 +261,56 @@ expect(str_contains($component['advice'], 'BCRYPT_ROUNDS') && !str_contains($com
 foreach ([$hash('LaravelHash', ''), $hash('Hasher', '')] as $direct) {
     expect(str_starts_with($direct['advice'], "password_hash() runs at the site without the framework's hasher")
         && !str_contains($direct['advice'], 'BCRYPT_ROUNDS') && !str_contains($direct['advice'], 'security.yaml'), 'direct hashing recipe');
+}
+// Many call sites of one framework hasher make one finding per scope, which explains the whole hasher layer.
+$through = static fn(string $site, string $packages, string $file, string $scope = 'app', string $costs = "0\t0"): string
+    => sample([$scope === 'app' ? 'LaravelHash' : 'FactoryBcrypt' => [1, 20_000_000]], wall: 25_000_000, file: $file,
+        hash: $scope === 'app' ? "$site\t$packages" : "\t", costs: $costs);
+$sites = '';
+foreach (range(1, 5) as $i) {
+    $sites .= $through("app/Service$i.php:$i", 'laravel/framework', "tests/S{$i}Test.php", costs: $i === 3 ? "12\t0" : "10\t0");
+}
+$suite = report($sites);
+$grouped = array_values(array_filter($suite['findings'], static fn(array $f): bool => $f['kind'] === 'password_hashing'));
+expect(count($grouped) === 1 && $grouped[0]['cases'] === 5 && $grouped[0]['files'] === 5 && $grouped[0]['exposed_ns'] === 100_000_000
+    && !isset($grouped[0]['site']) && $grouped[0]['max_cost'] === 12 && count($grouped[0]['examples']) === 3
+    && array_filter(array_column($grouped[0]['examples'], 'site'), static fn(string $x): bool => (bool) preg_match('~^app/Service\d\.php:\d$~', $x))
+        === array_column($grouped[0]['examples'], 'site')
+    && !in_array('hasher', array_column(found($suite, 'hotspot'), 'layer'), true) && $suite['findings'][0]['kind'] === 'password_hashing',
+    'framework hashing grouped by scope');
+expect(str_starts_with($grouped[0]['advice'], 'Observed bcrypt cost 12 in tests (cost 4 is ~256x faster). Use the lowest hashing cost'),
+    'observed cost in the recipe');
+// The hasher package anywhere on the path counts, as does a call with no application caller.
+$mixed = findings($through('app/A.php:1', 'laravel/framework', 'tests/ATest.php') . $through('app/B.php:2', 'acme/auth laravel/framework', 'tests/BTest.php')
+    . $through('', 'symfony/password-hasher', 'tests/CTest.php'))['password_hashing'];
+expect(count($mixed) === 1 && $mixed[0]['cases'] === 3, 'any framework hasher on the path groups');
+// Direct password_hash() calls are fixed where they are made: one finding per site.
+$direct = findings($through('app/A.php:1', '', 'tests/ATest.php') . $through('app/A.php:1', '', 'tests/BTest.php')
+    . $through('app/B.php:2', 'acme/crypto', 'tests/CTest.php'))['password_hashing'];
+usort($direct, static fn(array $a, array $b): int => $a['site'] <=> $b['site']);
+expect(count($direct) === 2 && $direct[0]['site'] === 'app/A.php:1' && $direct[0]['cases'] === 2 && !isset($direct[0]['examples'][0]['site'])
+    && $direct[1]['packages'] === ['acme/crypto'], 'direct hashing keeps its site');
+// Factory and application hashing stay apart.
+$scopes = findings($through('app/A.php:1', 'laravel/framework', 'tests/ATest.php') . $through('', '', 'tests/BTest.php', 'factory'))['password_hashing'];
+$scopeNames = array_column($scopes, 'scope');
+sort($scopeNames);
+expect($scopeNames === ['app', 'factory'], 'scopes stay apart');
+// The work factor: the highest across cases, the lowest cost already reached, and Argon2's time cost.
+$lowest = $hash('LaravelHash', 'laravel/framework', "4\t0");
+expect($lowest['max_cost'] === 4 && str_starts_with($lowest['advice'], 'Observed bcrypt cost 4 in tests. That is already the lowest')
+    && !str_contains($lowest['advice'], 'BCRYPT_ROUNDS') && !str_contains($lowest['advice'], '~'), 'lowest bcrypt cost');
+$argon = $hash('Hasher', 'symfony/password-hasher', "0\t3");
+expect($argon['max_time_cost'] === 3 && !isset($argon['max_cost']) && !str_contains($argon['advice'], 'bcrypt cost')
+    && str_starts_with($argon['advice'], 'Observed Argon2 time_cost 3 in tests. Use the lowest hashing cost'), 'Argon2 time cost');
+$directCost = $hash('LaravelHash', '', "13\t0");
+expect(str_starts_with($directCost['advice'], 'Observed bcrypt cost 13 in tests (cost 4 is ~512x faster). password_hash() runs'),
+    'observed cost at a direct site');
+foreach (["3\t0", "32\t0", "x\t0", "4\t"] as $bad) {
+    try {
+        report(sample(['Bcrypt' => [1, 1000]], costs: $bad));
+        throw new LogicException("Invalid hashing cost accepted: $bad");
+    } catch (RuntimeException) {
+    }
 }
 $factories = "F\t2\t2\t3\t600\t500\t0\nC\tRootFactory\t2\t0\t600\t0\t500\nC\tChildFactory\t0\t2\t400\t400\t0\n";
 $cascade = fn(string $event) => findings(sample([$event => [4, 600]], RUNTIME_ROW . $factories))['factory_cascade'][0];
@@ -391,7 +445,7 @@ function boundaryCase(string $event, int $ns, int $nested = 0, string $framework
     $rows = "G\t$event\t1\t" . ($ns - $nested) . "\t$ns\tapp/Observers/UserObserver.php:30\tlaravel/framework\t$nested\n"
         . ($nested ? "G\tSleep\t1\t$nested\t$nested\n" : '') . ($framework ? "G\t$framework\t1\t100\t100\nG\tExecute\t1\t100\t100\n" : '');
     $self = 10_000_000 - $ns - ($framework ? 200 : 0);
-    return "T\t10000000\t0\t0\t0\t0\t0\t0\tTest.php\tSample\ttestRun\tapp/Jobs/Retry.php:9\t\nX\t0\t0\t0\t0\t0\t\t\t\t\n"
+    return "T\t10000000\t0\t0\t0\t0\t0\t0\tTest.php\tSample\ttestRun\tapp/Jobs/Retry.php:9\t\nX\t0\t0\t0\t0\t0\t\t\t0\t0\t\t\t0\t0\n"
         . RUNTIME_ROW . $rows . "G\tCase\t1\t$self\t10000000\n.\n";
 }
 $bus = report(boundaryCase('Bus', 9_000_000, 8_000_000));
@@ -425,7 +479,7 @@ expect(str_contains($line('hotspot bus'), '(0.001 s net of other findings)') && 
 echo "OK: finding order\n";
 
 // Recipes check what the run already shows before suggesting a change.
-$fixtureTrace = static fn(int $cases): string => "W\t2\n" . str_repeat($fixture(7_000_000, 'Isolated'), $cases) . "END\n";
+$fixtureTrace = static fn(int $cases): string => "W\t3\n" . str_repeat($fixture(7_000_000, 'Isolated'), $cases) . "END\n";
 $isolatedSpool = sys_get_temp_dir() . '/dawdle-isolated-' . getmypid();
 mkdir($isolatedSpool, 0700);
 try {
@@ -741,8 +795,8 @@ $workerSpool = sys_get_temp_dir() . '/dawdle-workers-' . getmypid();
 mkdir($workerSpool, 0700);
 try {
     $one = sample(['Sleep' => [1, 5_000_000]], site: 'tests/Wait.php:3');
-    file_put_contents("$workerSpool/1-0.trace", "W\t2\n" . $one . "END\n");
-    file_put_contents("$workerSpool/2-0.trace", "W\t2\n" . $one . "END\n");
+    file_put_contents("$workerSpool/1-0.trace", "W\t3\n" . $one . "END\n");
+    file_put_contents("$workerSpool/2-0.trace", "W\t3\n" . $one . "END\n");
     $merged = Dawdle\readSpool($workerSpool, 0.0, serial: false);
     $s = found($merged, 'sleep')[0];
     expect($merged['totals']['tests'] === 2 && $s['cases'] === 2 && $s['files'] === 1 && $s['exposed_ns'] === 10_000_000,
@@ -802,7 +856,7 @@ $sql = $advice(['AppRefresh' => [1, 7_000_000], 'Execute' => [1, 1_000_000]]);
 expect(str_contains($sql, 'Rows that only read') && !str_contains($sql, 'Validator') && !str_contains($sql, 'endpoint'), 'dataset advice with SQL only');
 // Outbound HTTP, a child process or a driver Dawdle does not see are body work too.
 expect(str_contains($advice(['AppRefresh' => [1, 7_000_000]]), 'The rows run no SQL or request'), 'a quiet body');
-$outboundRow = "T\t10000000\t0\t0\t0\t0\t0\t0\tTest.php\tSample\ttestRules\t\t\nX\t0\t0\t0\t0\t0\t\t\t\t\n" . RUNTIME_ROW
+$outboundRow = "T\t10000000\t0\t0\t0\t0\t0\t0\tTest.php\tSample\ttestRules\t\t\nX\t0\t0\t0\t0\t0\t\t\t0\t0\t\t\t0\t0\n" . RUNTIME_ROW
     . "G\tAppRefresh\t1\t7000000\t7000000\nG\tOutboundHttp\t1\t1000000\t1000000\tTest.php:4\t\t0\t0\t0\t0\nG\tCase\t1\t2000000\t10000000\n.\n";
 $outbound = found(report(str_repeat($outboundRow, 10)), 'dataset_churn')[0];
 expect($outbound['body_other_cases'] === 10 && !str_contains($outbound['advice'], 'The rows run no SQL or request'), 'a body with outbound HTTP is not quiet');
@@ -826,7 +880,7 @@ $dataSpool = sys_get_temp_dir() . '/dawdle-dataset-' . getmypid();
 mkdir($dataSpool, 0700);
 try {
     foreach ([1, 2] as $worker) {
-        file_put_contents("$dataSpool/$worker-0.trace", "W\t2\n" . $rows(6) . "END\n");
+        file_put_contents("$dataSpool/$worker-0.trace", "W\t3\n" . $rows(6) . "END\n");
     }
     $split = Dawdle\readSpool($dataSpool, 0.0, serial: false);
     $joined = found($split, 'dataset_churn')[0];
@@ -885,31 +939,31 @@ $processSpool = sys_get_temp_dir() . '/dawdle-processes-' . getmypid();
 mkdir($processSpool, 0700);
 try {
     foreach ([1, 2, 3] as $worker) {
-        file_put_contents("$processSpool/$worker-0.trace", "W\t2\n" . sample(['Autoload' => [500, 8_000_000]]) . "END\n");
+        file_put_contents("$processSpool/$worker-0.trace", "W\t3\n" . sample(['Autoload' => [500, 8_000_000]]) . "END\n");
     }
     $isolated = found(Dawdle\readSpool($processSpool, 0.0, serial: false), 'hotspot');
     expect($isolated[0]['layer'] === 'autoload' && str_contains($isolated[0]['advice'], 'only one or two cases on average'), 'one process per case');
     // Each worker builds its cold container once: that is no invalidation.
     array_map('unlink', glob("$processSpool/*") ?: []);
     foreach ([1, 2] as $worker) {
-        file_put_contents("$processSpool/$worker-0.trace", "W\t2\n" . sample(['InitContainer' => [5, 5_000_000],
+        file_put_contents("$processSpool/$worker-0.trace", "W\t3\n" . sample(['InitContainer' => [5, 5_000_000],
             'BuildContainer' => [1, 2_000_000]]) . sample(['InitContainer' => [5, 5_000_000]]) . "END\n");
     }
     $cold = found(Dawdle\readSpool($processSpool, 0.0, serial: false), 'kernel_reboot_churn')[0];
     expect($cold['container_builds'] === 2 && str_contains($cold['advice'], 'disableReboot()'), 'cold builds across workers');
     // Eight workers, one of them running the only case: its six builds are no cold cache in eight processes.
     array_map('unlink', glob("$processSpool/*") ?: []);
-    file_put_contents("$processSpool/1-0.trace", "W\t2\n" . sample(['InitContainer' => [5, 5_000_000], 'BuildContainer' => [6, 2_000_000]]) . "END\n");
+    file_put_contents("$processSpool/1-0.trace", "W\t3\n" . sample(['InitContainer' => [5, 5_000_000], 'BuildContainer' => [6, 2_000_000]]) . "END\n");
     foreach (range(2, 8) as $worker) {
-        file_put_contents("$processSpool/$worker-0.trace", "W\t2\n" . sample() . "END\n");
+        file_put_contents("$processSpool/$worker-0.trace", "W\t3\n" . sample() . "END\n");
     }
     $lone = found(Dawdle\readSpool($processSpool, 0.0, serial: false), 'kernel_reboot_churn')[0];
     expect($lone['cases'] === 1 && str_contains($lone['advice'], 'built the kernel container 6 times') && !str_contains($lone['advice'], 'disableReboot'),
         'builds are compared with the processes that ran the cases');
     array_map('unlink', glob("$processSpool/*") ?: []);
-    file_put_contents("$processSpool/1-0.trace", "W\t2\n" . str_repeat(sample(['InitContainer' => [5, 5_000_000],
+    file_put_contents("$processSpool/1-0.trace", "W\t3\n" . str_repeat(sample(['InitContainer' => [5, 5_000_000],
         'BuildContainer' => [1, 2_000_000]]), 4) . "END\n");
-    file_put_contents("$processSpool/2-0.trace", "W\t2\n" . sample() . "END\n");
+    file_put_contents("$processSpool/2-0.trace", "W\t3\n" . sample() . "END\n");
     expect(!str_contains(found(Dawdle\readSpool($processSpool, 0.0, serial: false), 'kernel_reboot_churn')[0]['advice'], 'disableReboot'),
         'one worker rebuilding its container');
 } finally {

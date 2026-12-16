@@ -13,7 +13,26 @@ const LOCATION = ['layer', 'pattern', 'scope', 'site', 'packages', 'file', 'fact
 const FINDING_SUMS = ['calls', 'retry_sleep_ns', 'nested_sleep_ns', 'nested_scan_ns', 'nested_hash_ns', 'nested_reset_ns', 'stalled_ops', 'processes',
     'ddl_ops', 'truncate_ops', 'phase_ns', 'unused_db_cases', 'wall_ns', 'body_sql_ops', 'body_requests', 'body_other_cases',
     'database_reset_ns', 'container_builds', 'container_build_ns'];
-const FINDING_PEAKS = ['peak_select_count', 'max_sql_op_ns', 'max_sleep_ns', 'spawns_in_case'];
+const FINDING_PEAKS = ['peak_select_count', 'max_sql_op_ns', 'max_sleep_ns', 'spawns_in_case', 'max_cost', 'max_time_cost'];
+
+/** Packages of the framework password hashers: their cost is configured once for the suite, not where they are called. */
+const FRAMEWORK_HASHERS = ['laravel/framework', 'illuminate/hashing', 'symfony/password-hasher'];
+
+/**
+ * The part of a location that identifies a finding, and the rest, which its
+ * examples keep. Password hashing through a framework's hasher is one setting
+ * for the whole suite, so its call sites only tell the examples apart; a direct
+ * password_hash() call is fixed at its own site.
+ * @param array<string, mixed> $where
+ * @return array{array<string, mixed>, array<string, mixed>}
+ */
+function identity(string $kind, array $where): array
+{
+    if ($kind !== 'password_hashing' || !array_intersect(FRAMEWORK_HASHERS, $where['packages'] ?? [])) {
+        return [$where, []];
+    }
+    return [array_diff_key($where, ['site' => true, 'packages' => true]), array_intersect_key($where, ['site' => true])];
+}
 
 /** Example cases kept per finding. */
 const FINDING_EXAMPLES = 3;
@@ -61,19 +80,18 @@ final class Findings
      */
     public function observe(string $kind, array $where, string $framework, array $identity, array $evidence, int $cases = 1): void
     {
-        $where = array_filter($where, static fn($v): bool => $v !== '' && $v !== []);
+        [$where, $example] = identity($kind, array_filter($where, static fn($v): bool => $v !== '' && $v !== []));
         $group = &$this->group($kind, $where, $framework);
         $group['cases'] += $cases;
         $group['file_set'][$identity['file']] = true;
-        $this->add($group, $identity + $evidence, [$identity + $evidence]);
+        $this->add($group, $identity + $evidence, [$identity + $evidence + $example]);
     }
 
     /** Adds the findings of another trace, offsetting its case indices. */
     public function absorb(self $other, int $offset): void
     {
         foreach ($other->groups as $theirs) {
-            $where = array_intersect_key($theirs, array_flip(LOCATION));
-            $group = &$this->group($theirs['kind'], $where, $theirs['framework']);
+            $group = &$this->group($theirs['kind'], array_intersect_key($theirs, array_flip(LOCATION)), $theirs['framework']);
             $group['cases'] += $theirs['cases'];
             $group['file_set'] += $theirs['file_set'];
             $group['other_files'] += $theirs['other_files'];
@@ -88,11 +106,14 @@ final class Findings
     public function import(array $findings, int $offset): void
     {
         foreach ($findings as $f) {
-            $group = &$this->group($f['kind'], array_intersect_key($f, array_flip(LOCATION)), $f['framework']);
+            // A report before 0.7.0 located framework hashing at its call sites: its examples take the site.
+            [$where, $example] = identity($f['kind'], array_intersect_key($f, array_flip(LOCATION)));
+            $group = &$this->group($f['kind'], $where, $f['framework']);
             $group['cases'] += $f['cases'];
             // Without the file names, a file seen by two reports counts twice.
             $group['other_files'] += $f['files'];
-            $this->add($group, $f, self::shift($f['examples'], $offset));
+            $examples = array_values(array_map(static fn(array $e): array => $e + $example, $f['examples']));
+            $this->add($group, $f, self::shift($examples, $offset));
         }
     }
 
@@ -166,9 +187,10 @@ final class Findings
             $group['has_subprocesses'] = true;
         }
         $kept = $group['examples'];
+        // An example keeps its own file, and the location its finding does not name.
+        $shared = array_diff_key(array_intersect_key($group, array_flip(LOCATION)), ['file' => true]);
         foreach ($examples as $e) {
-            // An example keeps its own file, the rest of the location is the finding's.
-            $kept[] = array_diff_key($e, array_flip(array_diff(LOCATION, ['file'])));
+            $kept[] = array_diff_key($e, $shared);
         }
         $group['examples'] = ranked($kept, 'exposed_ns', FINDING_EXAMPLES);
     }

@@ -1,5 +1,12 @@
 # Changelog
 
+## [Unreleased]
+
+- `password_hashing` through a framework's hasher (`laravel/framework`, `illuminate/hashing` or `symfony/password-hasher` among its `packages`) is one finding per `scope` for the suite, without `site` or `packages`, instead of one per calling line: one test setting decides its cost, so its cases no longer scatter into many small findings that each rank low while together they hide the `hasher` hotspot. Each example keeps its own `site`. A direct `password_hash()` call keeps its `site` and `packages`. `dawdle merge` folds the per-site findings of reports before 0.7.0 into the scope's finding, giving their examples the site, and `dawdle diff` adds them up to compare with a newer report.
+- `password_hashing` reports the work factor the tests used: `max_cost`, the highest bcrypt `cost` (from `$options`, or this PHP's default when none is given: 10 before PHP 8.4, 12 from 8.4), and `max_time_cost`, the highest Argon2 `time_cost` when given. Only these option values are read, never the password or a salt. The advice starts with it, such as `Observed bcrypt cost 12 in tests (cost 4 is ~256x faster).`, and with cost 4 already in place points to how many passwords the tests hash. Both are maxima in `dawdle merge`; shards before 0.7.0 have neither.
+- New `--children` option: `dawdle --children composer test`, or any script or tool that starts PHPUnit or Pest processes in turn or at once, profiles every test process below the command into one report, as workers. The command runs as given, and its exit status is Dawdle's.
+- The private trace framing moves to version 3: rebuild any manually supplied `DAWDLE_SO`.
+
 ## [0.6.1] - 2026-12-16
 
 - `dataset_churn` counts in `body_other_cases` only rows with outbound HTTP (the `outbound_http` layer), no longer rows that only sent requests to the application, which already count in `body_requests`.

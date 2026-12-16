@@ -46,7 +46,7 @@ try {
 
     // One valid case taking 20 ms, split in Sleep (15 ms) and Case (5 ms).
     $case = "T\t20000000\t0\t0\t0\t0\t0\t0\tTest.php\tTest\ttestSlow\tTest.php:7\t\n"
-        . "X\t0\t0\t0\t0\t0\t\t\t\t\n" . RUNTIME_ROW . "G\tCase\t1\t5000000\t20000000\nG\tSleep\t1\t15000000\t15000000\n.\n";
+        . "X\t0\t0\t0\t0\t0\t\t\t0\t0\t\t\t0\t0\n" . RUNTIME_ROW . "G\tCase\t1\t5000000\t20000000\nG\tSleep\t1\t15000000\t15000000\n.\n";
     $ok = fn(string $body) => file_put_contents($f, $body . "END\n");
 
     $ok($case);
@@ -138,7 +138,7 @@ try {
     $many = '';
     for ($i = 1; $i <= 45; $i++) {
         $s = 10000000 + $i;
-        $many .= "T\t$s\t0\t0\t0\t0\t0\t0\tT$i.php\tT\tm\tT$i.php:3\t\nX\t0\t0\t0\t0\t0\t\t\t\t\n" . RUNTIME_ROW . "G\tCase\t1\t0\t$s\nG\tSleep\t1\t$s\t$s\n.\n";
+        $many .= "T\t$s\t0\t0\t0\t0\t0\t0\tT$i.php\tT\tm\tT$i.php:3\t\nX\t0\t0\t0\t0\t0\t\t\t0\t0\t\t\t0\t0\n" . RUNTIME_ROW . "G\tCase\t1\t0\t$s\nG\tSleep\t1\t$s\t$s\n.\n";
     }
     $ok($many);
     $r = analyze($f);
@@ -164,7 +164,7 @@ try {
 $spool = sys_get_temp_dir() . '/dawdle-spool-' . getmypid();
 mkdir($spool, 0700);
 try {
-    file_put_contents("$spool/1-0.trace", "W\t2\n" . $case . "END\n");
+    file_put_contents("$spool/1-0.trace", "W\t3\n" . $case . "END\n");
     file_put_contents("$spool/2-0.trace", '');
     $r = Dawdle\readSpool($spool, 10.0, serial: false);
     check($r['partial'] === true && $r['incomplete_processes'] === 1 && $r['totals']['tests'] === 1, 'empty trace is an incomplete process');

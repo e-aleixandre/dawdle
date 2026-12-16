@@ -129,7 +129,7 @@ void trace_open(void)
         return;
     }
     trace_tag('W');
-    trace_number(2); /* Private framing version. */
+    trace_number(3); /* Private framing version. */
     trace_end_line();
     trace_flush();
     if (trace_fd < 0) {

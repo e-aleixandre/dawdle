@@ -28,12 +28,12 @@ To aggregate CI shards into another `dawdle/2` report, use [`dawdle merge`](merg
   "excluded": [],
   "findings": [
     {
-      "kind": "password_hashing", "scope": "factory", "site": "database/factories/UserFactory.php:31",
-      "packages": ["laravel/framework"],
-      "exposed_ns": 2300000000, "cases": 118, "files": 14,
+      "kind": "password_hashing", "scope": "factory",
+      "exposed_ns": 2300000000, "cases": 118, "files": 14, "max_cost": 12,
       "framework": "laravel",
-      "advice": "Use the lowest hashing cost in tests: ...",
-      "examples": [{ "file": "tests/FooTest.php", "method": "testFoo", "case_index": 1, "exposed_ns": 21000000 }]
+      "advice": "Observed bcrypt cost 12 in tests (cost 4 is ~256x faster). Use the lowest hashing cost in tests: ...",
+      "examples": [{ "file": "tests/FooTest.php", "method": "testFoo", "case_index": 1, "exposed_ns": 21000000,
+        "max_cost": 12, "site": "database/factories/UserFactory.php:31" }]
     }
   ],
   "slowest": [{ "file": "tests/FooTest.php", "method": "testFoo", "case_index": 1, "wall_ns": 900000000 }],
@@ -119,6 +119,20 @@ the ordinary PHP ini scan list and appends a private directory via
 inherit that environment and wait for its own workers. No global ini changes
 are needed.
 
+**`--children`.** For a command that is not a PHP runner but starts them, such
+as `composer test`, a shell script or a tool that runs several suites one after
+another or at once, put `--children` before it: `dawdle --children composer test`.
+The command runs as given (a name is looked up in `PATH`, a path must be an
+executable file), with the same private ini scan directory and spool as
+workers, and every PHPUnit or Pest process below it adds its cases to one
+`dawdle/2` report. `workers` counts the test processes that ran cases;
+`runner_exit` and Dawdle's exit status are the command's own. Every PHP the
+command starts loads the module, including Composer or a PHP orchestrator,
+but only processes that run cases write a trace. The test processes must run
+the PHP that runs Dawdle (`--php`) and keep `PHP_INI_SCAN_DIR`: a runner
+started with `php -n` or another PHP binary is not observed, and if none is,
+there is no report. The rules below apply as for any worker.
+
 - `workers` is the number of traces with observed cases, **not** the requested
   concurrency. A coordinator or helper that never runs a case creates no trace,
   and an isolation parent removes the one its first handed-off case opened, so
@@ -203,7 +217,7 @@ and drops the waiting parent.
 
 `findings` answers "what should I look at first?". Dawdle groups what it saw in every case into causes, adds them up over the **whole suite** and ranks them.
 
-A finding has one `kind` and a location. Cases that share both are one finding, however many cases or files they come from: 118 cases that hash a password at the same factory line are one `password_hashing` finding, not 118 entries.
+A finding has one `kind` and a location. Cases that share both are one finding, however many cases or files they come from: 118 cases that hash a password at the same factory line are one `password_hashing` finding, not 118 entries. Password hashing through the framework's hasher is located by `scope` alone, whatever line called it (see [Kinds](#kinds)), since one test setting decides its cost.
 
 ```json
 { "kind": "sleep", "pattern": "http_retry", "site": "app/Services/Mailer.php:42",
@@ -216,11 +230,11 @@ A finding has one `kind` and a location. Cases that share both are one finding, 
 - **Identity:** `kind` plus the location fields present: `layer`, `pattern`, `scope`, `site`, `packages`, `file`, `factory` and `collectors`. [`diff`](diff.md) and [`merge`](merge.md) match findings by exactly these.
 - **`exposed_ns`:** the time at stake, **summed over every case that contributed**, with no per-case threshold. Fifty cases that each lose 5 ms are a 250 ms finding. Each kind defines what it counts (see [the table](#kinds)).
 - **`cases`, `files`:** how many cases and distinct files contributed. Use them to tell one slow test from a cause spread across the suite. Hotspots on a whole layer have `files` but no `cases`.
-- **`examples`:** up to three contributing cases, by exposure, descending. Each has `file`, `method`, `case_index` (1-based, in trace order including exclusions), its own `exposed_ns` and the kind's extra evidence for that case. Dataset values are never recorded.
+- **`examples`:** up to three contributing cases, by exposure, descending. Each has `file`, `method`, `case_index` (1-based, in trace order including exclusions), its own `exposed_ns` and the kind's extra evidence for that case, and its `site` when the finding has none of its own (`password_hashing` through a framework's hasher). Dataset values are never recorded.
 - **`framework`:** `laravel`, `symfony`, `doctrine`, `foundry` or `generic`: the one the finding's own cases use, not just the one the suite has. It picks the wording of `advice`.
 - **`advice`:** a next step, concrete for that framework. See [Advice](#advice).
 - Findings are ranked by the time each adds to the others, then by `cases`. For most findings that is `exposed_ns`. A layer [hotspot](#hotspot) weighs only the part of its layer that the other findings do not explain, so it ranks among the located findings instead of burying them or being buried. A finding with `nested_sleep_ns` weighs `exposed_ns` minus that sleep, which the `sleep` finding already reports, so a job or a setup that mostly sleeps ranks after the sleep. Likewise, a `factory_cascade` weighs without its `nested_scan_ns`, the Doctrine flush scans inside its builds, which `growing_managed_set`, `heavy_identity_map` or the `managed` and `scan_other` layers report, and a `shared_lifecycle` hook without its `nested_hash_ns` and `nested_reset_ns`, which `password_hashing` and `destructive_db_reset` report. `exposed_ns` itself is never reduced. Findings overlap: **never add them up as savings**.
-- Counters that add up across cases are also on the finding itself: `calls`, `retry_sleep_ns`, `nested_sleep_ns`, `nested_scan_ns`, `nested_hash_ns`, `nested_reset_ns`, `stalled_ops` and `processes` are sums; `peak_select_count`, `max_sql_op_ns`, `max_sleep_ns` and `spawns_in_case` are maxima; `has_subprocesses` is true if any case had one. All other per-case evidence (such as `scans` or `ddl_ops`) is in `examples`.
+- Counters that add up across cases are also on the finding itself: `calls`, `retry_sleep_ns`, `nested_sleep_ns`, `nested_scan_ns`, `nested_hash_ns`, `nested_reset_ns`, `stalled_ops` and `processes` are sums; `peak_select_count`, `max_sql_op_ns`, `max_sleep_ns`, `spawns_in_case`, `max_cost` and `max_time_cost` are maxima; `has_subprocesses` is true if any case had one. All other per-case evidence (such as `scans` or `ddl_ops`) is in `examples`.
 
 ### `--min-ms`
 
@@ -250,7 +264,7 @@ Layer time is already in [Level 1](#two-levels). A finding exists only for a dia
 | `lazy_loading` | `site`, `packages` | inclusive time resolving Eloquent relations and initializing Doctrine collections or proxies | `calls` |
 | `factory_cascade` | `factory` (root class) | inclusive time of roots with children, when a case has 2+ nested calls | `nested_scan_ns` (Doctrine flush scans inside those roots); example: `top_level`, `nested`, `calls`, `max_depth`, `by_class` (with `nested_ns`, the time a class was built for another factory) |
 | `factory_cascade` (`scope` `child`) | `scope`, `factory` (child class) | time the case's heaviest shared child was built for other factories, when cases of 2+ files build it | example: `nested` |
-| `password_hashing` | `scope` (`app` or `factory`), `site`, `packages` | hasher layer; `factory` is native `password_hash` inside factory frames | |
+| `password_hashing` | `scope` (`app` or `factory`); `site` and `packages` only for a direct `password_hash()` call | hasher layer; `factory` is native `password_hash` inside factory frames | `max_cost`, `max_time_cost` (see below); example: `site`, `max_cost`, `max_time_cost` |
 | `destructive_db_reset` | `scope` (`body` or `setup`), `site`, `packages` | PDO or `mysqli` time of manual DDL and truncation attempts | `has_subprocesses`, `ddl_ops`, `truncate_ops`; example: `ddl_ops`, `truncate_ops` |
 | `growing_managed_set` | `file` | scan time of a steadily growing set: the entities visited (`managed`) and the scan's own loop and inserts (`scan_other`) | example: `scans`, `visits` |
 | `heavy_identity_map` | `file` | scan time in the costliest run of heavy revisits | example: `scans`, `peak_visits`, `revisit_pct` |
@@ -270,6 +284,7 @@ Notes by kind:
 - `repeated_reads` with `scope` `request` or `body` is a possible application N+1 (see [ORM and factories](#orm-and-factories)); `factory` is a repeated read inside factories and does not prove N+1.
 - `factory_cascade` with `scope` `child` names a dependency that factories create again although the case already has one: in each case with a nested build, the class built for other factories with the most time among those the case builds at least twice, directly or for other factories (`top_level + nested >= 2`), once cases of at least two files build it. So `User::factory()->create()` followed by `Post::factory()->create()`, whose definition builds another `User`, counts, while a lone `Post::factory()->create()` does not. It explains no layer time on its own: in a case with two or more nested builds its time is also part of its root's cascade, and a child of one file stays in that root's finding. With a single nested build there is no root finding, so the `factory` or `foundry` layer can still show as a hotspot beside it.
 - `shared_lifecycle` locates setup and cleanup that many test files inherit: see [Suite patterns](#suite-patterns).
+- `password_hashing` through a framework's hasher, a call whose `packages` include `laravel/framework`, `illuminate/hashing` or `symfony/password-hasher`, is one finding per `scope` for the suite, without `site` or `packages`: its cost is one test setting, so splitting it by call site would only scatter it. Each example keeps its own `site`. A direct `password_hash()` call, which no hasher package leads to, keeps its `site` and `packages`, since the fix is at that line. `max_cost` is the highest bcrypt `cost` the case's `password_hash()` calls used (algorithm `PASSWORD_BCRYPT` or `PASSWORD_DEFAULT`, both `"2y"`): the `cost` in `$options` when it is an integer PHP accepts (4 to 31), or, when `$options` has no `cost`, the default of the PHP that ran the tests (10 before PHP 8.4, 12 from 8.4). `max_time_cost` is the highest Argon2 `time_cost` (`PASSWORD_ARGON2I`, `PASSWORD_ARGON2ID`), only when `$options` gives it as an integer: its default is not reported. Neither is reported for any other value or algorithm. Only these two option values are read: never the password, a salt or any other option. Each is left out when no call showed one; reports before 0.7.0 have neither. The advice starts with the observed value: bcrypt's time doubles with each step of cost, so `Observed bcrypt cost 12 in tests (cost 4 is ~256x faster).`; with cost 4 everywhere and no Argon2, the setting is already the lowest and the advice points to how many passwords the tests hash instead.
 - `dataset_churn` locates a parametrized test (PHPUnit `#[DataProvider]` or `@dataProvider`, Pest `->with()`) whose rows spend their time on work every row repeats. The trace names a case by file and method, without its data set, so the rows of one method are grouped (a Pest test is one generated method, `__pest_evaluable_it_...`, so its `->repeat()` runs also count as rows; the method `?` is never grouped). It needs **10 or more rows** whose wrapper layers add up to **at least 60%** of their wall time and to **at least 2 ms per row**, so rows of fast unit tests, with under 2 ms of boot, reset, setUp and tearDown each, are left out, and then reaches `--min-ms` like other findings. Layers are exclusive, so a row's own SQL, sleeps and hashing are never in the wrapper time: `exposed_ns` is exactly that wrapper time, `wall_ns` the rows' total, `body_sql_ops` the statements outside setUp, `body_requests` the requests the rows ran and `body_other_cases` the rows with outbound HTTP (the `outbound_http` layer; requests to the application count in `body_requests`), a child process or a database driver Dawdle does not see. Rows that workers ran apart add up. [Merging](merge.md) adds findings up, so a shard keeps the finding only if it has 10 rows itself. Its advice tells a test whose rows run no SQL, request or other I/O that they may not need the framework's base class, and a test whose rows send requests to check input rules against `Validator::make()` (Laravel) or `ValidatorInterface` (Symfony) and keep one functional test of the endpoint; rows with SQL and no request are asked to assert read-only rows together. When the database reset is at least half the wrapper time and takes 10 ms or more per row, the advice first asks to compare with the database on tmpfs or with CI times: such resets often wait for the server's `fsync`. It explains no layer: the boot and reset findings and the layer hotspots keep reporting the same time, from another side.
 - `memory_retention` qualifies by **bytes**, then is reported like other findings once its GC time across the suite reaches `--min-ms`; it ranks by that time.
 
@@ -284,7 +299,7 @@ A located hotspot counts as an explanation for its layer, so a heavy `redis` sit
 
 ### Advice
 
-`advice` is chosen by the framework **the finding's cases actually use**, from the hooks that fired in those cases, not from the project's `composer.json`. A suite with Laravel and Symfony code gets Laravel advice for the finding whose cases ran Laravel. If no framework is recognized, the advice is generic. A `password_hashing` site whose packages do not include the framework's hasher (`laravel/framework`, `symfony/password-hasher`) calls `password_hash()` directly, out of reach of the framework's test settings: its advice is to make the cost configurable at the site and use the lowest one in tests.
+`advice` is chosen by the framework **the finding's cases actually use**, from the hooks that fired in those cases, not from the project's `composer.json`. A suite with Laravel and Symfony code gets Laravel advice for the finding whose cases ran Laravel. If no framework is recognized, the advice is generic. A `password_hashing` site whose packages do not include the framework's hasher (`laravel/framework`, `illuminate/hashing`, `symfony/password-hasher`) calls `password_hash()` directly, out of reach of the framework's test settings: its advice is to make the cost configurable at the site and use the lowest one in tests.
 
 | Finding | Laravel | Symfony / Doctrine / Foundry | Generic |
 | --- | --- | --- | --- |
@@ -608,7 +623,7 @@ The CLI prints, in this order:
 
 1. The valid case count, time inside cases, total runner time and exit status; the database drivers when any was observed; warnings about exclusions (by reason when not all are listed), clipping, partial runs or database activity without PDO or `mysqli` statements.
 2. Up to five layers by time, then material work outside cases (see [Outside cases](#outside-cases)) and the three slowest tests. This is Level 1.
-3. `Investigate`: the first six findings in rank order, located findings and layer hotspots alike. Each line has the kind, its weight in seconds and as a share of case time, and its spread (`N cases in M files`), followed by `(X s net of other findings)` when the time it ranks by, without the sleep, flush scans, hashing or resets inside it or the part of a layer that findings already explain, is at most 80% of its exposure. Below it: the place (`at site in package`, the factory, the file, or the top file of a layer hotspot, always with an example `file::method (#case)`), then the advice.
+3. `Investigate`: the first six findings in rank order, located findings and layer hotspots alike. Each line has the kind, its weight in seconds and as a share of case time, and its spread (`N cases in M files`), followed by `(X s net of other findings)` when the time it ranks by, without the sleep, flush scans, hashing or resets inside it or the part of a layer that findings already explain, is at most 80% of its exposure. Below it: the place (`at site in package`, the factory, the file, or the top file of a layer hotspot, always with an example `file::method (#case)`, and the example's own site when the finding has none), then the advice.
 4. The heaviest `repeated_reads` with ten or more identical SELECTs, if it is not already among the six, because those matter even when they are fast (it is listed last). Further findings are counted (`+N more finding(s) in the JSON report`), not listed.
 
 With no finding it prints `No finding above N ms across the suite.` The share is of case time; findings overlap, so shares can add up to more than 100%.

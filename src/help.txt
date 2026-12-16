@@ -4,6 +4,7 @@ Dawdle — Find what's dawdling in your test suite
   dawdle [options] vendor/bin/pest [runner arguments...]
   dawdle [options] vendor/bin/paratest [runner arguments...]
   dawdle [options] php artisan test [runner arguments...]
+  dawdle [options] --children COMMAND [arguments...]
   dawdle merge [options] shard1.json shard2.json [...]
   dawdle diff [options] base.json head.json
 
@@ -11,6 +12,8 @@ Dawdle — Find what's dawdling in your test suite
   --out PATH            Also save a new JSON file; never overwrite
   --min-ms NUMBER       Minimum suite-wide exposure per finding in ms (default 10)
   --php PATH            PHP binary for Dawdle and the runner (default: $PHP_BINARY, then php)
+  --children            Run any command (composer test, a script) and profile
+                        the PHPUnit and Pest processes it starts as workers
   --build               Build or validate the native module, then exit
   --version             Print the version
   --help                Show this help
@@ -18,6 +21,7 @@ Dawdle — Find what's dawdling in your test suite
 Put Dawdle options before the PHP runner. --help and --version are global.
 JSON mode sends runner output to stderr. For workers use ParaTest, Pest or
 Artisan --parallel, or PHPUnit --process-isolation (also detected in its XML).
+With --children, test processes must use the same PHP and keep PHP_INI_SCAN_DIR.
 Case times are summed across workers; runner time is the elapsed time of the
 outer command. Without valid cases, or if a test process stops early, Dawdle exits non-zero.
 

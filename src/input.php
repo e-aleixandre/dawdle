@@ -70,7 +70,7 @@ function validateFindings(stdClass $doc, string $error): void
             || !counter($f->exposed_ns ?? null) || !$f->exposed_ns || !counter($f->files ?? null)
             || (isset($f->top_files) ? !is_array($f->top_files) : !counter($f->cases ?? null) || !($f->examples ?? null))
             || array_diff(FINDING_FIELDS[$f->kind] ?? [], array_keys((array) $f))
-            || (isset($f->peak_select_count) && !counter($f->peak_select_count))) {
+            || array_filter(['peak_select_count', 'max_cost', 'max_time_cost'], static fn(string $k): bool => isset($f->$k) && !counter($f->$k))) {
             throw new RuntimeException("$error findings with kind, weight and examples.");
         }
         foreach (array_intersect_key((array) $f, array_flip(LOCATION)) as $key => $value) {

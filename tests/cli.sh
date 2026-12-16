@@ -125,6 +125,38 @@ expect 0 "$cli" --format=json vendor/bin/phpunit --process-isolation --no-config
 php -n -r '$j=json_decode(file_get_contents($argv[1])); exit($j->workers === 1 && $j->totals->tests === 1 ? 0 : 1);' "$out/stdout"
 echo 'OK: concurrent workers, helper, signal death, cleanup, diff and PHPUnit 9 isolation'
 
+# --children: any command that starts independent PHPUnit runs, here a shell script running two in turn, makes one
+# report of every process that ran cases. The command's own exit status is the runner's, and the spool is removed.
+suites=../../fixtures/suites.sh
+children() {
+    php -n -r '
+        $j = json_decode(file_get_contents($argv[1]), true, flags: JSON_THROW_ON_ERROR);
+        $t = $j["totals"];
+        $files = array_map("basename", array_keys($j["files"]));
+        sort($files);
+        exit($j["workers"] === (int) $argv[2] && $j["runner_exit"] === (int) $argv[3] && !$j["partial"] && $t["tests"] === (int) $argv[4]
+            && !$t["invalid_tests"] && array_sum($t["layers_ns"]) === $t["wall_ns"] && $files === array_slice($argv, 5) ? 0 : 1);
+    ' "$out/stdout" "$@"
+}
+expect 0 env TMPDIR="$spool" "$cli" --format=json --children sh "$suites" "$fixture" ../../fixtures/SuiteTest.php
+children 2 0 3 ExitTest.php SuiteTest.php
+test -z "$(ls -A "$spool")"
+expect 7 env TMPDIR="$spool" SUITES_EXIT=7 "$cli" --format=json --children "$suites" ../../fixtures/SuiteTest.php ../../fixtures/SuiteTest.php
+children 2 7 4 SuiteTest.php
+test -z "$(ls -A "$spool")"
+# A PHP orchestrator loads the module too, but only the processes that run cases write a trace.
+expect 0 "$cli" --format=json --children php -r 'passthru("vendor/bin/phpunit --no-configuration " . escapeshellarg($argv[1]), $rc); exit($rc);' \
+    ../../fixtures/SuiteTest.php
+children 1 0 2 SuiteTest.php
+expect 2 "$cli" --children
+grep -q 'Expected a command after --children' "$out/stderr"
+expect 2 "$cli" --children no-such-command
+grep -q 'Missing no-such-command' "$out/stderr"
+expect 2 "$cli" --children "$fixture"
+expect 2 "$cli" --children sh -c 'exit 0'
+grep -q 'No test cases observed.*With --children' "$out/stderr"
+echo 'OK: --children profiles the PHPUnit runs of any command'
+
 # PHP selection: --php wins over PHP_BINARY, controller and runner share it.
 real=$(php -r 'echo PHP_BINARY;')
 mkdir "$out/phpbin"

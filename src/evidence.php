@@ -71,9 +71,12 @@ function caseFindings(Findings $findings, array $identity, array $m, array $grou
         }
     }
     $hasher = stack('hasher', $events);
-    $emit('password_hashing', ['scope' => 'app'] + $context['hashSite'], $hasher,
-        ['exposed_ns' => $layers['hasher'] - $m['factory_hash_ns']]);
-    $emit('password_hashing', ['scope' => 'factory'] + $context['factoryHashSite'], $hasher, ['exposed_ns' => $m['factory_hash_ns']]);
+    $hashing = ['app' => [$context['hashSite'], $layers['hasher'] - $m['factory_hash_ns']],
+        'factory' => [$context['factoryHashSite'], $m['factory_hash_ns']]];
+    foreach ($hashing as $scope => [$lead, $ns]) {
+        [$where, $costs] = located($lead);
+        $emit('password_hashing', ['scope' => $scope] + $where, $hasher, ['exposed_ns' => $ns] + $costs);
+    }
     if ($m['gc_calls']) {
         $calls = $m['gc_calls'];
         $collected = $m['gc_collected'];

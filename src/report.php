@@ -184,6 +184,21 @@ function location(string $where, string $packages): array
 }
 
 /**
+ * Password hashing in one scope: its site, then bcrypt's highest cost and
+ * Argon2's highest time_cost, each 0 when no call showed one.
+ * @param list<string> $row
+ * @return array<string, mixed>
+ */
+function hashingScope(array $row, int $at): array
+{
+    [$cost, $timeCost] = ints(array_slice($row, $at + 2, 2));
+    if ($cost && ($cost < 4 || $cost > 31)) {
+        throw new \RuntimeException('Invalid bcrypt cost');
+    }
+    return location($row[$at], $row[$at + 1]) + array_filter(['max_cost' => $cost, 'max_time_cost' => $timeCost]);
+}
+
+/**
  * @param list<string> $fields
  * @return list<int> non-negative integers parsed from trace fields
  */
@@ -606,9 +621,9 @@ function readTrace($fp, ?bool &$complete = null, bool $allowEmpty = false, ?Fixt
                     }
                     break;
                 case 'X':
-                    if ($case !== null && $context === null && $n === 9 && in_array($row[0], ['0', '1'], true)) {
+                    if ($case !== null && $context === null && $n === 13 && in_array($row[0], ['0', '1'], true)) {
                         [$pest, $factoryOps, $factoryPeak, $selectPeak, $factoryPdo] = ints(array_slice($row, 0, 5));
-                        [$hashSite, $factoryHashSite] = [location($row[5], $row[6]), location($row[7], $row[8])];
+                        [$hashSite, $factoryHashSite] = [hashingScope($row, 5), hashingScope($row, 9)];
                         $context = compact('pest', 'factoryOps', 'factoryPeak', 'selectPeak', 'factoryPdo', 'hashSite', 'factoryHashSite');
                         continue 2;
                     }
@@ -974,5 +989,6 @@ function findingPlace(array $f): string
         default => '',
     };
     $x = $f['examples'][0];
-    return ($place !== '' ? "$place; " : '') . "e.g. {$x['file']}::{$x['method']} (#{$x['case_index']})";
+    return ($place !== '' ? "$place; " : '') . "e.g. {$x['file']}::{$x['method']} (#{$x['case_index']})"
+        . (isset($x['site']) ? " at {$x['site']}" : '');
 }

@@ -342,7 +342,10 @@ $checks = [
         $r = validate($name, $raw, 5);
         checkBoundary($r, 'crypto_kdf', 'CryptoKdf', ['testKeyGenerationAndDerivation' => 3], $name);
         checkBoundary($r, 'filesystem_scan', 'FilesystemScan', ['testScans' => 3, 'testFinder' => 1], $name);
-        ensure(array_keys(examples(found($r, 'password_hashing'))) === ['testPasswordHashIsSeparate'], 'KDF leaked into hashing');
+        $hash = found($r, 'password_hashing');
+        ensure(array_keys(examples($hash)) === ['testPasswordHashIsSeparate'], 'KDF leaked into hashing');
+        // A direct call is fixed at its own line.
+        ensure(siteOf($hash[0], $name) && $hash[0]['max_cost'] === 4, "$name: direct hashing site and cost");
     },
 
     'TransportTest' => static function (string $raw, string $name): void {
@@ -667,8 +670,11 @@ $checks = [
         positive($t, ['ProphecyCreate', 'ProphecyExpect', 'ProphecyVerify', 'Hasher', 'PasswordVerify'], $name);
         ensure($t['sql_ops'] === 0 && $t['pest_tests'] === 0, "$name: unexpected SQL or Pest cases");
         $hash = found($r, 'password_hashing');
-        ensure(count($hash) === 1 && $hash[0]['framework'] === 'symfony' && $hash[0]['packages'] === ['symfony/password-hasher']
-            && str_contains($hash[0]['advice'], 'security.yaml') && !str_contains($hash[0]['advice'], 'BCRYPT'), "$name: Symfony hasher recipe");
+        // Through the framework's hasher: one finding for the scope, the call site on its example, and the cost it used.
+        ensure(count($hash) === 1 && $hash[0]['framework'] === 'symfony' && !isset($hash[0]['site']) && !isset($hash[0]['packages'])
+            && siteOf($hash[0]['examples'][0], $name) && $hash[0]['max_cost'] === 4 && !isset($hash[0]['max_time_cost'])
+            && str_starts_with($hash[0]['advice'], 'Observed bcrypt cost 4 in tests. That is already the lowest')
+            && !str_contains($hash[0]['advice'], 'BCRYPT'), "$name: Symfony hasher recipe");
     },
 
     // Positive: repeated factory reads in the first case. Negative: write-only second case reports none.
@@ -687,10 +693,19 @@ $checks = [
             && $reads[0]['peak_select_count'] === 6 && $t['factory_peak_select_count'] === 6,
             "$name: repeated factory reads must be reported for the reading case only",
         );
-        $factoryHash = found($r, 'password_hashing')[0];
-        ensure($factoryHash['scope'] === 'factory' && $factoryHash['cases'] === 2 && siteOf($factoryHash, $name)
+        $hashing = array_column(found($r, 'password_hashing'), null, 'scope');
+        $factoryHash = $hashing['factory'];
+        // Factory bcrypt at rounds 4 and an Argon2id state at time 2: both work factors, and the recipe for the Argon settings.
+        ensure($factoryHash['cases'] === 2 && !isset($factoryHash['site']) && siteOf($factoryHash['examples'][0], $name)
+            && $factoryHash['max_cost'] === 4 && $factoryHash['max_time_cost'] === 2
+            && str_starts_with($factoryHash['advice'], 'Observed bcrypt cost 4 in tests. Observed Argon2 time_cost 2 in tests.')
             && str_contains($factoryHash['advice'], 'BCRYPT_ROUNDS') && str_contains($factoryHash['advice'], 'static::$password'),
             "$name: factory hashing recipe");
+        // Hash::make() in one case, only Hash::check() in the other: one finding, and the call site on the example that hashed.
+        $hashed = array_column(examples([$hashing['app']]), 'site', 'method');
+        ensure($hashing['app']['cases'] === 2 && $hashing['app']['max_cost'] === 4 && !isset($hashing['app']['max_time_cost'])
+            && array_keys($hashed) === ['testRepeatedWritesOnly'] && siteOf(['site' => $hashed['testRepeatedWritesOnly']], $name),
+            "$name: application hashing cost");
     },
 
     'MigrationsTest' => static function (string $raw, string $name): void {
@@ -898,10 +913,13 @@ $checks = [
     },
     // Real Pest file: every case is a generated Pest case.
     'PestFileTest' => static function (string $raw, string $name): void {
-        $t = validate($name, $raw, 4)['totals'];
+        $r = validate($name, $raw, 4);
+        $t = $r['totals'];
         ensure($t['pest_tests'] === $t['tests'], "$name: every case must be a Pest case");
         exact($t, ['Bcrypt' => 1, 'PasswordVerify' => 1], $name);
         ensure($t['sql_ops'] > 0, "$name: no SQL observed");
+        $hash = found($r, 'password_hashing');
+        ensure(count($hash) === 1 && siteOf($hash[0], $name) && $hash[0]['max_cost'] === 4, "$name: direct hashing site and cost");
     },
 ];
 

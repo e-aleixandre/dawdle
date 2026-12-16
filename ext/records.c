@@ -14,6 +14,13 @@ static void site_fields(const struct site *s)
     trace_text(s->packages);
 }
 
+static void hashing_fields(const struct hashing_scope *h)
+{
+    site_fields(&h->site);
+    trace_number(h->cost);
+    trace_number(h->time_cost);
+}
+
 static void reads_row(const char *scope, const struct reads *r)
 {
     if (r->peak < REPEATED_READS)
@@ -175,8 +182,8 @@ void record_case(ns elapsed)
     trace_number(ev->factory.peak);
     trace_number(ev->factory.select_peak);
     trace_number((uint64_t)ev->factory.pdo);
-    site_fields(&ev->hashing.site);
-    site_fields(&ev->hashing.factory_site);
+    hashing_fields(&ev->hashing.app);
+    hashing_fields(&ev->hashing.factory);
     trace_end_line();
     measurement_rows();
     profile_rows();

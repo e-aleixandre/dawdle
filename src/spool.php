@@ -30,7 +30,7 @@ function processReport(string $path, ?FixtureSeries $fixtures, ?DatasetSeries $d
         fclose($fp);
         return [];
     }
-    if ($header !== "W\t2\n") {
+    if ($header !== "W\t3\n") {
         fclose($fp);
         throw new RuntimeException('Missing or incompatible trace header; rebuild DAWDLE_SO.');
     }

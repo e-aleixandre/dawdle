@@ -66,10 +66,11 @@ function emitReport(array $doc, string $format, ?string $out): void
 }
 
 /**
- * Leading Dawdle options only; the first non-option is the runner.
+ * Leading Dawdle options only; the first non-option is the runner, or with
+ * --children any command that starts the test processes.
  *
  * @param list<string> $args
- * @return array{action: 'run'|'build', format: string, out: ?string, min: float, php: ?string, runner: list<string>}
+ * @return array{action: 'run'|'build', format: string, out: ?string, min: float, php: ?string, children: bool, runner: list<string>}
  */
 function options(array $args): array
 {
@@ -77,7 +78,7 @@ function options(array $args): array
     $out = null;
     $min = 10.0;
     $php = null;
-    $build = false;
+    $build = $children = false;
     while ($args && str_starts_with($args[0], '-')) {
         $arg = array_shift($args);
         if ($arg === '--') {
@@ -88,6 +89,10 @@ function options(array $args): array
         $value = $parts[1] ?? null;
         if ($key === '--build' && $value === null) {
             $build = true;
+            continue;
+        }
+        if ($key === '--children' && $value === null) {
+            $children = true;
             continue;
         }
         if (!in_array($key, ['--format', '--out', '--min-ms', '--php'], true)) {
@@ -113,16 +118,25 @@ function options(array $args): array
         }
     }
     if ($build) {
-        return ['action' => 'build', 'format' => $format, 'out' => null, 'min' => $min, 'php' => $php, 'runner' => []];
+        return ['action' => 'build', 'format' => $format, 'out' => null, 'min' => $min, 'php' => $php, 'children' => false, 'runner' => []];
     }
-    if ($args) {
-        $args = normalizeRunner($args);
-    }
-    if (!$args || !is_file($args[0]) || !is_readable($args[0])) {
-        throw new InvalidArgumentException('Expected a readable PHP runner, e.g. vendor/bin/phpunit or vendor/bin/pest.');
+    if ($children) {
+        if (!$args) {
+            throw new InvalidArgumentException('Expected a command after --children, e.g. dawdle --children composer test.');
+        }
+        // A command name is looked up in PATH when it starts, like a shell does; check it before profiling nothing.
+        executable($args[0], 'Use a command in PATH or the path of an executable file after --children.');
+    } else {
+        if ($args) {
+            $args = normalizeRunner($args);
+        }
+        if (!$args || !is_file($args[0]) || !is_readable($args[0])) {
+            throw new InvalidArgumentException('Expected a readable PHP runner, e.g. vendor/bin/phpunit or vendor/bin/pest. '
+                . 'For a script or tool that starts them, use --children.');
+        }
     }
     checkOutput($out);
-    return ['action' => 'run', 'format' => $format, 'out' => $out, 'min' => $min, 'php' => $php, 'runner' => $args];
+    return ['action' => 'run', 'format' => $format, 'out' => $out, 'min' => $min, 'php' => $php, 'children' => $children, 'runner' => $args];
 }
 
 /**
@@ -247,7 +261,7 @@ function run(array $args): int
             fwrite(STDERR, 'Dawdle: warning: ' . implode(' and ', $slow)
                 . " is active in the runner and can affect timings. Disable coverage and profiling before measuring.\n");
         }
-        $doc = profile($runner, $module, $scratch, $format === 'json', $min, $mask, $rc);
+        $doc = profile($runner, $module, $scratch, $format === 'json', $min, $mask, $rc, $opts['children']);
         emitReport($doc, $format, $out);
         if ($format === 'human') {
             human($doc);
@@ -267,6 +281,9 @@ function run(array $args): int
         $message = $e->getMessage();
         if (isset($runner[0]) && basename($runner[0]) === 'artisan' && str_starts_with($message, 'No test cases observed')) {
             $message .= '. If Collision does not launch a supported runner, use vendor/bin/phpunit or vendor/bin/pest directly.';
+        }
+        if ($opts['children'] && str_starts_with($message, 'No test cases observed')) {
+            $message .= '. With --children, the test processes must run the PHP that runs Dawdle (--php) and keep PHP_INI_SCAN_DIR: not php -n.';
         }
         fwrite(STDERR, 'Dawdle: ' . $message . "\n");
         return $rc ?: 2;

@@ -61,11 +61,12 @@ function comparisonWarnings(stdClass $base, stdClass $head): array
 }
 
 /** A finding's identity across reports: its kind and location, never its weight.
+ * A report before 0.7.0 located framework hashing at each call site: those findings add up to one.
  * @return array<string, mixed>
  */
 function findingIdentity(stdClass $finding): array
 {
-    return ['kind' => $finding->kind] + array_intersect_key((array) $finding, array_flip(LOCATION));
+    return ['kind' => $finding->kind] + identity($finding->kind, array_intersect_key((array) $finding, array_flip(LOCATION)))[0];
 }
 
 /**
@@ -88,7 +89,8 @@ function findingChanges(array $base, array $head): array
             $identity = findingIdentity($f);
             $key = json_encode($identity, JSON_THROW_ON_ERROR);
             $pairs[$key] ??= $identity;
-            $pairs[$key][$side] = [$f->exposed_ns, $f->cases ?? null];
+            [$ns, $cases] = $pairs[$key][$side] ?? [0, null];
+            $pairs[$key][$side] = [$ns + $f->exposed_ns, isset($f->cases) ? ($cases ?? 0) + $f->cases : $cases];
         }
     }
     $changes = [];

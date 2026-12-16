@@ -136,18 +136,24 @@ function injectModule(array &$env, string $module, string $scratch): void
  * -d and starts its children clean. Workers, isolated children and Collision's
  * runner child are PHP children of the command, so they load it through the
  * ini scan list; DAWDLE_SERIAL_DEPTH tells the module which generation runs
- * the cases in serial mode.
+ * the cases in serial mode. With --children the command is not PHP: it runs
+ * as given, and every PHP below it loads the module, but only the processes
+ * that run cases write a trace.
  * @param non-empty-list<string> $runner
  * @return array{list<string>, array<string, string>}
  */
-function launch(array $runner, string $module, string $scratch, bool $json, bool $workers): array
+function launch(array $runner, string $module, string $scratch, bool $json, bool $workers, bool $children): array
 {
-    $entry = array_shift($runner);
-    $artisan = strtolower(basename($entry)) === 'artisan';
     $env = getenv();
     unset($env['DAWDLE_MODULE'], $env['DAWDLE_ORIGINAL_SCAN'], $env['DAWDLE_SPOOL_DIR'], $env['DAWDLE_SPOOL_ID'],
         $env['DAWDLE_SERIAL_DEPTH']);
     $env += createSpool("$scratch/spool");
+    if ($children) {
+        injectModule($env, $module, $scratch);
+        return [$runner, $env];
+    }
+    $entry = array_shift($runner);
+    $artisan = strtolower(basename($entry)) === 'artisan';
     $command = [PHP_BINARY];
     if ($artisan || $workers) {
         injectModule($env, $module, $scratch);
@@ -217,10 +223,10 @@ function waitRunner($child): int
 /** @param non-empty-list<string> $runner
  * @return array<string, mixed>
  */
-function profile(array $runner, string $module, string $scratch, bool $json, float $min, int $mask, int &$rc): array
+function profile(array $runner, string $module, string $scratch, bool $json, float $min, int $mask, int &$rc, bool $children): array
 {
-    $workers = usesWorkers($runner);
-    [$command, $env] = launch($runner, $module, $scratch, $json, $workers);
+    $workers = $children || usesWorkers($runner);
+    [$command, $env] = launch($runner, $module, $scratch, $json, $workers, $children);
     outliveInterrupts();
     umask($mask);
     $started = hrtime(true);

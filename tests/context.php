@@ -5,10 +5,10 @@ require __DIR__ . '/reader.php';
 
 $header = "T\t1000\t0\t6\t5\t6\t0\t0\tTest.php\tTest\ttestRun\t\t\n";
 $tail = RUNTIME_ROW . "G\tCase\t1\t500\t1000\nG\tExecute\t6\t500\t500\n.\nEND\n";
-$x = "X\t0\t6\t6\t6\t500\t\t\t\t\n";
+$x = "X\t0\t6\t6\t6\t500\t\t\t0\t0\t\t\t0\t0\n";
 $f = tempnam(sys_get_temp_dir(), 'dawdle-');
 try {
-    foreach (['reads' => $x, 'clipped' => $x, 'writes' => "X\t0\t6\t6\t0\t500\t\t\t\t\n"] as $name => $row) {
+    foreach (['reads' => $x, 'clipped' => $x, 'writes' => "X\t0\t6\t6\t0\t500\t\t\t0\t0\t\t\t0\t0\n"] as $name => $row) {
         $h = $name === 'clipped' ? str_replace("1000\t0", "1000\t1", $header) : $header;
         file_put_contents($f, $h . $row . $tail);
         // Six factory reads are below the count that is always reported: --min-ms applies; 0 includes 500 ns.
@@ -22,8 +22,8 @@ try {
             throw new RuntimeException('default min_ms must hide 500 ns');
         }
     }
-    foreach (['', $x . $x, "X\t0\n", "X\t0\t6\t6\t6\t500\t\t\n", "X\t0\t6\t3\t6\t500\t\t\t\t\n",
-        "X\t2\t6\t6\t6\t500\t\t\t\t\n", "X\t0\t6\t6\tx\t500\t\t\t\t\n"] as $bad) {
+    foreach (['', $x . $x, "X\t0\n", "X\t0\t6\t6\t6\t500\t\t\n", "X\t0\t6\t3\t6\t500\t\t\t0\t0\t\t\t0\t0\n",
+        "X\t2\t6\t6\t6\t500\t\t\t0\t0\t\t\t0\t0\n", "X\t0\t6\t6\tx\t500\t\t\t0\t0\t\t\t0\t0\n"] as $bad) {
         file_put_contents($f, $header . $bad . $tail);
         try {
             analyze($f);
@@ -33,7 +33,7 @@ try {
         throw new RuntimeException('Invalid context accepted');
     }
 
-    $base = $header . "X\t0\t0\t0\t0\t0\t\t\t\t\n";
+    $base = $header . "X\t0\t0\t0\t0\t0\t\t\t0\t0\t\t\t0\t0\n";
     $read = "R\tbody\t6\t6\t500\t\t\n";
     $lazy = "L\t500\tTest.php:9\tlaravel/framework\nG\tLazyLoad\t6\t0\t500\n";
     $profile = "F\t2\t2\t3\t600\t500\t0\nC\tRootFactory\t2\t0\t600\t0\t500\nC\tChildFactory\t0\t2\t400\t400\t0\n";

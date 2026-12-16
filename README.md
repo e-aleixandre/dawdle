@@ -175,11 +175,15 @@ vendor/bin/dawdle vendor/bin/pest --parallel --processes=4
 vendor/bin/dawdle --out shard-1.json php artisan test --parallel
 vendor/bin/dawdle vendor/bin/phpunit --process-isolation
 
+# A command that starts several PHPUnit or Pest runs, in turn or at once:
+vendor/bin/dawdle --children composer test
+vendor/bin/dawdle --children sh scripts/run-suites.sh
+
 # In a final CI job, with a different report from each shard:
 vendor/bin/dawdle merge --out suite.json shard-1.json shard-2.json
 ```
 
-Dawdle counts processes that actually run cases. **Case time is summed across workers** and can exceed `runner_ns`, the elapsed time of the outer command. A broken worker trace fails the report. Check the observed case count against the runner, especially with custom launchers. See [worker coverage and isolation](docs/report.md#parallel-runners).
+Dawdle counts processes that actually run cases. With `--children`, the command can be anything that starts the test runners (Composer, a shell script, a PHP orchestrator): every PHPUnit or Pest process below it that runs the same PHP adds its cases to one report, and Dawdle exits with the command's status. **Case time is summed across workers** and can exceed `runner_ns`, the elapsed time of the outer command. A broken worker trace fails the report. Check the observed case count against the runner, especially with custom launchers. See [worker coverage and isolation](docs/report.md#parallel-runners).
 
 [`merge`](docs/merge.md) runs in PHP alone. It finds the slowest shard by runner time and proposes a file split based on observed case times. The estimate assumes comparable shards and does not predict speedup from parallel workers. The saved `dawdle/2` aggregate works with `diff`.
 

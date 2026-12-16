@@ -222,6 +222,50 @@ try {
     [$rc, $out, $err] = offline('merge', ['--format=json', $paths[1], write('bad.json', with($excluding(['fiber' => 1]),
         ['totals', 'excluded_by_reason', 'fiber'], 2))]);
     check($rc === 2 && str_contains($err, 'excluded_by_reason'), 'reasons must add up to invalid_tests');
+    // Password hashing: a shard from 0.6.x located framework hashing at each call site, one from 0.7.0 by scope with
+    // its sites on the examples and the highest cost. Both merge into one finding; a direct call keeps its own site.
+    $case = static fn(string $file, int $index, int $ns, array $extra = []): array
+        => ['file' => $file, 'method' => 'testOne', 'case_index' => $index, 'exposed_ns' => $ns] + $extra;
+    $direct = finding('password_hashing', 30_000_000, ['scope' => 'app', 'site' => 'src/Legacy.php:3'], [$case('C.php', 3, 30_000_000)], 'laravel');
+    $old = with(shard(3, ['A.php' => 1, 'B.php' => 1, 'C.php' => 1]), ['findings'], [
+        finding('password_hashing', 40_000_000, ['scope' => 'app', 'site' => 'src/Users.php:12', 'packages' => ['laravel/framework']],
+            [$case('A.php', 1, 40_000_000)], 'laravel'),
+        finding('password_hashing', 20_000_000, ['scope' => 'app', 'site' => 'src/Teams.php:8', 'packages' => ['laravel/framework']],
+            [$case('B.php', 2, 20_000_000)], 'laravel'),
+        $direct]);
+    $new = with(shard(3, ['A.php' => 1, 'B.php' => 1, 'C.php' => 1]), ['findings'], [
+        ['max_cost' => 12] + finding('password_hashing', 70_000_000, ['scope' => 'app'], [
+            $case('A.php', 1, 50_000_000, ['site' => 'src/Users.php:12', 'max_cost' => 12]),
+            $case('B.php', 2, 20_000_000, ['site' => 'src/Teams.php:8', 'max_cost' => 10])], 'laravel'),
+        $direct]);
+    [$oldPath, $newPath] = [write('hash-old.json', $old), write('hash-new.json', $new)];
+    $hashing = array_values(array_filter(merged([$oldPath, $newPath])['findings'], static fn(array $f): bool => $f['kind'] === 'password_hashing'));
+    $byPlace = array_column($hashing, null, 'site');
+    $grouped = $hashing[array_search(null, array_map(static fn(array $f): ?string => $f['site'] ?? null, $hashing), true)];
+    $sites = array_column($grouped['examples'], 'site');
+    sort($sites);
+    check(count($hashing) === 2 && !isset($grouped['packages']) && $grouped['cases'] === 4 && $grouped['exposed_ns'] === 130_000_000
+        && $grouped['max_cost'] === 12 && $sites === ['src/Teams.php:8', 'src/Users.php:12', 'src/Users.php:12']
+        && str_starts_with($grouped['advice'], 'Observed bcrypt cost 12 in tests (cost 4 is ~256x faster).')
+        && $byPlace['src/Legacy.php:3']['cases'] === 2 && !isset($byPlace['src/Legacy.php:3']['max_cost'])
+        && str_starts_with($byPlace['src/Legacy.php:3']['advice'], 'password_hash() runs at the site without'), 'hashing merges by scope across versions');
+    // diff matches the sites of a 0.6.x report to the scope of a 0.7.0 one: 60 ms -> 70 ms is no change, the direct site is matched.
+    [$rc, $out, $err] = offline('diff', ['--format=json', $oldPath, $newPath]);
+    $changes = json_decode($out, true, flags: JSON_THROW_ON_ERROR)['findings'];
+    check($rc === 0 && $err === '' && $changes === [], 'diff matches framework hashing across versions');
+    [$rc, $out] = offline('diff', ['--format=json', $oldPath, write('hash-more.json', with($new, ['findings', 0, 'exposed_ns'], 140_000_000))]);
+    $changes = json_decode($out, true, flags: JSON_THROW_ON_ERROR)['findings'];
+    check($rc === 0 && count($changes) === 1 && $changes[0]['status'] === 'increased' && !isset($changes[0]['site'])
+        && $changes[0]['exposed_ns']['base'] === 60_000_000 && $changes[0]['cases'] === ['base' => 2, 'head' => 2, 'delta' => 0, 'pct' => 0],
+        'diff sums 0.6.x hashing sites');
+    [$rc, $out] = offline('diff', ['--format=json', $newPath, write('hash-fixed.json', with($new, ['findings'], [$new['findings'][0]]))]);
+    $changes = json_decode($out, true, flags: JSON_THROW_ON_ERROR)['findings'];
+    check($rc === 0 && count($changes) === 1 && $changes[0]['status'] === 'resolved' && $changes[0]['site'] === 'src/Legacy.php:3',
+        'diff keeps direct hashing sites');
+    foreach ([-1, '12'] as $cost) {
+        [$rc, , $err] = offline('merge', ['--format=json', $newPath, write('bad.json', with($new, ['findings', 0, 'max_cost'], $cost))]);
+        check($rc === 2 && $err !== '', 'invalid max_cost fails closed');
+    }
     echo "OK: offline merge, critical path, file LPT, warnings, diff and failure handling\n";
 } finally {
     rmtree($dir);
