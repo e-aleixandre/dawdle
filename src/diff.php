@@ -66,7 +66,7 @@ function comparisonWarnings(stdClass $base, stdClass $head): array
  */
 function findingIdentity(stdClass $finding): array
 {
-    return ['kind' => $finding->kind] + identity($finding->kind, array_intersect_key((array) $finding, array_flip(LOCATION)))[0];
+    return ['kind' => $finding->kind] + findingLocation($finding->kind, array_intersect_key((array) $finding, array_flip(LOCATION)))[0];
 }
 
 /**

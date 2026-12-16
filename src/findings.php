@@ -26,7 +26,7 @@ const FRAMEWORK_HASHERS = ['laravel/framework', 'illuminate/hashing', 'symfony/p
  * @param array<string, mixed> $where
  * @return array{array<string, mixed>, array<string, mixed>}
  */
-function identity(string $kind, array $where): array
+function findingLocation(string $kind, array $where): array
 {
     if ($kind !== 'password_hashing' || !array_intersect(FRAMEWORK_HASHERS, $where['packages'] ?? [])) {
         return [$where, []];
@@ -80,7 +80,7 @@ final class Findings
      */
     public function observe(string $kind, array $where, string $framework, array $identity, array $evidence, int $cases = 1): void
     {
-        [$where, $example] = identity($kind, array_filter($where, static fn($v): bool => $v !== '' && $v !== []));
+        [$where, $example] = findingLocation($kind, array_filter($where, static fn($v): bool => $v !== '' && $v !== []));
         $group = &$this->group($kind, $where, $framework);
         $group['cases'] += $cases;
         $group['file_set'][$identity['file']] = true;
@@ -107,7 +107,7 @@ final class Findings
     {
         foreach ($findings as $f) {
             // A report before 0.7.0 located framework hashing at its call sites: its examples take the site.
-            [$where, $example] = identity($f['kind'], array_intersect_key($f, array_flip(LOCATION)));
+            [$where, $example] = findingLocation($f['kind'], array_intersect_key($f, array_flip(LOCATION)));
             $group = &$this->group($f['kind'], $where, $f['framework']);
             $group['cases'] += $f['cases'];
             // Without the file names, a file seen by two reports counts twice.

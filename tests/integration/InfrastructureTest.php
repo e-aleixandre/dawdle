@@ -21,6 +21,19 @@ final class InfrastructureTest extends TestCase
         self::assertNotEmpty(password_hash('password-canary', PASSWORD_BCRYPT, ['cost' => 4]));
     }
 
+    public function testPasswordHashDefaultCost(): void
+    {
+        self::assertNotEmpty(password_hash('password-canary', PASSWORD_DEFAULT));
+    }
+
+    public function testPasswordHashStringCost(): void
+    {
+        // A cost read from the environment is a numeric string, which PHP uses; one out of range never hashes.
+        self::assertNotEmpty(password_hash('password-canary', PASSWORD_BCRYPT, ['cost' => '5']));
+        $this->expectException(\ValueError::class);
+        password_hash('password-canary', PASSWORD_BCRYPT, ['cost' => 40]);
+    }
+
     public function testScans(): void
     {
         $dir = sys_get_temp_dir() . '/secret-canary-' . bin2hex(random_bytes(6));

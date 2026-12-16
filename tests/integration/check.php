@@ -339,13 +339,17 @@ $checks = [
     },
 
     'InfrastructureTest' => static function (string $raw, string $name): void {
-        $r = validate($name, $raw, 5);
+        $r = validate($name, $raw, 7);
         checkBoundary($r, 'crypto_kdf', 'CryptoKdf', ['testKeyGenerationAndDerivation' => 3], $name);
         checkBoundary($r, 'filesystem_scan', 'FilesystemScan', ['testScans' => 3, 'testFinder' => 1], $name);
-        $hash = found($r, 'password_hashing');
-        ensure(array_keys(examples($hash)) === ['testPasswordHashIsSeparate'], 'KDF leaked into hashing');
-        // A direct call is fixed at its own line.
-        ensure(siteOf($hash[0], $name) && $hash[0]['max_cost'] === 4, "$name: direct hashing site and cost");
+        $hash = examples(found($r, 'password_hashing'));
+        ksort($hash);
+        ensure(array_keys($hash) === ['testPasswordHashDefaultCost', 'testPasswordHashIsSeparate', 'testPasswordHashStringCost'],
+            'KDF leaked into hashing');
+        // Direct calls are fixed at their own lines, each with the cost PHP used: this PHP's default without options.
+        $costs = array_map(static fn(array $x): ?int => siteOf($x['finding'], $name) ? $x['finding']['max_cost'] ?? null : null, $hash);
+        ensure($costs === ['testPasswordHashDefaultCost' => PHP_VERSION_ID >= 80400 ? 12 : 10, 'testPasswordHashIsSeparate' => 4,
+            'testPasswordHashStringCost' => 5], "$name: direct hashing sites and costs");
     },
 
     'TransportTest' => static function (string $raw, string $name): void {

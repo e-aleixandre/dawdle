@@ -1087,15 +1087,23 @@ int evidence_scan_visit(zend_execute_data *e)
 }
 
 /* A work factor from password_hash()'s $options, never from the password or
- * a salt: the named integer option within the range PHP accepts, the default
- * when there are no options or none by that name, 0 for any other value. */
+ * a salt: the named option within the range PHP accepts, as an integer or a
+ * string that is one, such as a value read from the environment. The default
+ * when there are no options or none by that name, 0 for anything else. */
 static unsigned hashing_option(zend_execute_data *e, const char *name, zend_long low, zend_long high, unsigned fallback)
 {
     const zval *options = ZEND_CALL_NUM_ARGS(e) >= 3 ? ZEND_CALL_ARG(e, 3) : NULL;
-    zval *value = options && Z_TYPE_P(options) == IS_ARRAY ? zend_hash_str_find_deref(Z_ARRVAL_P(options), name, strlen(name)) : NULL;
+    if (options && Z_TYPE_P(options) != IS_ARRAY)
+        return 0;
+    const zval *value = options ? zend_hash_str_find_deref(Z_ARRVAL_P(options), name, strlen(name)) : NULL;
+    zend_long n;
     if (!value)
         return fallback;
-    return Z_TYPE_P(value) == IS_LONG && Z_LVAL_P(value) >= low && Z_LVAL_P(value) <= high ? (unsigned)Z_LVAL_P(value) : 0;
+    if (Z_TYPE_P(value) == IS_LONG)
+        n = Z_LVAL_P(value);
+    else if (Z_TYPE_P(value) != IS_STRING || is_numeric_string(Z_STRVAL_P(value), Z_STRLEN_P(value), &n, NULL, false) != IS_LONG)
+        return 0;
+    return n >= low && n <= high ? (unsigned)n : 0;
 }
 
 static inline void keep_max(unsigned *peak, unsigned value)

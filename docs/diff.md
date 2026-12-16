@@ -98,7 +98,8 @@ Findings are suite totals, so they match by **kind and location**, not by test:
 the same `sleep` at the same `site` in both reports is one change,
 whichever cases contributed. Password hashing through a framework's hasher
 matches by `scope` alone; in a report from before 0.7.0 it was located at each
-call site, and those findings add up to one for the comparison. A different location is a different finding, so
+call site, and those findings add up to one for the comparison; sites
+that were below that report's `min_ms` are missing from its sum. A different location is a different finding, so
 moving the same cost to another line shows as `resolved` plus `new`.
 `new` and `resolved` mean present only in head or base respectively. Because
 reports keep **every** finding at or above their own `min_ms`, with no top-10

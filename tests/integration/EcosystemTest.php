@@ -73,7 +73,8 @@ final class EcosystemTest extends TestCase
         Rows::new()->count(6)->create();
 
         self::assertSame(6, Row::query()->count());
-        self::assertNotEmpty(Hash::make('private_password_canary', ['rounds' => 4]));
+        // Rounds read from the environment, as config/hashing.php does, are a string.
+        self::assertNotEmpty(Hash::make('private_password_canary', ['rounds' => '4']));
 
         $row = Rows::new()->state(fn () => ['digest' => Hash::driver('argon2id')->make(
             'private_argon_canary',

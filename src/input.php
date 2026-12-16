@@ -70,7 +70,10 @@ function validateFindings(stdClass $doc, string $error): void
             || !counter($f->exposed_ns ?? null) || !$f->exposed_ns || !counter($f->files ?? null)
             || (isset($f->top_files) ? !is_array($f->top_files) : !counter($f->cases ?? null) || !($f->examples ?? null))
             || array_diff(FINDING_FIELDS[$f->kind] ?? [], array_keys((array) $f))
-            || array_filter(['peak_select_count', 'max_cost', 'max_time_cost'], static fn(string $k): bool => isset($f->$k) && !counter($f->$k))) {
+            || (isset($f->peak_select_count) && !counter($f->peak_select_count))
+            // Work factors PHP accepts: bcrypt's cost from 4 to 31, Argon2's time_cost from 1.
+            || (isset($f->max_cost) && (!is_int($f->max_cost) || $f->max_cost < 4 || $f->max_cost > 31))
+            || (isset($f->max_time_cost) && (!counter($f->max_time_cost) || !$f->max_time_cost))) {
             throw new RuntimeException("$error findings with kind, weight and examples.");
         }
         foreach (array_intersect_key((array) $f, array_flip(LOCATION)) as $key => $value) {

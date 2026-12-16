@@ -262,7 +262,7 @@ try {
     $changes = json_decode($out, true, flags: JSON_THROW_ON_ERROR)['findings'];
     check($rc === 0 && count($changes) === 1 && $changes[0]['status'] === 'resolved' && $changes[0]['site'] === 'src/Legacy.php:3',
         'diff keeps direct hashing sites');
-    foreach ([-1, '12'] as $cost) {
+    foreach ([-1, '12', 3, 32, 70] as $cost) {
         [$rc, , $err] = offline('merge', ['--format=json', $newPath, write('bad.json', with($new, ['findings', 0, 'max_cost'], $cost))]);
         check($rc === 2 && $err !== '', 'invalid max_cost fails closed');
     }
