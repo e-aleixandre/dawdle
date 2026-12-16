@@ -164,7 +164,7 @@ try {
 $spool = sys_get_temp_dir() . '/dawdle-spool-' . getmypid();
 mkdir($spool, 0700);
 try {
-    file_put_contents("$spool/1-0.trace", "W\t1\n" . $case . "END\n");
+    file_put_contents("$spool/1-0.trace", "W\t2\n" . $case . "END\n");
     file_put_contents("$spool/2-0.trace", '');
     $r = Dawdle\readSpool($spool, 10.0, serial: false);
     check($r['partial'] === true && $r['incomplete_processes'] === 1 && $r['totals']['tests'] === 1, 'empty trace is an incomplete process');

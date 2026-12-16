@@ -720,16 +720,20 @@ $checks = [
 
     // mysqli statements feed the same SQL layer and detectors as PDO's; see MysqliTest.php for the counts.
     'MysqliTest' => static function (string $raw, string $name): void {
-        $r = validate($name, $raw, 4);
+        $r = validate($name, $raw, 5);
         $t = $r['totals'];
-        exact($t, ['Connect' => 5, 'Direct' => 14, 'Prepare' => 11, 'Execute' => 16, 'Fetch' => 26, 'Transaction' => 4], $name);
-        ensure($t['sql_ops'] === 30 && $t['layers_ns']['pdo'] > 0 && $t['db_without_pdo_tests'] === 0 && $r['outside']['sql_ops'] === 3,
-            "$name: mysqli statements in and outside the cases");
+        exact($t, ['Connect' => 6, 'Direct' => 14, 'Prepare' => 19, 'Execute' => 23, 'Fetch' => 32, 'Transaction' => 4], $name);
+        // Every statement and prepare is a template call, those of new mysqli_stmt($link, $sql) included.
+        ensure($t['sql_ops'] === 37 && $t['sql_template_calls'] === 33 && $t['layers_ns']['pdo'] > 0 && $t['db_without_pdo_tests'] === 0
+            && $r['outside']['sql_ops'] === 3, "$name: mysqli statements in and outside the cases");
         ensure($r['database_drivers'] === ['mysqli', 'sqlite'], "$name: drivers " . json_encode($r['database_drivers']));
-        $reads = found($r, 'repeated_reads');
-        ensure(count($reads) === 1 && $reads[0]['scope'] === 'body' && $reads[0]['peak_select_count'] === 6
-            && ($reads[0]['site'] ?? '') === markedSite($name, 'query') && array_keys(examples($reads)) === ['testObjectApiRepeatsReads'],
-            "$name: repeated reads through mysqli, and none for one statement executed six times");
+        $reads = examples(found($r, 'repeated_reads'));
+        ksort($reads);
+        ensure(array_keys($reads) === ['testConstructedStatementsRepeatReads', 'testObjectApiRepeatsReads']
+            && !array_filter($reads, static fn(array $x): bool => $x['finding']['scope'] !== 'body' || $x['finding']['peak_select_count'] !== 6)
+            && ($reads['testObjectApiRepeatsReads']['finding']['site'] ?? '') === markedSite($name, 'query')
+            && ($reads['testConstructedStatementsRepeatReads']['finding']['site'] ?? '') === markedSite($name, 'construct'),
+            "$name: repeated reads through mysqli queries and constructed statements, none for one statement executed six times");
         // A statement that takes a freed TRUNCATE's handle does not inherit it: two truncations, not three.
         $resets = examples(found($r, 'destructive_db_reset'));
         ksort($resets);

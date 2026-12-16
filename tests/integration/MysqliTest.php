@@ -81,6 +81,25 @@ final class MysqliTest extends TestCase
         self::assertSame(1, (int) (new \PDO('sqlite::memory:'))->query('SELECT 1')->fetchColumn());
     }
 
+    /** new mysqli_stmt($link, $sql) prepares like mysqli::prepare(): six of one SELECT repeat it. */
+    public function testConstructedStatementsRepeatReads(): void
+    {
+        $db = self::connect();
+        for ($i = 0; $i < 6; ++$i) {
+            $stmt = new mysqli_stmt($db, 'SELECT name FROM dawdle_items WHERE id = 1'); // site: construct
+            self::assertTrue($stmt->execute());
+            $stmt->bind_result($name);
+            self::assertTrue($stmt->fetch());
+            self::assertSame('canary', $name);
+            $stmt->close();
+        }
+        // Without SQL the constructor only initializes, as stmt_init() does: the prepare() after it is the one Prepare.
+        $empty = new mysqli_stmt($db, null);
+        self::assertTrue($empty->prepare('SELECT 4'));
+        self::assertTrue($empty->execute());
+        $empty->close();
+    }
+
     /** Every way a statement starts keeps its own kind, transaction control is no statement, and later results are fetches. */
     public function testStatementLifecycles(): void
     {

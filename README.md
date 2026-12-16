@@ -97,10 +97,11 @@ Use the tools together: narrow a suite to a few cases with Dawdle, then profile 
 
 ## A real run
 
-The repository's Laravel integration test (`tests/integration/LaravelSuiteTest.php`, 7 cases, PHP 8.2.26) run with `--min-ms 0` from `tests/projects/modern`, which is why paths start with `../../`. Terminal output after the PHPUnit lines, unedited:
+The repository's Laravel integration test (`tests/integration/LaravelSuiteTest.php`, 7 cases, PHP 8.2.26) run with `--min-ms 0` from `tests/projects/modern`, which is why paths start with `../../`. Terminal output after the PHPUnit lines:
 
 ```text
 Dawdle | 7 cases | 0.540 s in cases | 0.621 s runner | exit 0
+Database drivers: sqlite
   eloquent              0.181 s  33.5%
   factory               0.115 s  21.2%
   pdo                   0.098 s  18.1%
@@ -151,6 +152,18 @@ Put Dawdle options before the PHP runner. `--help`, `-h` and `--version` are res
 | `--out PATH` | Save JSON in a **new** local file. Existing files are never overwritten. |
 | `--min-ms N` | Minimum suite-wide exposure per finding, default 10 ms. Zero includes any positive exposure. Does not change collection or totals. A `repeated_reads` finding with 10+ identical SELECTs is always reported. |
 | `--build` | Compile or check the cached module without starting the suite. |
+
+In GitHub Actions, `setup-php` provides `php-config` and the runner image a C compiler. After `actions/checkout`:
+
+```yaml
+- uses: shivammathur/setup-php@v2
+  with: { php-version: '8.4' }
+- run: composer install --no-interaction --no-progress
+- run: vendor/bin/dawdle --out dawdle.json vendor/bin/phpunit
+- uses: actions/upload-artifact@v4
+  if: always()
+  with: { name: dawdle, path: dawdle.json }
+```
 
 The runner keeps its exit status. Invalid options, setup errors, empty selections and broken reports after a successful runner exit with **2**. A failed test can still produce JSON. If the runner is killed (CI timeout, OOM killer, Ctrl-C), Dawdle still reports the cases completed before the stop and marks the report `partial`. Check `runner_exit`, `partial`, `totals.invalid_tests` and `totals.clipped_tests` before comparing reports.
 

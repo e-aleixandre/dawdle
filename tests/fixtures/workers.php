@@ -30,7 +30,7 @@ if (count($traces) !== count($workers)) {
     throw new RuntimeException('One trace per active worker expected');
 }
 foreach ($traces as $trace) {
-    if ((fileperms($trace) & 0777) !== 0600 || file_get_contents($trace) !== "W\t1\n") {
+    if ((fileperms($trace) & 0777) !== 0600 || file_get_contents($trace) !== "W\t2\n") {
         throw new RuntimeException('Expected a private trace with only its header');
     }
 }

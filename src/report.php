@@ -375,7 +375,7 @@ function add(array &$target, array $m): void
  * @param array<string, mixed> $m
  * @param array<string, array<string, mixed>> $leads
  * @param array{top_level:int, nested:int, max_depth:int, inclusive_ns:int, cascade_ns:int, cascade_scan_ns:int}|null $factory
- * @param array<string, array{top_level:int, nested:int, calls:int, inclusive_ns:int, nested_ns:int}> $classes
+ * @param array<string, array{top_level:int, nested:int, calls:int, inclusive_ns:int, nested_ns:int, cascade_ns:int}> $classes
  */
 function diagnostics(array &$m, array &$leads, ?array $factory, array $classes): void
 {
@@ -401,18 +401,20 @@ function diagnostics(array &$m, array &$leads, ?array $factory, array $classes):
             throw new \RuntimeException('Unbalanced factory profile');
         }
         if ($nested && !clipped($m, CLIP_FACTORIES) && ($top !== array_sum(array_column($classes, 'top_level'))
-            || $nested !== array_sum(array_column($classes, 'nested')))) {
+            || $nested !== array_sum(array_column($classes, 'nested'))
+            || $factory['cascade_ns'] !== array_sum(array_column($classes, 'cascade_ns')))) {
             throw new \RuntimeException('Unbalanced factory classes');
         }
         $counts = ['top_level' => $top, 'nested' => $nested, 'calls' => $top + $nested];
         $m['factory_profile'] = $counts + $factory;
         // Two hidden calls: a chain of at least three, or repeated children. A clipped class table cannot name the root.
         if ($nested >= 2 && !clipped($m, CLIP_FACTORIES)) {
-            $roots = array_filter($classes, static fn(array $c): bool => $c['top_level'] > 0);
-            uasort($roots, static fn(array $a, array $b): int => $b['inclusive_ns'] <=> $a['inclusive_ns']);
+            // The root is the class whose own builds spent the most time building others, not the heaviest flat build.
+            $roots = array_filter($classes, static fn(array $c): bool => $c['cascade_ns'] > 0);
+            uasort($roots, static fn(array $a, array $b): int => $b['cascade_ns'] <=> $a['cascade_ns']);
             $leads['factory_cascade'] = ['factory' => (string) (array_key_first($roots) ?? '<unknown>')] + $counts
                 + ['max_depth' => $depth, 'exposed_ns' => $factory['cascade_ns'], 'nested_scan_ns' => $factory['cascade_scan_ns'],
-                    'by_class' => $classes];
+                    'by_class' => array_map(static fn(array $c): array => array_diff_key($c, ['cascade_ns' => true]), $classes)];
         }
         // The heaviest class built for other factories and built again in the same case, by the test or by another
         // factory: one instance could serve them all. A class built only once, for one factory, is not shared.
@@ -671,14 +673,15 @@ function readTrace($fp, ?bool &$complete = null, bool $allowEmpty = false, ?Fixt
                     }
                     break;
                 case 'C':
-                    if ($context !== null && $factory !== null && $factory['nested'] && $n === 5 && count($classes) < MAX_FACTORIES
+                    if ($context !== null && $factory !== null && $factory['nested'] && $n === 6 && count($classes) < MAX_FACTORIES
                         && $row[0] !== '' && !isset($classes[$row[0]])) {
-                        [$top, $nested, $time, $nestedTime] = ints(array_slice($row, 1));
-                        if ($time > $factory['inclusive_ns'] || !$top && !$nested || $nestedTime > $time || ($nestedTime > 0 && !$nested)) {
+                        [$top, $nested, $time, $nestedTime, $cascadeTime] = ints(array_slice($row, 1));
+                        if ($time > $factory['inclusive_ns'] || !$top && !$nested || $nestedTime > $time || ($nestedTime > 0 && !$nested)
+                            || $cascadeTime > $time || ($cascadeTime > 0 && !$top)) {
                             throw new \RuntimeException('Invalid factory class measurements');
                         }
                         $classes[$row[0]] = ['top_level' => $top, 'nested' => $nested, 'calls' => $top + $nested, 'inclusive_ns' => $time,
-                            'nested_ns' => $nestedTime];
+                            'nested_ns' => $nestedTime, 'cascade_ns' => $cascadeTime];
                         continue 2;
                     }
                     break;

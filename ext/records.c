@@ -96,6 +96,7 @@ static void profile_rows(void)
         trace_number(c->nested);
         trace_number((uint64_t)c->inclusive);
         trace_number((uint64_t)c->nested_ns);
+        trace_number((uint64_t)c->cascade_ns);
         trace_end_line();
     }
 }

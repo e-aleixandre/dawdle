@@ -102,8 +102,11 @@ final class LaravelCascadeTest extends TestCase
 
     public function testRepeatedChildren(): void
     {
-        // An unrelated flat build should not contribute to cascade exposure.
-        CountryFactory::new()->create();
+        // An unrelated flat build, slower than the cascade, neither adds to its exposure nor becomes its root.
+        CountryFactory::new()->state(function (): array {
+            usleep(50_000);
+            return [];
+        })->create();
         CityFactory::new()->count(3)->create();
 
         self::assertSame(4, Country::query()->count());

@@ -1,5 +1,15 @@
 # Changelog
 
+## [Unreleased]
+
+- `dataset_churn` counts in `body_other_cases` only rows with outbound HTTP (the `outbound_http` layer), no longer rows that only sent requests to the application, which already count in `body_requests`.
+- `dataset_churn` also needs at least 2 ms of boot, database reset, setUp and tearDown per row, so data providers of fast unit tests no longer qualify.
+- `kernel_reboot_churn`: `container_build_ns` adds compiling and dumping the container (`Compile`) to `BuildContainer`, and container builds are compared with the fewer of the test processes and the finding's cases, so one case rebuilding its container in a run of many workers gets the invalidation advice instead of `disableReboot()`.
+- `new mysqli_stmt($link, $sql)` is a timed `Prepare` that counts its SQL template, as `mysqli::prepare()` does, so its repeated SELECTs reach `repeated_reads`; without SQL it only initializes the statement.
+- `password_hashing` recognizes `illuminate/hashing` without `laravel/framework` as Laravel's hasher.
+- `factory_cascade` names as its root the class whose builds built other factories, never a slower flat build in the same case. Its `by_class` is unchanged. The private trace framing moves to version 2: rebuild any manually supplied `DAWDLE_SO`.
+- More robust timing in the CI checks on macOS, and a GitHub Actions recipe in the README.
+
 ## [0.6.0] - 2026-12-15
 
 - `mysqli` is observed like PDO, through its object and procedural APIs: connections, `query`, `real_query`, `multi_query`, `execute_query`, prepares, statement executions, row fetches and results read later (`next_result`, `reap_async_query`, `store_result`, ...), transactions and savepoints count in the `pdo` layer and its events (`Connect`, `Prepare`, `Execute`, `Direct`, `Fetch`, `Transaction`), so `sql_ops`, `slow_sql`, `repeated_reads`, `destructive_db_reset`, `setup_sql_ops` and the `dataset_churn` body counts see suites that query through `mysqli`. A prepared `mysqli` statement keeps its template and kind by object handle, since it declares no `queryString`. Nothing depends on the `mysqli` extension at build time, and PHP without it runs as before. Layer and event names are unchanged.

@@ -249,13 +249,23 @@ expect($laravelHash['scope'] === 'app' && $laravelHash['site'] === 'app/User.php
     && str_contains($laravelHash['advice'], 'BCRYPT_ROUNDS') && str_contains($laravelHash['advice'], 'If it is already set'), 'Laravel hashing recipe');
 expect($symfonyHash['framework'] === 'symfony' && str_contains($symfonyHash['advice'], 'security.yaml')
     && str_contains($symfonyHash['advice'], 'cost: 4') && !str_contains($symfonyHash['advice'], 'BCRYPT'), 'Symfony hashing recipe');
+// Laravel's hasher also ships alone, as illuminate/hashing.
+$component = $hash('LaravelHash', 'illuminate/hashing');
+expect(str_contains($component['advice'], 'BCRYPT_ROUNDS') && !str_contains($component['advice'], 'runs at the site without'),
+    'illuminate/hashing is the framework hasher');
 // A direct password_hash() call gets none of the framework's test settings: the recipe points at the site.
 foreach ([$hash('LaravelHash', ''), $hash('Hasher', '')] as $direct) {
     expect(str_starts_with($direct['advice'], "password_hash() runs at the site without the framework's hasher")
         && !str_contains($direct['advice'], 'BCRYPT_ROUNDS') && !str_contains($direct['advice'], 'security.yaml'), 'direct hashing recipe');
 }
-$factories = "F\t2\t2\t3\t600\t500\t0\nC\tRootFactory\t2\t0\t600\t0\nC\tChildFactory\t0\t2\t400\t400\n";
+$factories = "F\t2\t2\t3\t600\t500\t0\nC\tRootFactory\t2\t0\t600\t0\t500\nC\tChildFactory\t0\t2\t400\t400\t0\n";
 $cascade = fn(string $event) => findings(sample([$event => [4, 600]], RUNTIME_ROW . $factories))['factory_cascade'][0];
+// The root is the class whose builds built others, not a heavier flat build beside it.
+$flat = "F\t3\t2\t3\t900\t400\t0\nC\tReportFactory\t1\t0\t500\t0\t0\nC\tOrderFactory\t2\t0\t400\t0\t400\n"
+    . "C\tLineFactory\t0\t2\t300\t300\t0\n";
+$rooted = findings(sample(['Factory' => [5, 900]], RUNTIME_ROW . $flat))['factory_cascade'][0];
+expect($rooted['factory'] === 'OrderFactory' && !array_filter($rooted['examples'][0]['by_class'], static fn(array $c): bool => isset($c['cascade_ns'])),
+    'a cascade roots at the factory with children');
 $laravelCascade = $cascade('Factory');
 $foundryCascade = $cascade('Foundry');
 expect($laravelCascade['factory'] === 'RootFactory' && str_contains($laravelCascade['advice'], 'for()')
@@ -306,7 +316,7 @@ echo "OK: aborted process\n";
 
 // Kinds count against every layer they can explain, so no "no cause found" hotspot sits beside them.
 $layerOf = static fn(array $doc): array => array_column(array_filter($doc['findings'], static fn($f) => isset($f['top_files'])), 'layer');
-$bigFactories = "F\t2\t2\t3\t5000000\t5000000\t0\nC\tRootFactory\t2\t0\t5000000\t0\nC\tChildFactory\t0\t2\t4000000\t4000000\n";
+$bigFactories = "F\t2\t2\t3\t5000000\t5000000\t0\nC\tRootFactory\t2\t0\t5000000\t0\t5000000\nC\tChildFactory\t0\t2\t4000000\t4000000\t0\n";
 $foundry = sample(['Foundry' => [4, 5_000_000]], RUNTIME_ROW . $bigFactories);
 $doc = report($foundry);
 expect(in_array('factory_cascade', array_column($doc['findings'], 'kind'), true) && !in_array('foundry', $layerOf($doc), true),
@@ -415,7 +425,7 @@ expect(str_contains($line('hotspot bus'), '(0.001 s net of other findings)') && 
 echo "OK: finding order\n";
 
 // Recipes check what the run already shows before suggesting a change.
-$fixtureTrace = static fn(int $cases): string => "W\t1\n" . str_repeat($fixture(7_000_000, 'Isolated'), $cases) . "END\n";
+$fixtureTrace = static fn(int $cases): string => "W\t2\n" . str_repeat($fixture(7_000_000, 'Isolated'), $cases) . "END\n";
 $isolatedSpool = sys_get_temp_dir() . '/dawdle-isolated-' . getmypid();
 mkdir($isolatedSpool, 0700);
 try {
@@ -491,7 +501,7 @@ expect(str_contains($boundary('Mailer', 'Kernel'), 'with a null transport alread
 echo "OK: recipes in context\n";
 
 // A cascade that mostly flushes weighs only the rest, and its recipe is the flush, not the object graph.
-$flushes = "F\t2\t2\t3\t5000000\t5000000\t4000000\nC\tRootFactory\t2\t0\t5000000\t0\nC\tChildFactory\t0\t2\t4000000\t4000000\nS\t100\t90\t4000000\n";
+$flushes = "F\t2\t2\t3\t5000000\t5000000\t4000000\nC\tRootFactory\t2\t0\t5000000\t0\t5000000\nC\tChildFactory\t0\t2\t4000000\t4000000\t0\nS\t100\t90\t4000000\n";
 $scanned = found(report(sample(['Foundry' => [4, 1_000_000], 'Managed' => [100, 4_000_000]], RUNTIME_ROW . $flushes)), 'factory_cascade')[0];
 expect($scanned['exposed_ns'] === 5_000_000 && $scanned['nested_scan_ns'] === 4_000_000 && Dawdle\weight($scanned, []) === 1_000_000
     && str_starts_with($scanned['advice'], 'Most of this time is Doctrine flush scans') && str_contains($scanned['advice'], 'flush_after()')
@@ -699,7 +709,7 @@ echo "OK: shared lifecycle hooks\n";
 
 // A child factory that roots of several files build is one shared dependency, beside each root's cascade.
 $built = static fn(string $file, string $root): string => sample(['Factory' => [4, 5_000_000]], RUNTIME_ROW
-    . "F\t2\t2\t2\t5000000\t5000000\t0\nC\t$root\t2\t0\t5000000\t0\nC\tUserFactory\t0\t2\t3000000\t3000000\n", file: $file);
+    . "F\t2\t2\t2\t5000000\t5000000\t0\nC\t$root\t2\t0\t5000000\t0\t5000000\nC\tUserFactory\t0\t2\t3000000\t3000000\t0\n", file: $file);
 $cascades = found(report($built('tests/PostTest.php', 'PostFactory') . $built('tests/CommentTest.php', 'CommentFactory')), 'factory_cascade');
 $child = array_values(array_filter($cascades, static fn(array $f): bool => ($f['scope'] ?? null) === 'child'));
 expect(count($cascades) === 3 && count($child) === 1 && $child[0]['factory'] === 'UserFactory' && $child[0]['cases'] === 2
@@ -709,13 +719,13 @@ expect(count(found(report($built('tests/PostTest.php', 'PostFactory') . $built('
     "one file's child factory is its root's cascade");
 // The common antipattern: a test creates a User, then a Post whose definition creates another User.
 $again = static fn(string $file): string => sample(['Factory' => [3, 5_000_000]], RUNTIME_ROW
-    . "F\t2\t1\t2\t7000000\t4000000\t0\nC\tPostFactory\t1\t0\t4000000\t0\nC\tUserFactory\t1\t1\t5000000\t2000000\n", file: $file);
+    . "F\t2\t1\t2\t7000000\t4000000\t0\nC\tPostFactory\t1\t0\t4000000\t0\t4000000\nC\tUserFactory\t1\t1\t5000000\t2000000\t0\n", file: $file);
 $cascades = found(report($again('tests/PostTest.php') . $again('tests/CommentTest.php')), 'factory_cascade');
 expect(count($cascades) === 1 && ($cascades[0]['scope'] ?? null) === 'child' && $cascades[0]['factory'] === 'UserFactory'
     && $cascades[0]['exposed_ns'] === 4_000_000 && $cascades[0]['files'] === 2, 'a child the test also creates is shared');
 // A lone Post builds its only User for the Post: nothing to share.
 $alone = static fn(string $file): string => sample(['Factory' => [2, 5_000_000]], RUNTIME_ROW
-    . "F\t1\t1\t2\t4000000\t4000000\t0\nC\tPostFactory\t1\t0\t4000000\t0\nC\tUserFactory\t0\t1\t2000000\t2000000\n", file: $file);
+    . "F\t1\t1\t2\t4000000\t4000000\t0\nC\tPostFactory\t1\t0\t4000000\t0\t4000000\nC\tUserFactory\t0\t1\t2000000\t2000000\t0\n", file: $file);
 expect(!found(report($alone('tests/PostTest.php') . $alone('tests/CommentTest.php')), 'factory_cascade'), 'one child build is not shared');
 // A child is part of its roots' cascades: the factory layer counts it once.
 $both = report($built('tests/PostTest.php', 'PostFactory') . $built('tests/CommentTest.php', 'CommentFactory'));
@@ -731,8 +741,8 @@ $workerSpool = sys_get_temp_dir() . '/dawdle-workers-' . getmypid();
 mkdir($workerSpool, 0700);
 try {
     $one = sample(['Sleep' => [1, 5_000_000]], site: 'tests/Wait.php:3');
-    file_put_contents("$workerSpool/1-0.trace", "W\t1\n" . $one . "END\n");
-    file_put_contents("$workerSpool/2-0.trace", "W\t1\n" . $one . "END\n");
+    file_put_contents("$workerSpool/1-0.trace", "W\t2\n" . $one . "END\n");
+    file_put_contents("$workerSpool/2-0.trace", "W\t2\n" . $one . "END\n");
     $merged = Dawdle\readSpool($workerSpool, 0.0, serial: false);
     $s = found($merged, 'sleep')[0];
     expect($merged['totals']['tests'] === 2 && $s['cases'] === 2 && $s['files'] === 1 && $s['exposed_ns'] === 10_000_000,
@@ -792,8 +802,17 @@ $sql = $advice(['AppRefresh' => [1, 7_000_000], 'Execute' => [1, 1_000_000]]);
 expect(str_contains($sql, 'Rows that only read') && !str_contains($sql, 'Validator') && !str_contains($sql, 'endpoint'), 'dataset advice with SQL only');
 // Outbound HTTP, a child process or a driver Dawdle does not see are body work too.
 expect(str_contains($advice(['AppRefresh' => [1, 7_000_000]]), 'The rows run no SQL or request'), 'a quiet body');
-$outbound = found(report(str_repeat(sample(['AppRefresh' => [1, 7_000_000]], method: 'testRules', http: 1_000_000), 10)), 'dataset_churn')[0];
+$outboundRow = "T\t10000000\t0\t0\t0\t0\t0\t0\tTest.php\tSample\ttestRules\t\t\nX\t0\t0\t0\t0\t0\t\t\t\t\n" . RUNTIME_ROW
+    . "G\tAppRefresh\t1\t7000000\t7000000\nG\tOutboundHttp\t1\t1000000\t1000000\tTest.php:4\t\t0\t0\t0\t0\nG\tCase\t1\t2000000\t10000000\n.\n";
+$outbound = found(report(str_repeat($outboundRow, 10)), 'dataset_churn')[0];
 expect($outbound['body_other_cases'] === 10 && !str_contains($outbound['advice'], 'The rows run no SQL or request'), 'a body with outbound HTTP is not quiet');
+// Time inside a request to the application is no outbound HTTP: requests count on their own.
+$inbound = found(report(str_repeat(sample(['AppRefresh' => [1, 7_000_000], 'Request' => [1, 1_000_000]], method: 'testRules', http: 1_000_000), 10)),
+    'dataset_churn')[0];
+expect($inbound['body_other_cases'] === 0 && $inbound['body_requests'] === 10, 'control: an inbound request is not other body I/O');
+// Unit-test rows of a millisecond repeat nothing worth sharing, whatever their share of overhead.
+expect(!found(report($rows(10, 1_999_999, [], wall: 2_500_000)), 'dataset_churn') && found(report($rows(10, 2_000_000, [], wall: 2_500_000)), 'dataset_churn'),
+    'dataset churn needs 2 ms of overhead per row');
 // It locates rows by method and never claims the layers' time: hotspots and the boot findings keep theirs.
 $report = report($rows(10, 7_000_000, ['Kernel' => [1, 1_000_000]]));
 expect(Dawdle\explained(found($report, 'dataset_churn'), ['laravel_app' => 70_000_000]) === [], 'dataset churn explains no layer time');
@@ -807,7 +826,7 @@ $dataSpool = sys_get_temp_dir() . '/dawdle-dataset-' . getmypid();
 mkdir($dataSpool, 0700);
 try {
     foreach ([1, 2] as $worker) {
-        file_put_contents("$dataSpool/$worker-0.trace", "W\t1\n" . $rows(6) . "END\n");
+        file_put_contents("$dataSpool/$worker-0.trace", "W\t2\n" . $rows(6) . "END\n");
     }
     $split = Dawdle\readSpool($dataSpool, 0.0, serial: false);
     $joined = found($split, 'dataset_churn')[0];
@@ -848,6 +867,10 @@ $rebooting = static fn(int $builds): string => found(report(sample(['InitContain
 expect(str_contains($rebooting(2), 'built the kernel container 2 times') && str_contains($rebooting(2), 'invalidates it')
     && !str_contains($rebooting(2), 'disableReboot'), 'repeated container builds lead the reboot recipe');
 expect(str_contains($rebooting(1), 'disableReboot()'), 'control: a cold cache builds once');
+// Compiling the container is part of building it.
+$compiled = found(report(sample(['InitContainer' => [5, 5_000_000], 'BuildContainer' => [2, 2_000_000], 'Compile' => [2, 3_000_000]])),
+    'kernel_reboot_churn')[0];
+expect($compiled['container_builds'] === 2 && $compiled['container_build_ns'] === 5_000_000, 'container build time includes its compilation');
 $churned = found(report(str_repeat(sample(['InitContainer' => [5, 5_000_000], 'BuildContainer' => [1, 2_000_000]]), 2)), 'kernel_reboot_churn')[0];
 expect($churned['container_builds'] === 2 && $churned['container_build_ns'] === 4_000_000 && !str_contains($churned['advice'], 'disableReboot'),
     'builds add up across the cases of a finding');
@@ -862,22 +885,31 @@ $processSpool = sys_get_temp_dir() . '/dawdle-processes-' . getmypid();
 mkdir($processSpool, 0700);
 try {
     foreach ([1, 2, 3] as $worker) {
-        file_put_contents("$processSpool/$worker-0.trace", "W\t1\n" . sample(['Autoload' => [500, 8_000_000]]) . "END\n");
+        file_put_contents("$processSpool/$worker-0.trace", "W\t2\n" . sample(['Autoload' => [500, 8_000_000]]) . "END\n");
     }
     $isolated = found(Dawdle\readSpool($processSpool, 0.0, serial: false), 'hotspot');
     expect($isolated[0]['layer'] === 'autoload' && str_contains($isolated[0]['advice'], 'only one or two cases on average'), 'one process per case');
     // Each worker builds its cold container once: that is no invalidation.
     array_map('unlink', glob("$processSpool/*") ?: []);
     foreach ([1, 2] as $worker) {
-        file_put_contents("$processSpool/$worker-0.trace", "W\t1\n" . sample(['InitContainer' => [5, 5_000_000],
+        file_put_contents("$processSpool/$worker-0.trace", "W\t2\n" . sample(['InitContainer' => [5, 5_000_000],
             'BuildContainer' => [1, 2_000_000]]) . sample(['InitContainer' => [5, 5_000_000]]) . "END\n");
     }
     $cold = found(Dawdle\readSpool($processSpool, 0.0, serial: false), 'kernel_reboot_churn')[0];
     expect($cold['container_builds'] === 2 && str_contains($cold['advice'], 'disableReboot()'), 'cold builds across workers');
+    // Eight workers, one of them running the only case: its six builds are no cold cache in eight processes.
     array_map('unlink', glob("$processSpool/*") ?: []);
-    file_put_contents("$processSpool/1-0.trace", "W\t1\n" . str_repeat(sample(['InitContainer' => [5, 5_000_000],
+    file_put_contents("$processSpool/1-0.trace", "W\t2\n" . sample(['InitContainer' => [5, 5_000_000], 'BuildContainer' => [6, 2_000_000]]) . "END\n");
+    foreach (range(2, 8) as $worker) {
+        file_put_contents("$processSpool/$worker-0.trace", "W\t2\n" . sample() . "END\n");
+    }
+    $lone = found(Dawdle\readSpool($processSpool, 0.0, serial: false), 'kernel_reboot_churn')[0];
+    expect($lone['cases'] === 1 && str_contains($lone['advice'], 'built the kernel container 6 times') && !str_contains($lone['advice'], 'disableReboot'),
+        'builds are compared with the processes that ran the cases');
+    array_map('unlink', glob("$processSpool/*") ?: []);
+    file_put_contents("$processSpool/1-0.trace", "W\t2\n" . str_repeat(sample(['InitContainer' => [5, 5_000_000],
         'BuildContainer' => [1, 2_000_000]]), 4) . "END\n");
-    file_put_contents("$processSpool/2-0.trace", "W\t1\n" . sample() . "END\n");
+    file_put_contents("$processSpool/2-0.trace", "W\t2\n" . sample() . "END\n");
     expect(!str_contains(found(Dawdle\readSpool($processSpool, 0.0, serial: false), 'kernel_reboot_churn')[0]['advice'], 'disableReboot'),
         'one worker rebuilding its container');
 } finally {

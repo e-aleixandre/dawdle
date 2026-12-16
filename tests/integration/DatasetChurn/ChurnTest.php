@@ -14,13 +14,15 @@ final class ChurnTest extends TestCase
 
     protected function setUp(): void
     {
-        $this->world = self::work(20_000);
+        $this->world = self::work(10_000_000);
     }
 
-    private static function work(int $rounds): string
+    /** CPU work for a fixed time, not a fixed count: the ratios hold on fast and slow machines alike. */
+    private static function work(int $ns): string
     {
         $hash = 'seed';
-        for ($i = 0; $i < $rounds; $i++) {
+        $until = hrtime(true) + $ns;
+        while (hrtime(true) < $until) {
             $hash = md5($hash);
         }
 
@@ -58,7 +60,7 @@ final class ChurnTest extends TestCase
     #[DataProvider('rows')]
     public function testRowsWithHeavyBodies(int $row): void
     {
-        self::assertNotSame('', self::work(400_000));
+        self::assertNotSame('', self::work(60_000_000));
         self::assertGreaterThan(0, $row);
     }
 }

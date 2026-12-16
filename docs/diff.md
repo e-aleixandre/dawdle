@@ -46,7 +46,7 @@ A regression is a **positive increase** in either total below that is both
 | Total | Percentage limit | Absolute minimum |
 | --- | --- | --- |
 | `wall_ns` (inside cases) | `--max-wall-pct 15` | `--min-wall-delta-ms 100` |
-| `sql_ops` (observed PDO operations) | `--max-sql-pct 10` | `--min-sql-delta 20` |
+| `sql_ops` (observed PDO and `mysqli` operations) | `--max-sql-pct 10` | `--min-sql-delta 20` |
 
 Options accept finite non-negative numbers. When the base is zero, only the
 absolute minimum applies. For example, 100 → 160 ms is below the default

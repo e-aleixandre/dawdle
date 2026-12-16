@@ -266,6 +266,27 @@ static void statement_end(zend_execute_data *e, zval *value)
     evidence_statement(e, value);
 }
 
+/* new mysqli_stmt($link, $sql) prepares $sql as mysqli::prepare() does;
+ * without SQL it only initializes the statement, as stmt_init() does. */
+static int stmt_construct_prepares(const zend_execute_data *e)
+{
+    return ZEND_CALL_NUM_ARGS(e) >= 2 && Z_TYPE_P(ZEND_CALL_ARG(e, 2)) != IS_NULL;
+}
+
+static void stmt_construct_begin(zend_execute_data *e)
+{
+    if (stmt_construct_prepares(e))
+        probe_enter(Prepare, e);
+}
+
+static void stmt_construct_end(zend_execute_data *e, zval *value)
+{
+    if (stmt_construct_prepares(e))
+        prepare_end(e, value);
+    else
+        statement_end(e, value);
+}
+
 enum {
     SCOPE_PREFIX = 1,      /* scope is a namespace or class-name prefix */
     NAME_PREFIX = 2,       /* name is a method or function name prefix */
@@ -277,7 +298,7 @@ enum {
 /* Begin/end pairs beyond a plain group frame, numbered after the groups. */
 enum special {
     RUN = GROUP_COUNT, ISOLATION_PARENT, COMMAND, HASHING, ENTITY, PROXY_LOAD, QUERY_EVENT, COLLECTOR,
-    SCAN, BOOTSTRAP, CONFIG_FILES, ROUTE_FILES, CONNECT, PREPARE_STATEMENT, NEW_STATEMENT
+    SCAN, BOOTSTRAP, CONFIG_FILES, ROUTE_FILES, CONNECT, PREPARE_STATEMENT, NEW_STATEMENT, STMT_CONSTRUCT
 };
 static const zend_observer_fcall_handlers specials[] = {
     [RUN - GROUP_COUNT] = {probe_run, probe_leave},
@@ -295,6 +316,7 @@ static const zend_observer_fcall_handlers specials[] = {
     [CONNECT - GROUP_COUNT] = {connect_begin, connect_end},
     [PREPARE_STATEMENT - GROUP_COUNT] = {begin_Prepare, prepare_end},
     [NEW_STATEMENT - GROUP_COUNT] = {NULL, statement_end},
+    [STMT_CONSTRUCT - GROUP_COUNT] = {stmt_construct_begin, stmt_construct_end},
 };
 
 struct rule {
@@ -422,7 +444,7 @@ static const struct rule methods[] = {
     {"mysqli", "rollback", INTERNAL_CLASS, Transaction},
     {"mysqli", "savepoint", INTERNAL_CLASS, Transaction},
     {"mysqli", "release_savepoint", INTERNAL_CLASS, Transaction},
-    {"mysqli_stmt", "__construct", INTERNAL_CLASS, NEW_STATEMENT},
+    {"mysqli_stmt", "__construct", INTERNAL_CLASS, STMT_CONSTRUCT},
     {"mysqli_stmt", "prepare", INTERNAL_CLASS, PREPARE_STATEMENT},
     {"mysqli_stmt", "execute", INTERNAL_CLASS, Execute},
     {"mysqli_stmt", "fetch", INTERNAL_CLASS, Fetch},

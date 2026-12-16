@@ -141,6 +141,8 @@ final class DatasetSeries
     /** Rows that make a data set, and the share of their time that must be overhead, in tenths. */
     private const ROWS = 10;
     private const OVERHEAD_TENTHS = 6;
+    /** Booting or resetting costs milliseconds a row: unit-test rows below it repeat nothing worth sharing. */
+    private const MIN_ROW_OVERHEAD_NS = 2_000_000;
     private const WRAPPER_LAYERS = ['laravel_app', 'kernel', 'database_reset', 'setup', 'teardown'];
 
     /** @var array<string, array{int, int, int, int, int, int, int, string, int}> Per file::method, as ints: a suite has many methods.
@@ -172,7 +174,7 @@ final class DatasetSeries
         $row[2] += array_sum(array_intersect_key($m['layers_ns'], array_flip(self::WRAPPER_LAYERS)));
         $row[3] += max(0, $m['sql_ops'] - $m['setup_sql_ops']);
         $row[4] += $events['Request']['calls'] ?? 0;
-        $row[5] += (int) ($m['http_ns'] > 0 || $m['spawns'] > 0 || $m['db_without_pdo_tests'] > 0);
+        $row[5] += (int) (($m['layers_ns']['outbound_http'] ?? 0) > 0 || $m['spawns'] > 0 || $m['db_without_pdo_tests'] > 0);
         $row[8] += $m['layers_ns']['database_reset'];
         if ($row[7] === 'generic') {
             $row[7] = stack('app', $events);
@@ -182,7 +184,7 @@ final class DatasetSeries
     public function finish(Findings $findings): void
     {
         foreach ($this->methods as $site => [$rows, $wall, $wrapper, $sql, $requests, $other, $first, $framework, $reset]) {
-            if ($rows < self::ROWS || $wrapper * 10 < self::OVERHEAD_TENTHS * $wall) {
+            if ($rows < self::ROWS || $wrapper * 10 < self::OVERHEAD_TENTHS * $wall || $wrapper < self::MIN_ROW_OVERHEAD_NS * $rows) {
                 continue;
             }
             // A PHP method name holds no colon, so the last separator ends the file.
@@ -239,7 +241,7 @@ function suiteLeads(array $m, array $scans, array &$leads): void
         // Builds beyond a cold cache's first mean the reboots find the cached container invalid.
         $leads['kernel_reboot_churn'] = ['exposed_ns' => $bootTime, 'kernel_inits' => $m['kernel_inits'],
             'app_refreshes' => $refreshes, 'requests' => $requests, 'container_builds' => $events['BuildContainer']['calls'] ?? 0,
-            'container_build_ns' => $events['BuildContainer']['inclusive_ns'] ?? 0];
+            'container_build_ns' => ($events['BuildContainer']['inclusive_ns'] ?? 0) + ($events['Compile']['inclusive_ns'] ?? 0)];
     }
     if (($boots || $layers['database_reset']) && !$m['sql_ops'] && !$requests && !$m['http_ns']
         && !$m['db_without_pdo_tests'] && !$m['spawns'] && !isset($events['Prepare'])) {

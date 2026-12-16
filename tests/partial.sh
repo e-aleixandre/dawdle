@@ -52,7 +52,10 @@ if php -n -r 'if (!extension_loaded("pcntl") && function_exists("dl")) @dl("pcnt
         test "$tries" -lt 300 || { kill "$controller"; cat "$out/stderr" >&2; exit 1; }
         sleep 0.1
     done
-    kill -TERM "$controller" "$(cat "$out/ready")"
+    runner=$(cat "$out/ready")
+    # As a group signal does. The controller forwards its own at once, so the runner may already be gone.
+    kill -TERM "$controller"
+    kill -TERM "$runner" 2>/dev/null || true
     rc=0
     wait "$controller" || rc=$?
     test "$rc" = 15 || { cat "$out/stderr" >&2; echo "Expected exit 15, got $rc" >&2; exit 1; }

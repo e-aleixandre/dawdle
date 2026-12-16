@@ -487,10 +487,12 @@ static inline int mysqli_stmt_call(const zend_execute_data *e)
                     zend_string_equals_literal(name, "mysqli_execute");
 }
 
-/* The SQL argument of a statement call: mysqli's procedural functions take the link first. */
+/* The SQL argument of a statement call: mysqli's procedural functions and
+ * the mysqli_stmt constructor take the link first. */
 static zval *sql_argument(zend_execute_data *e)
 {
-    uint32_t n = e->func->common.scope ? 1 : 2;
+    const zend_function *fn = e->func;
+    uint32_t n = !fn->common.scope || zend_string_equals_literal(fn->common.function_name, "__construct") ? 2 : 1;
     return ZEND_CALL_NUM_ARGS(e) >= n ? ZEND_CALL_ARG(e, n) : NULL;
 }
 
@@ -524,8 +526,7 @@ void evidence_statement(zend_execute_data *e, zval *value)
         o = mysqli_statement(e);
     if (!o)
         return;
-    int constructor = zend_string_equals_literal(e->func->common.function_name, "__construct");
-    zval *sql = constructor ? (ZEND_CALL_NUM_ARGS(e) >= 2 ? ZEND_CALL_ARG(e, 2) : NULL) : sql_argument(e);
+    zval *sql = sql_argument(e);
     int ok = !EG(exception) && !(value && Z_TYPE_P(value) == IS_FALSE) && sql && Z_TYPE_P(sql) == IS_STRING;
     unsigned row = o->handle % MAX_STATEMENTS;
     if (ok) {
@@ -719,6 +720,8 @@ static void factory_end(int i, ns elapsed)
         if (ev->factory.cascade) {
             ev->factory.cascade_ns += elapsed;
             ev->factory.cascade_scan += ev->factory.root_scan;
+            if (i != MAX_FACTORIES)
+                probe_factories[i].cascade_ns += elapsed;
         }
         ev->factory.root_scan = 0;
     }

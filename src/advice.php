@@ -176,8 +176,8 @@ function advice(array $f, array $events, ?string $project = null, int $tests = 0
             'symfony' => 'If they need no container, extend PHPUnit\Framework\TestCase instead of KernelTestCase.',
             'generic' => 'If they need no framework, extend PHPUnit\Framework\TestCase.',
         ], $fw),
-        // A cold cache builds once in each process: more builds than processes mean the cached container is invalidated.
-        'kernel_reboot_churn' => ($f['container_builds'] ?? 0) > max(1, $processes)
+        // A cold cache builds once in each process that runs these cases: more builds mean the cached container is invalidated.
+        'kernel_reboot_churn' => ($f['container_builds'] ?? 0) > max(1, min($processes, $f['cases'] ?? 1))
             ? 'The kernel boots several times per test, and its container is built again. ' . containerHint($f['container_builds'], $f['container_build_ns'] ?? 0)
             : pick([
             'symfony' => 'The kernel boots several times per test. Call $client->disableReboot() when requests can share a kernel.',
@@ -204,8 +204,8 @@ function advice(array $f, array $events, ?string $project = null, int $tests = 0
  */
 function hashingAdvice(array $f): string
 {
-    $hasher = ['laravel' => 'laravel/framework', 'symfony' => 'symfony/password-hasher'][$f['framework']] ?? null;
-    if ($hasher !== null && isset($f['site']) && !in_array($hasher, $f['packages'] ?? [], true)) {
+    $hashers = ['laravel' => ['laravel/framework', 'illuminate/hashing'], 'symfony' => ['symfony/password-hasher']][$f['framework']] ?? null;
+    if ($hashers !== null && isset($f['site']) && !array_intersect($hashers, $f['packages'] ?? [])) {
         return 'password_hash() runs at the site without the framework\'s hasher, so its test settings do not apply to it. '
             . 'Make the cost configurable there and use the lowest one in tests (cost 4 for bcrypt); never lower production settings.';
     }
