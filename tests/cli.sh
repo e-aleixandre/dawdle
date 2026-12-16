@@ -17,7 +17,7 @@ expect() {
 expect 0 "$cli" --help
 grep -q -- '--min-ms' "$out/stdout"
 expect 0 "$cli" --version
-grep -Fxq 'Dawdle 0.6.1' "$out/stdout"
+grep -Fxq 'Dawdle 0.7.0' "$out/stdout"
 expect 2 "$cli" --format bad vendor/bin/phpunit
 expect 2 "$cli" --min-ms -1 vendor/bin/phpunit
 expect 2 "$cli" --out missing-dir/result.json vendor/bin/phpunit
@@ -68,7 +68,7 @@ expect 0 "$cli" --help vendor/bin/phpunit
 grep -q -- '--php' "$out/stdout"
 expect 0 "$cli" --format json -h no-such-runner
 expect 0 "$cli" --min-ms 5 --version vendor/bin/phpunit
-grep -Fxq 'Dawdle 0.6.1' "$out/stdout"
+grep -Fxq 'Dawdle 0.7.0' "$out/stdout"
 expect 0 "$cli" --bogus --help
 expect 0 "$cli" vendor/bin/phpunit --help
 grep -q -- '--min-ms' "$out/stdout"
@@ -212,7 +212,7 @@ test -f "$cached"
 printf 'invalid module' >"$cached"
 expect 0 env XDG_CACHE_HOME="$heal" "$cli" --build
 test "$(cat "$out/stdout")" = "$cached"
-php -n -d "extension=$cached" -r 'exit(phpversion("dawdle") === "0.6.1" ? 0 : 1);'
+php -n -d "extension=$cached" -r 'exit(phpversion("dawdle") === "0.7.0" ? 0 : 1);'
 
 # A project checked out below a vendor directory, such as a package under development, keeps its own call sites.
 project=$PWD

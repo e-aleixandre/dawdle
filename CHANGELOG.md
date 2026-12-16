@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased]
+## [0.7.0] - 2026-12-16
 
 - `password_hashing` through a framework's hasher (`laravel/framework`, `illuminate/hashing` or `symfony/password-hasher` among its `packages`) is one finding per `scope` for the suite, without `site` or `packages`, instead of one per calling line: one test setting decides its cost, so its cases no longer scatter into many small findings that each rank low while together they hide the `hasher` hotspot. Each example keeps its own `site`. A direct `password_hash()` call keeps its `site` and `packages`. `dawdle merge` folds the per-site findings of reports before 0.7.0 into the scope's finding, giving their examples the site, and `dawdle diff` adds them up to compare with a newer report.
 - `password_hashing` reports the work factor the tests used: `max_cost`, the highest bcrypt `cost` (from `$options`, as an integer or a numeric string such as Laravel's `BCRYPT_ROUNDS`, or this PHP's default when none is given: 10 before PHP 8.4, 12 from 8.4), and `max_time_cost`, the highest Argon2 `time_cost` when given. Only these option values are read, never the password or a salt. The advice starts with it, such as `Observed bcrypt cost 12 in tests (cost 4 is ~256x faster).`, and with cost 4 already in place points to how many passwords the tests hash. Both are maxima in `dawdle merge`; shards before 0.7.0 have neither.
@@ -118,6 +118,7 @@
 - Export the `dawdle/1` JSON report, including runner time, per-file totals, bounded findings and explicitly excluded cases.
 - Choose the PHP binary and build a checked module in a private cache, without global PHP configuration.
 
+[0.7.0]: https://github.com/e-aleixandre/dawdle/compare/v0.6.1...v0.7.0
 [0.6.1]: https://github.com/e-aleixandre/dawdle/compare/v0.6.0...v0.6.1
 [0.6.0]: https://github.com/e-aleixandre/dawdle/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/e-aleixandre/dawdle/compare/v0.4.0...v0.5.0

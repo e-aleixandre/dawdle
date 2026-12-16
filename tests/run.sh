@@ -32,7 +32,7 @@ cp -R ext "$tmp/ext"
     ./configure --enable-dawdle --with-php-config="${PHP_CONFIG:-php-config}" >"$tmp/configure.log"
     make -j2 CFLAGS="-O3 -Wall -Wextra -Werror" >"$tmp/make.log"
     NO_INTERACTION=1 REPORT_EXIT_STATUS=1 make test TESTS=tests/inactive.phpt >"$tmp/phpt.log"
-    php -n -d extension="$tmp/ext/modules/dawdle.so" -r 'exit(phpversion("dawdle")==="0.6.1" ? 0 : 1);'
+    php -n -d extension="$tmp/ext/modules/dawdle.so" -r 'exit(phpversion("dawdle")==="0.7.0" ? 0 : 1);'
 )
 # Only the controller's private spool, pinned by identity, receives a trace.
 spool="$tmp/spool"
