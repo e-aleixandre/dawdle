@@ -180,11 +180,11 @@
         <p class="eyebrow">New in v0.7.0</p>
         <div>
           <h3>Several suites, one report.</h3>
-          <p><code>--children</code> wraps an orchestrator: <code>dawdle --children composer test</code>, <code>bin/runtests --all</code> or any script that starts PHPUnit or Pest processes in turn or at once. Every test process below it joins one <code>dawdle/2</code> report, as workers, and Dawdle exits with the command's status.</p>
+          <p><code>--children</code> wraps an orchestrator: <code>dawdle --children composer test</code>, <code>dawdle --children sh scripts/run-suites.sh</code> or any script that starts PHPUnit or Pest processes in turn or at once. Every test process below it joins one <code>dawdle/2</code> report, as workers, and Dawdle exits with the command's status.</p>
         </div>
         <div>
           <h3>Password cost, as observed.</h3>
-          <p><a href="https://github.com/e-aleixandre/dawdle/blob/main/docs/report.md"><code>password_hashing</code></a> reports <code>max_cost</code> (bcrypt) and <code>max_time_cost</code> (Argon2) from the options the tests passed, never a password or salt. Hashes through the framework's hasher are one finding per <code>scope</code> (<code>app</code> or <code>factory</code>) instead of one per line; a direct <code>password_hash()</code> keeps its <code>site</code>.</p>
+          <p><a href="https://github.com/e-aleixandre/dawdle/blob/main/docs/report.md"><code>password_hashing</code></a> reports <code>max_cost</code> (bcrypt) and <code>max_time_cost</code> (Argon2) from the options the tests used, or PHP's default cost, never a password or salt. Hashes through the framework's hasher are one finding per <code>scope</code> (<code>app</code> or <code>factory</code>) instead of one per line; a direct <code>password_hash()</code> keeps its <code>site</code>.</p>
         </div>
         <div>
           <h3>Since v0.6.0: MySQLi and the database used.</h3>
