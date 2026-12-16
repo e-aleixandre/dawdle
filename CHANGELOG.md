@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased]
+## [0.6.1] - 2026-12-16
 
 - `dataset_churn` counts in `body_other_cases` only rows with outbound HTTP (the `outbound_http` layer), no longer rows that only sent requests to the application, which already count in `body_requests`.
 - `dataset_churn` also needs at least 2 ms of boot, database reset, setUp and tearDown per row, so data providers of fast unit tests no longer qualify.
@@ -111,6 +111,7 @@
 - Export the `dawdle/1` JSON report, including runner time, per-file totals, bounded findings and explicitly excluded cases.
 - Choose the PHP binary and build a checked module in a private cache, without global PHP configuration.
 
+[0.6.1]: https://github.com/e-aleixandre/dawdle/compare/v0.6.0...v0.6.1
 [0.6.0]: https://github.com/e-aleixandre/dawdle/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/e-aleixandre/dawdle/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/e-aleixandre/dawdle/compare/v0.3.1...v0.4.0
