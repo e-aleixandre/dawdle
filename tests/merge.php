@@ -222,6 +222,27 @@ try {
     [$rc, $out, $err] = offline('merge', ['--format=json', $paths[1], write('bad.json', with($excluding(['fiber' => 1]),
         ['totals', 'excluded_by_reason', 'fiber'], 2))]);
     check($rc === 2 && str_contains($err, 'excluded_by_reason'), 'reasons must add up to invalid_tests');
+    // All four cases collect, but the second shard's entire profiler group falls below 1 ms.
+    $profile = static fn(int $cases, int $ns): array => report([
+        'tests' => $cases, 'symfony_profiler_cases' => $cases,
+        'events' => ['SymfonyProfiler' => ['calls' => $cases, 'inclusive_ns' => $ns]],
+        'layers_ns' => ['profiler' => $ns, 'body' => 1_000_000_000 - $ns],
+    ], ['min_ms' => 1], ['tests/A.php' => fileMetrics(1_000_000_000, 100, $cases)
+        + ['layers_ns' => ['profiler' => $ns, 'body' => 1_000_000_000 - $ns]]],
+        $ns < 1_000_000 ? [] : [finding('profiler_in_test', $ns, ['collectors' => ['SymfonyProfiler']])]);
+    $above = write('above.json', $profile(1, 2_000_000));
+    $below = $profile(3, 300_000);
+    $combined = merged([$above, write('below.json', $below)]);
+    $hint = array_column($combined['findings'], 'advice', 'kind')['profiler_in_test'];
+    check(!str_contains($hint, 'minority') && $combined['totals']['symfony_profiler_cases'] === 4,
+        'profiler coverage survives filtering on the second shard');
+    [$rc, , $err] = offline('merge', ['--format=json', $above, write('bad-count.json', with($below, ['totals', 'symfony_profiler_cases'], 4))]);
+    check($rc === 2 && str_contains($err, 'symfony_profiler_cases'), 'profiler coverage cannot exceed the number of cases');
+    unset($below['totals']['symfony_profiler_cases']);
+    $legacy = merged([$above, write('legacy.json', $below)]);
+    $hint = array_column($legacy['findings'], 'advice', 'kind')['profiler_in_test'];
+    check(!str_contains($hint, 'minority') && !isset($legacy['totals']['symfony_profiler_cases']),
+        'an older shard cannot establish profiler coverage');
     // Password hashing: a shard from 0.6.x located framework hashing at each call site, one from 0.7.0 by scope with
     // its sites on the examples and the highest cost. Both merge into one finding; a direct call keeps its own site.
     $case = static fn(string $file, int $index, int $ns, array $extra = []): array

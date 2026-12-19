@@ -11,6 +11,8 @@ use Symfony\Component\Filesystem\Filesystem;
 use Symfony\Component\HttpKernel\Kernel;
 use Symfony\Component\PasswordHasher\Hasher\NativePasswordHasher;
 
+require_once __DIR__ . '/Support/src/cache/ContainerBuilder.php';
+
 final class SampleKernel extends Kernel
 {
     public function __construct(private readonly string $dir)
@@ -41,7 +43,7 @@ final class SampleKernel extends Kernel
 
     public function getCacheDir(): string
     {
-        return $this->dir . '/cache';
+        return $this->dir . '/cache/test';
     }
 
     public function getLogDir(): string
@@ -95,7 +97,7 @@ final class KernelTest extends TestCase
     {
         $kernel = new SampleKernel($this->dir);
         $kernel->boot();
-        $hasher = $kernel->getContainer()->get('dawdle.hasher'); // site: service
+        $hasher = Support\ContainerBuilder::hasher($kernel->getContainer());
         self::assertInstanceOf(NativePasswordHasher::class, $hasher);
         $pdo = new \PDO('sqlite::memory:');
         self::assertSame(1, $pdo->query('SELECT 1')->fetchColumn());
@@ -107,6 +109,6 @@ final class KernelTest extends TestCase
         $kernel = new SampleKernel($this->dir);
 
         self::assertSame('test', $kernel->getEnvironment());
-        self::assertDirectoryDoesNotExist($this->dir . '/cache');
+        self::assertDirectoryDoesNotExist($this->dir . '/cache/test');
     }
 }

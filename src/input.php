@@ -157,6 +157,9 @@ function readReport(string $path, string $side): stdClass
     if ((!$t->tests && !$t->invalid_tests) || $t->clipped_tests > $t->tests) {
         throw new RuntimeException("$error consistent case counts.");
     }
+    if (isset($t->symfony_profiler_cases) && (!counter($t->symfony_profiler_cases) || $t->symfony_profiler_cases > $t->tests)) {
+        throw new RuntimeException("$error totals.symfony_profiler_cases.");
+    }
     // Present only when some case clipped: the cases each bounded table clipped.
     if (isset($t->clipped_limits) && (!$t->clipped_limits instanceof stdClass
         || array_filter((array) $t->clipped_limits, static fn(mixed $n): bool => !counter($n) || $n > $t->clipped_tests))) {

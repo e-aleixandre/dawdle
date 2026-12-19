@@ -350,7 +350,13 @@ $laravelLoop = findings($loop('Factory', 20))['factory_loop'] ?? [];
 expect(count($laravelLoop) === 1 && $laravelLoop[0]['file'] === 'Test.php' && $laravelLoop[0]['framework'] === 'laravel'
     && $laravelLoop[0]['calls'] === 20 && $laravelLoop[0]['max_builds'] === 20 && $laravelLoop[0]['exposed_ns'] === 2_000_000
     && str_contains($laravelLoop[0]['advice'], 'up to 20 separate factory builds') && str_contains($laravelLoop[0]['advice'], '->raw()')
+    && str_contains($laravelLoop[0]['advice'], 'make() or raw()') && str_contains($laravelLoop[0]['advice'], 'no model events')
+    && str_contains($laravelLoop[0]['advice'], 'if the test persists rows')
     && !isset(findings($loop('Factory', 20))['factory_cascade']), 'Laravel factory loop recipe');
+$hashed = findings(sample(['Factory' => [20, 200_000], 'FactoryBcrypt' => [20, 2_000_000]],
+    RUNTIME_ROW . "F\t20\t0\t1\t2200000\t0\t0\n"));
+expect(str_contains($hashed['factory_loop'][0]['advice'], 'Check password_hashing first')
+    && !str_contains($laravelLoop[0]['advice'], 'password_hashing'), 'flag possible overlap only when factories hash passwords');
 $foundryLoop = findings($loop('Foundry', 30))['factory_loop'][0] ?? [];
 expect(($foundryLoop['framework'] ?? null) === 'foundry' && str_contains($foundryLoop['advice'], 'flush_after()')
     && !str_contains($foundryLoop['advice'], 'raw()'), 'Foundry factory loop recipe');
@@ -628,6 +634,8 @@ expect(str_contains($logger, 'doctrine.dbal.logging: false') && !str_contains($l
 expect(str_contains($both, 'doctrine.dbal.logging: false') && str_contains($both, 'doctrine.dbal.profiling: false')
     && str_contains($both, "getCollector('db')"), 'both middlewares');
 $profiled = sample(['SymfonyProfiler' => [6, 2_000_000]]);
+expect(report($profiled . $debug . sample(), 10)['totals']['symfony_profiler_cases'] === 2,
+    'profiler coverage counts each valid case once even without any exported finding');
 $selective = findings($profiled . sample() . sample())['profiler_in_test'][0]['advice'];
 expect(str_contains($selective, 'enableProfiler()') && !str_contains($selective, 'collect: false'), 'count cases, not profiler calls');
 $widespread = findings($profiled . $debug . sample(), 1)['profiler_in_test'][0]['advice'];

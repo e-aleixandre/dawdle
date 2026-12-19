@@ -506,10 +506,14 @@ $checks = [
     },
 
     'DoctrineReadsTest' => static function (string $raw, string $name): void {
-        $r = validate($name, $raw, 6);
-        checkReads($r, 'body', 'DoctrineLazyLoad', ['testCollections', 'testProxies', 'testProxyGetter'], $name, 'JOIN FETCH');
+        $r = validate($name, $raw, 7);
+        checkReads($r, 'body', 'DoctrineLazyLoad', ['testCollections', 'testProxies', 'testProxyGetter', 'testGetterThroughPropertyAccess'],
+            $name, 'JOIN FETCH');
         $loads = examples(found($r, 'lazy_loading'));
         ensure($loads['testProxyGetter']['finding']['site'] === markedSite($name, 'getter'), 'caller of the entity getter');
+        $via = $loads['testGetterThroughPropertyAccess']['finding'];
+        ensure($via['site'] === markedSite($name, 'accessor') && in_array('symfony/property-access', $via['packages'], true),
+            'getter caller and intervening Composer package');
         ensure($loads['testProxies']['finding']['site'] === markedSite($name, 'direct'), 'direct proxy property access');
         foreach (found($r, 'lazy_loading') as $f) {
             ensure($f['packages'][0] === 'doctrine/orm' && $f['framework'] === 'doctrine', "$name: lazy loads inside Doctrine");
@@ -902,7 +906,7 @@ $checks = [
         $t = $r['totals'];
         ensure($t['kernel_inits'] === 7, 'Symfony initialization count');
         $hash = examples(found($r, 'password_hashing'))['testBootThenSql'];
-        ensure($hash['site'] === markedSite($name, 'service'), 'caller outside the compiled service factory');
+        ensure($hash['site'] === markedSite('Support/src/cache/ContainerBuilder', 'service'), 'caller outside the compiled service factory');
         $boots = array_map(static fn(array $x): int => $x['boots'], examples(found($r, 'over_booted_test')));
         ensure(count($boots) === 2 && $boots['testBootsContainerWithColdCache'] === 1 && $boots['testRebootsKernelFiveTimes'] === 5, 'Symfony boot controls');
         $churn = found($r, 'kernel_reboot_churn');

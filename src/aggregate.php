@@ -27,6 +27,7 @@ final class Aggregate
     private int $processes = 0;
     /** Every report counted its excluded cases by reason; shards from older versions did not. */
     private bool $reasons = true;
+    private bool $profilerCoverage = true;
 
     public function __construct()
     {
@@ -39,6 +40,9 @@ final class Aggregate
         $totals = $report['totals'];
         add($this->totals, $totals);
         $this->reasons = $this->reasons && array_sum($totals['excluded_by_reason'] ?? []) === $totals['invalid_tests'];
+        if ($totals['tests'] && !isset($totals['symfony_profiler_cases'])) {
+            $this->profilerCoverage = false;
+        }
         $this->drivers += array_fill_keys($report['database_drivers'] ?? [], true);
         $this->processes += $report['processes'] ?? 1;
         foreach ($report['files'] as $path => $metrics) {
@@ -109,11 +113,15 @@ final class Aggregate
         if (!$this->reasons) {
             unset($totals['excluded_by_reason']);
         }
+        // Old shards may have omitted findings below their threshold. Never infer coverage from them.
+        if (!$this->profilerCoverage) {
+            unset($totals['symfony_profiler_cases']);
+        }
         $drivers = array_keys($this->drivers);
         sort($drivers);
         return ['frameworks' => frameworks($this->totals['events'] ?? [], $this->outside['events'] ?? []),
             'database_drivers' => $drivers, 'totals' => $totals] + $outside + ['excluded' => $this->excluded,
-            'findings' => $this->findings->report($minNs, $this->totals, $this->files, $project, $this->processes),
+            'findings' => $this->findings->report($minNs, $totals, $this->files, $project, $this->processes),
             'slowest' => $this->slowest, 'files' => $this->files];
     }
 }

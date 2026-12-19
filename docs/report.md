@@ -247,7 +247,7 @@ One exception: **`repeated_reads` is always reported when one identical SELECT r
 
 `site` and `packages` say where a call came from, without vendor paths:
 
-- `site`: `file:line` of the first **application** frame that led to the call, within 64 frames, skipping eval, generated Doctrine proxies, `var/cache/` and compiled Symfony service directories under `cache/Container*/`. For SQL, application classes that implement a DBAL driver, connection or statement (such as a driver middleware) carry the statement and are skipped too: the site is the code that called DBAL. It is relative to the working directory. Absent when no application frame is found.
+- `site`: `file:line` of the first **application** frame that led to the call, within 64 frames, skipping eval, generated Doctrine proxies, `var/cache/` and compiled Symfony containers and service factories under `cache/` (including `cache/test/Container*/`). For SQL, application classes that implement a DBAL driver, connection or statement (such as a driver middleware) carry the statement and are skipped too: the site is the code that called DBAL. It is relative to the working directory. Absent when no application frame is found.
 - `packages`: the Composer packages (`vendor/name`) the call went through between the call and that application frame, innermost first, without repeats. For `Http::get()` in your code, `packages` could be `["guzzlehttp/guzzle", "laravel/framework"]`: the request goes through Guzzle, inside Laravel's client, called from `site`. Only Composer package names are recorded: never vendor paths, files or lines. A vendor directory that is not a Composer name (`vendor/bin/.phpunit`) gives no package. Absent when the call came straight from application code.
 
 For `sleep` and `lazy_loading`, each case adds up the time of its calls by application caller and reports the one with most time, so a short first call does not hide the loop that follows it (up to 32 callers per case; later ones are not attributed). For boundaries, child processes (`process`), `slow_sql` and `destructive_db_reset`, the slowest call of the case that reaches an application caller supplies `site` and `packages`, so a fast first call does not hide a slow one after it. A later call takes the place only when it took at least twice as long and 1 ms more, so calls of similar cost keep the first one's site and their cases stay one finding. Repeated reads and password hashing keep the first such call. Until a call reaches one, the finding keeps the packages of a call made entirely inside vendor code (the first, or one much slower by the same rule), with no `site`.
@@ -514,8 +514,11 @@ middleware query, exec or statement execution) and `LaravelQueryLog`
 (`logQuery` with query logging enabled). Nested PDO work and Laravel query
 event dispatch (`QueryEvent`, layer `connection`) are not charged to the
 profiler. Wrapper time is exposure, not the cost of the log append alone.
-If fewer than half the valid cases show `SymfonyProfiler` (across collector
-combinations), check for explicit `$client->enableProfiler()` calls rather
+`totals.symfony_profiler_cases` counts valid cases with `SymfonyProfiler`
+across collector combinations, before `--min-ms` filters findings. `merge`
+sums this counter. If an older shard with valid cases lacks it, the merged
+report omits it and makes no claim about the proportion of cases profiled.
+If fewer than half the valid cases show `SymfonyProfiler`, check for explicit `$client->enableProfiler()` calls rather
 than assuming collection is global. `DoctrineLogger` points to
 `doctrine.dbal.logging`; `DoctrineDebug` points to `doctrine.dbal.profiling`.
 Before disabling profiling, check for tests that read `getCollector('db')`:
@@ -609,7 +612,8 @@ Already hydrated collections and ordinary `find()` calls are not proxy loads.
 nested intervals only once. `site` is the application caller with the most
 lazy-load time in the case. When a method on a Doctrine ghost triggers its
 own initialization (VarExporter or native lazy objects), the site is the
-application caller of that method when available. Direct property reads keep
+application caller of that method when available. The same 64-frame walk
+collects intervening packages, including those calling the getter. Direct property reads keep
 their own site.
 
 **Flat factory loops.** `factory_loop` groups cases by test file. With no
@@ -622,7 +626,11 @@ file. `merge` sums the builds and time and keeps the largest `max_builds`;
 `diff` compares exposure by file. This measures calls, not loop syntax:
 Laravel `count(25)->create()` is one call, Foundry `many(25)->create()`
 fans out to 25. Check how many objects the assertions need and whether
-persistence can be batched without skipping necessary model events.
+persistence can be batched without skipping necessary model events. `make()`
+and `raw()` need not persist anything. When factories hash passwords, check
+`password_hashing` first: its time can be part of the loop. The per-case hash
+counter cannot separate flat builds from a cascading root, so the loop's
+ranking does not subtract it.
 
 **Factory cascades.** A root is depth 1. A factory building another factory
 inside it adds one level. A chain of three (`top_level: 1`, `nested: 2`,

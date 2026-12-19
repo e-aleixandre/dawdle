@@ -10,6 +10,7 @@ use Doctrine\DBAL\DriverManager;
 use Doctrine\ORM\EntityManager;
 use Doctrine\ORM\Mapping as ORM;
 use PHPUnit\Framework\TestCase;
+use Symfony\Component\PropertyAccess\PropertyAccess;
 
 require_once __DIR__ . '/Support/OrmConfig.php';
 
@@ -89,6 +90,15 @@ final class DoctrineReadsTest extends TestCase
         $books = $this->em->createQuery('SELECT b FROM ' . Book::class . ' b')->getResult();
         foreach ($books as $book) {
             self::assertSame('private_parameter_canary', $book->shelf->getName()); // site: getter
+        }
+    }
+
+    public function testGetterThroughPropertyAccess(): void
+    {
+        $reader = PropertyAccess::createPropertyAccessor();
+        $books = $this->em->createQuery('SELECT b FROM ' . Book::class . ' b')->getResult();
+        foreach ($books as $book) {
+            self::assertSame('private_parameter_canary', $reader->getValue($book->shelf, 'name')); // site: accessor
         }
     }
 

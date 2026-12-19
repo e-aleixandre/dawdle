@@ -144,9 +144,9 @@ function fewCasesPerProcess(int $tests, int $processes): bool
  * @param ?string $project The profiled project's directory; null when its packages are unknown, as in a merge.
  * @param int $tests Valid cases of the whole run.
  * @param int $processes Test processes that ran them.
- * @param int $profilerCases Cases with Symfony profiler collection, across collector combinations.
+ * @param ?int $profilerCases Valid cases collecting Symfony profiles; unknown with older shards.
  */
-function advice(array $f, array $events, ?string $project = null, int $tests = 0, int $processes = 1, int $profilerCases = 0): string
+function advice(array $f, array $events, ?string $project = null, int $tests = 0, int $processes = 1, ?int $profilerCases = null): string
 {
     $fw = $f['framework'];
     return match ($f['kind']) {
@@ -163,12 +163,13 @@ function advice(array $f, array $events, ?string $project = null, int $tests = 0
         ], $fw),
         'factory_cascade' => cascadeAdvice($f),
         'factory_loop' => "A case makes up to {$f['max_builds']} separate factory builds without children. " . pick([
-            'laravel' => 'Create only the rows the assertions need. When plain rows are enough, insert them in one statement: '
-                . 'Model::insert(Model::factory()->count($n)->raw()).',
+            'laravel' => 'Use make() or raw() for in-memory data. Only if the test persists rows and needs no model events, '
+                . 'casts or relations, consider a bulk insert: Model::insert(Model::factory()->count($n)->raw()).',
             'foundry' => 'Create only the objects the assertions need. If each build flushes, flush once after the batch '
                 . 'or use flush_after() for Foundry-managed persistence.',
             'generic' => 'Create only the records the assertions need, and insert them together.',
-        ], $fw),
+        ], $fw) . (isset($events['FactoryBcrypt']) || isset($events['FactoryArgon']) || isset($events['FactoryHash'])
+            ? ' Check password_hashing first: its time can overlap these builds.' : ''),
         'password_hashing' => hashingAdvice($f),
         'destructive_db_reset' => resetAdvice($f) . resetCost($f),
         'growing_managed_set' => 'Every flush() scans a growing set of managed entities. Flush in batches and clear() the '
@@ -192,7 +193,7 @@ function advice(array $f, array $events, ?string $project = null, int $tests = 0
             'laravel' => 'The application is created several times per test. Avoid refreshApplication() or createApplication() inside a test.',
             'generic' => 'The application boots several times per test. Reuse it within the test where requests allow.',
         ], $fw),
-        'profiler_in_test' => profilerAdvice($f['collectors'] ?? [], 2 * $profilerCases < $tests),
+        'profiler_in_test' => profilerAdvice($f['collectors'] ?? [], $profilerCases !== null && 2 * $profilerCases < $tests),
         'gc_thrashing' => 'The cycle collector runs often for little gain. Look for large object graphs that stay alive '
             . 'between cases (static caches, registries); do not disable GC.',
         'memory_retention' => 'The file retains memory across cases. Check static caches and references that survive tearDown() '

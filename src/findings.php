@@ -129,12 +129,7 @@ final class Findings
     public function report(float $minNs, array $totals, array $files, ?string $project = null, int $processes = 1): array
     {
         $found = [];
-        $profilerCases = 0;
         foreach ($this->groups as $g) {
-            // Each case contributes once, but different collector combinations form separate groups.
-            if ($g['kind'] === 'profiler_in_test' && in_array('SymfonyProfiler', $g['collectors'] ?? [], true)) {
-                $profilerCases += $g['cases'];
-            }
             $g['files'] = count($g['file_set']) + $g['other_files'];
             unset($g['file_set'], $g['other_files']);
             if ($g['exposed_ns'] > 0 && ($g['exposed_ns'] >= $minNs || counted($g)) && shared($g)) {
@@ -146,7 +141,8 @@ final class Findings
         usort($found, static fn(array $a, array $b): int
             => [weight($b, $explained), $b['cases'] ?? 0] <=> [weight($a, $explained), $a['cases'] ?? 0]);
         foreach ($found as &$f) {
-            $f['advice'] = advice($f, $totals['events'] ?? [], $project, $totals['tests'] ?? 0, $processes, $profilerCases);
+            $f['advice'] = advice($f, $totals['events'] ?? [], $project, $totals['tests'] ?? 0, $processes,
+                $totals['symfony_profiler_cases'] ?? null);
         }
         unset($f);
         return array_map(order(...), $found);

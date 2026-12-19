@@ -577,7 +577,8 @@ function ranked(array $entries, string $by, int $limit = MAX_LISTED): array
  */
 function readTrace($fp, ?bool &$complete = null, bool $allowEmpty = false, ?FixtureSeries $fixtures = null, ?DatasetSeries $datasets = null): array
 {
-    $files = $total = $groups = $scans = $slowest = $excluded = $reasons = $leads = $hooks = $drivers = [];
+    $files = $groups = $scans = $slowest = $excluded = $reasons = $leads = $hooks = $drivers = [];
+    $total = ['symfony_profiler_cases' => 0];
     $findings = new Findings();
     $aborted = false;
     $case = $context = $factory = $outside = $outsideHeader = null;
@@ -771,6 +772,10 @@ function readTrace($fp, ?bool &$complete = null, bool $allowEmpty = false, ?Fixt
                 throw new \RuntimeException('Missing runtime measurements; rebuild the native module.');
             }
             $m = metrics($case, $groups, $scans, $context);
+            // Count cases before --min-ms can discard a collector group from a shard.
+            if (isset($groups['SymfonyProfiler'])) {
+                ++$total['symfony_profiler_cases'];
+            }
             if ($leads || $factory !== null) {
                 diagnostics($m, $leads, $factory, $classes);
             }

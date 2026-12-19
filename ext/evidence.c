@@ -172,6 +172,27 @@ static int dbal_transport(const zend_class_entry *ce)
     return 0;
 }
 
+static int ends_with(const char *file, const char *suffix)
+{
+    size_t n = strlen(file), len = strlen(suffix);
+    return n >= len && !strcmp(file + n - len, suffix);
+}
+
+/* A custom cache may include an environment directory before Symfony's
+ * Container<hash>/get*Service.php. A class named ContainerBuilder is not a dump. */
+static int generated_cache(const char *path)
+{
+    const char *cache = strstr(path, "/cache/");
+    if (!cache)
+        return 0;
+    if (strstr(path, "/var/cache/"))
+        return 1;
+    const char *file = strrchr(cache, '/') + 1;
+    const char *container = strstr(cache, "/Container");
+    return ends_with(file, "Container.php") ||
+           (container && container < file - 1 && !strncmp(file, "get", 3) && ends_with(file, "Service.php"));
+}
+
 /* A frame of PHP code with a real source file; generated and eval'd code have none. */
 static const char *source_path(const zend_execute_data *p)
 {
@@ -179,33 +200,53 @@ static const char *source_path(const zend_execute_data *p)
         return NULL;
     const char *path = ZSTR_VAL(p->func->op_array.filename);
     const char *local = project_path(path);
-    /* Symfony dumps services under var/cache or a Container* directory in a custom cache. */
-    const char *container = strstr(local, "/cache/Container");
-    if (strstr(local, "/var/cache/") || (container && strchr(container + strlen("/cache/Container"), '/')))
-        return NULL;
-    return strstr(path, "eval()") || strstr(local, "/__CG__") || strstr(path, "://") ? NULL : path;
+    return strstr(path, "eval()") || strstr(local, "/__CG__") || strstr(path, "://") || generated_cache(local) ? NULL : path;
 }
 
-/* The nearest caller outside vendor and generated code within 64 frames, or
- * NULL, also past DBAL transport with skip_transport. Adds the vendor
- * packages on the way to packages, when given. */
-static zend_execute_data *app_caller(zend_execute_data *e, char *packages, int skip_transport)
+/* For both native and VarExporter ghosts, ProxyFactory's initializer takes
+ * the object first. Only step past a method on that very object: an external
+ * property read, even from another entity of the same class, is the site. */
+static int ghost_method(zend_execute_data *e, const zend_execute_data *caller)
 {
+    if (Z_TYPE(caller->This) != IS_OBJECT || !zend_string_equals_literal(e->func->common.function_name, "loadById"))
+        return 0;
+    zend_execute_data *init = e->prev_execute_data;
+    zval *object = ZEND_CALL_NUM_ARGS(init) ? ZEND_CALL_ARG(init, 1) : NULL;
+    return object && Z_TYPE_P(object) == IS_OBJECT && Z_OBJ_P(object) == Z_OBJ(caller->This);
+}
+
+enum caller_mode { CALLER_APP, CALLER_SQL, CALLER_LAZY };
+
+/* Resolve the site and its package chain together, including vendor frames
+ * between a ghost's getter and its caller. Keep the getter as a fallback. */
+static zend_execute_data *app_caller(zend_execute_data *e, char *packages, enum caller_mode mode)
+{
+    zend_execute_data *getter = NULL;
+    size_t before_getter = 0;
+    packages[0] = 0;
     zend_execute_data *p = e->prev_execute_data;
     for (int i = 0; p && i < 64; i++, p = p->prev_execute_data) {
         const char *path = source_path(p), *name;
         if (!path)
             continue;
-        if (!vendor_path(path)) {
-            if (skip_transport && dbal_transport(p->func->common.scope))
-                continue;
-            return p;
+        if (vendor_path(path)) {
+            size_t n = vendor_package(path, &name);
+            if (n)
+                add_word(packages, PACKAGES_SIZE, name, n);
+            continue;
         }
-        size_t n = packages ? vendor_package(path, &name) : 0;
-        if (n)
-            add_word(packages, PACKAGES_SIZE, name, n);
+        if (mode == CALLER_SQL && dbal_transport(p->func->common.scope))
+            continue;
+        if (mode == CALLER_LAZY && !getter && ghost_method(e, p)) {
+            getter = p;
+            before_getter = strlen(packages);
+            continue;
+        }
+        return p;
     }
-    return NULL;
+    if (getter)
+        packages[before_getter] = 0;
+    return getter;
 }
 
 static void site_line(struct site *site, const zend_execute_data *p)
@@ -218,8 +259,7 @@ static void site_line(struct site *site, const zend_execute_data *p)
 /* Where a call came from. Without an application caller, only its packages. */
 static void locate(zend_execute_data *e, struct site *site, int skip_transport)
 {
-    site->packages[0] = 0;
-    site_line(site, app_caller(e, site->packages, skip_transport));
+    site_line(site, app_caller(e, site->packages, skip_transport ? CALLER_SQL : CALLER_APP));
 }
 
 /* Locate a call unless an application caller is already known. A call made
@@ -255,28 +295,11 @@ static void slowest_site(zend_execute_data *e, struct slowest *s, ns elapsed, in
     }
 }
 
-/* For both native and VarExporter ghosts, ProxyFactory's initializer takes
- * the object first. Only step past a method on that very object: an external
- * property read, even from another entity of the same class, is the site. */
-static int ghost_method(zend_execute_data *e, const zend_execute_data *caller)
-{
-    if (!caller || Z_TYPE(caller->This) != IS_OBJECT ||
-        !zend_string_equals_literal(e->func->common.function_name, "loadById"))
-        return 0;
-    zend_execute_data *init = e->prev_execute_data;
-    zval *object = ZEND_CALL_NUM_ARGS(init) ? ZEND_CALL_ARG(init, 1) : NULL;
-    return object && Z_TYPE_P(object) == IS_OBJECT && Z_OBJ_P(object) == Z_OBJ(caller->This);
-}
-
 /* The row of a call's application caller, located on its first call; -1 when the table is full. */
 static int timed_site(struct timed_sites *t, zend_execute_data *e)
 {
-    zend_execute_data *p = app_caller(e, NULL, 0);
-    if (t == &lazy_sites && ghost_method(e, p)) {
-        zend_execute_data *outer = app_caller(p, NULL, 0);
-        if (outer)
-            p = outer;
-    }
+    char packages[PACKAGES_SIZE];
+    zend_execute_data *p = app_caller(e, packages, t == &lazy_sites ? CALLER_LAZY : CALLER_APP);
     const zend_string *file = p ? p->func->op_array.filename : NULL;
     uint32_t line = p ? p->opline->lineno : 0;
     for (unsigned i = 0; i < t->count; i++)
@@ -288,8 +311,7 @@ static int timed_site(struct timed_sites *t, zend_execute_data *e)
     t->rows[t->count].line = line;
     t->rows[t->count].time = 0;
     struct site *site = &t->rows[t->count].site;
-    site->packages[0] = 0;
-    app_caller(e, site->packages, 0);
+    memcpy(site->packages, packages, strlen(packages) + 1);
     site_line(site, p);
     return (int)t->count++;
 }
