@@ -22,6 +22,11 @@ class Shelf
     #[ORM\Column]
     public string $name;
 
+    public function getName(): string
+    {
+        return $this->name;
+    }
+
     #[ORM\OneToMany(mappedBy: 'shelf', targetEntity: Book::class)]
     public Collection $books;
 }
@@ -78,6 +83,15 @@ final class DoctrineReadsTest extends TestCase
         $this->checkBooks('SELECT b FROM ' . Book::class . ' b');
     }
 
+    public function testProxyGetter(): void
+    {
+        // ORM 3 always uses ghosts (native on PHP 8.4+); ORM 2 uses traditional proxies here.
+        $books = $this->em->createQuery('SELECT b FROM ' . Book::class . ' b')->getResult();
+        foreach ($books as $book) {
+            self::assertSame('private_parameter_canary', $book->shelf->getName()); // site: getter
+        }
+    }
+
     public function testJoinFetchProxies(): void
     {
         $this->checkBooks('SELECT b, s FROM ' . Book::class . ' b JOIN b.shelf s');
@@ -93,7 +107,7 @@ final class DoctrineReadsTest extends TestCase
         $books = $this->em->createQuery($dql)->getResult();
         self::assertCount(6, $books);
         foreach ($books as $book) {
-            self::assertSame('private_parameter_canary', $book->shelf->name);
+            self::assertSame('private_parameter_canary', $book->shelf->name); // site: direct
         }
     }
 }

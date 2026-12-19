@@ -262,6 +262,8 @@ function run(array $args): int
                 . " is active in the runner and can affect timings. Disable coverage and profiling before measuring.\n");
         }
         $doc = profile($runner, $module, $scratch, $format === 'json', $min, $mask, $rc, $opts['children']);
+        // Only the report honors the caller's umask; the spool stays private.
+        umask($mask);
         emitReport($doc, $format, $out);
         if ($format === 'human') {
             human($doc);

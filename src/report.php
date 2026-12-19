@@ -23,6 +23,9 @@ const MAX_FACTORIES = 64;
 /** Identical SELECTs in one scope that make a lead, mirrored by REPEATED_READS. */
 const REPEATED_READS = 5;
 
+/** Independent top-level builds in one case, not the number of rows a batch produces. */
+const FACTORY_LOOP_BUILDS = 20;
+
 /** Shortest library sleep that can count as retry back-off, mirrored by RETRY_SLEEP_NS. */
 const RETRY_SLEEP_NS = 1_000_000;
 
@@ -442,6 +445,12 @@ function diagnostics(array &$m, array &$leads, ?array $factory, array $classes):
                 $leads['shared_child_factory'] = ['scope' => 'child', 'factory' => (string) $child,
                     'exposed_ns' => $children[$child]['nested_ns'], 'nested' => $children[$child]['nested']];
             }
+        }
+        // Below the cascade threshold at most one root has a child. Exclude that root and all its time.
+        $flat = $top - $nested;
+        if ($nested < 2 && $flat >= FACTORY_LOOP_BUILDS) {
+            $leads['factory_loop'] = ['exposed_ns' => $factory['inclusive_ns'] - $factory['cascade_ns'],
+                'calls' => $flat, 'max_builds' => $flat];
         }
     }
     if (clipped($m, CLIP_SQL)) {
@@ -990,5 +999,11 @@ function findingPlace(array $f): string
     };
     $x = $f['examples'][0];
     return ($place !== '' ? "$place; " : '') . "e.g. {$x['file']}::{$x['method']} (#{$x['case_index']})"
-        . (isset($x['site']) ? " at {$x['site']}" : '');
+        . (isset($x['site']) ? " at {$x['site']}" : '')
+        . match ($f['kind']) {
+            'repeated_reads' => isset($x['peak_select_count'])
+                ? ": {$x['peak_select_count']} identical SELECTs in this example (peak: {$f['peak_select_count']})" : '',
+            'memory_retention' => '. File mem_retained_bytes sums net changes across cases and can exceed peak_mem_bytes.',
+            default => '',
+        };
 }

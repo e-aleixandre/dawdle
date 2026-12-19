@@ -18,6 +18,8 @@ final class IsolatedFixtureTest extends TestCase
 
     protected function setUp(): void
     {
+        // Leave headroom for cold PHPUnit code after setup, particularly in an isolated process.
+        usleep(120_000);
         $this->db = new PDO('sqlite::memory:');
         $this->db->exec('CREATE TABLE notes (id INTEGER)');
         $rows = self::ROWS + (str_starts_with($this->name(), 'testSame') ? 0 : strlen($this->name()));

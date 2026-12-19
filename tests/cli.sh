@@ -157,6 +157,27 @@ expect 2 "$cli" --children sh -c 'exit 0'
 grep -q 'No test cases observed.*With --children' "$out/stderr"
 echo 'OK: --children profiles the PHPUnit runs of any command'
 
+# --out follows the caller's umask in every command, while the spool stays private.
+mode() { php -n -r 'printf("%o", fileperms($argv[1]) & 0777);' "$1"; }
+expect 0 sh -c 'umask 027; exec "$@"' sh "$cli" --format=json --out "$out/umask-run.json" vendor/bin/phpunit --no-configuration "$fixture"
+test "$(mode "$out/umask-run.json")" = 640
+expect 0 sh -c 'umask 027; exec "$@"' sh "$cli" diff --out "$out/umask-diff.json" "$out/reference" "$out/reference"
+test "$(mode "$out/umask-diff.json")" = 640
+expect 0 sh -c 'umask 027; exec "$@"' sh "$cli" merge --out "$out/umask-merge.json" "$out/reference" "$out/reference"
+test "$(mode "$out/umask-merge.json")" = 640
+expect 0 sh -c 'umask 077; exec "$@"' sh "$cli" merge --out "$out/umask-private.json" "$out/reference" "$out/reference"
+test "$(mode "$out/umask-private.json")" = 600
+# While the runner is alive, a permissive umask must not open the scratch directory or its spool.
+cat >"$out/spool-mode.php" <<'PHP'
+<?php
+foreach (glob(sys_get_temp_dir() . '/dawdle-*/spool') as $d) {
+    printf("SPOOL:%o:%o\n", fileperms($d) & 0777, fileperms(dirname($d)) & 0777);
+}
+PHP
+expect 2 sh -c 'umask 027; exec "$@"' sh env TMPDIR="$spool" "$cli" "$out/spool-mode.php"
+grep -Fxq 'SPOOL:700:700' "$out/stdout"
+test -z "$(ls -A "$spool")"
+
 # PHP selection: --php wins over PHP_BINARY, controller and runner share it.
 real=$(php -r 'echo PHP_BINARY;')
 mkdir "$out/phpbin"

@@ -1,5 +1,14 @@
 # Changelog
 
+## [Unreleased]
+
+- New `factory_loop` finding in `dawdle/2`: at least 20 independent factory builds in a case below the cascade threshold. It excludes time building related objects, groups by file, and supports `merge` and `diff`.
+- Call sites skip generated Symfony cache files. Doctrine ghost loads through an entity getter point to its application caller when available.
+- `profiler_in_test` separates DBAL profiling from logging and recognizes selective Symfony collection. Advice for framework-only scans and repeated reads alongside polling now reflects those contexts.
+- The terminal distinguishes an example's SELECT count from the peak and cumulative memory retention from peak usage.
+- `--out` follows the caller's umask for profiling, `merge` and `diff`; temporary traces remain private. Use `umask 077` for private reports.
+- Hardened integration checks against scheduling delays on shared CI runners.
+
 ## [0.7.0] - 2026-12-16
 
 - `password_hashing` through a framework's hasher (`laravel/framework`, `illuminate/hashing` or `symfony/password-hasher` among its `packages`) is one finding per `scope` for the suite, without `site` or `packages`, instead of one per calling line: one test setting decides its cost, so its cases no longer scatter into many small findings that each rank low while together they hide the `hasher` hotspot. Each example keeps its own `site`. A direct `password_hash()` call keeps its `site` and `packages`. `dawdle merge` folds the per-site findings of reports before 0.7.0 into the scope's finding, giving their examples the site, and `dawdle diff` adds them up to compare with a newer report.

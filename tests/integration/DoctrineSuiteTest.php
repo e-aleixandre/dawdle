@@ -37,7 +37,8 @@ final class DoctrineSuiteTest extends TestCase
         (new class implements FixtureInterface {
             public function load(ObjectManager $manager): void
             {
-                // Large enough to stay most of each case when a body loads classes on a busy host.
+                // Model a slow fixture source so setup dominates even with a cold repository or a busy host.
+                usleep(120_000);
                 for ($i = 0; $i < 1000; ++$i) {
                     $manager->persist(new Sample());
                 }

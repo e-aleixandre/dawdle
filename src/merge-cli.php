@@ -43,12 +43,7 @@ function runMerge(array $args): int
     }
     checkOutput($out);
     $doc = mergeReports($paths, $buckets ?? count($paths));
-    $mask = umask(0077);
-    try {
-        emitReport($doc, $format, $out);
-    } finally {
-        umask($mask);
-    }
+    emitReport($doc, $format, $out);
     if ($format === 'human') {
         humanMerge($doc);
     }

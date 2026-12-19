@@ -189,6 +189,20 @@ function checkCascades(array $report, string $namespace, int $top, int $nested, 
     }
 }
 
+/** One factory loop, of one case, located at its test file and measured by the case's flat builds. */
+function checkFactoryLoop(array $report, string $name, int $top, int $nested, string $method, string $framework, string $recipe): void
+{
+    $profile = $report['totals']['factory_profile'];
+    ensure($profile['top_level'] === $top && $profile['nested'] === $nested, "$name: factory profile counts");
+    $loops = found($report, 'factory_loop');
+    $x = $loops[0]['examples'][0] ?? [];
+    ensure(count($loops) === 1 && $loops[0]['cases'] === 1 && $x['method'] === $method && $loops[0]['file'] === $x['file']
+        && str_ends_with($x['file'], "$name.php") && $loops[0]['calls'] === 25 && $loops[0]['max_builds'] === 25,
+        "$name: one loop of 25 builds at its file");
+    ensure($x['exposed_ns'] > 0 && $x['exposed_ns'] < $profile['inclusive_ns'] && $loops[0]['framework'] === $framework
+        && str_contains($loops[0]['advice'], $recipe), "$name: flat build time and recipe");
+}
+
 /**
  * Boundary calls are located by their caller: outbound HTTP has a diagnosis of
  * its own, the others are hotspots on their layer. Every unlisted case is a
@@ -283,7 +297,8 @@ $checks = [
         $debug = array_combine(array_map(static fn(array $f): string => implode(',', $f['collectors']), found($r, 'profiler_in_test')),
             found($r, 'profiler_in_test'));
         ensure(count($debug) === 3 && $debug['SymfonyProfiler']['examples'][0]['method'] === 'testProfilerEnabledCollects'
-            && str_contains($debug['SymfonyProfiler']['advice'], 'collect: false'), 'enabled Symfony profiler only');
+            && str_contains($debug['SymfonyProfiler']['advice'], 'enableProfiler()')
+            && !str_contains($debug['SymfonyProfiler']['advice'], 'collect: false'), 'enabled Symfony profiler only');
         ensure($debug['DoctrineDebug']['examples'][0]['method'] === 'testDebugMiddlewareCollectsQueries', 'Symfony Doctrine debug middleware');
         // Query-budget tests read the db collector: turning DBAL profiling off would empty it without failing them.
         ensure(preg_match("~getCollector\\('db'\\).*profiling off~s", $debug['DoctrineDebug']['advice']) === 1, 'check the db collector first');
@@ -297,7 +312,8 @@ $checks = [
         exact($r['totals'], ['QueryEvent' => 4], $name);
         $ddl = found($r, 'destructive_db_reset');
         ensure(count($ddl) === 1 && $ddl[0]['cases'] === 2 && array_column($ddl[0]['examples'], 'ddl_ops') === [3, 3]
-            && $ddl[0]['framework'] === 'laravel' && $ddl[0]['scope'] === 'body', 'Laravel direct and prepared DDL');
+            && $ddl[0]['framework'] === 'laravel' && $ddl[0]['scope'] === 'body'
+            && $ddl[0]['site'] === markedSite($name, 'ddl'), 'Laravel direct and prepared DDL');
         $debug = found($r, 'profiler_in_test');
         $log = examples($debug);
         ensure(count($debug) === 1 && $debug[0]['collectors'] === ['LaravelQueryLog'] && $debug[0]['cases'] === 2 && $debug[0]['calls'] === 4
@@ -326,6 +342,8 @@ $checks = [
         $sleep = examples(found($r, 'sleep'));
         ensure($sleep['testFixedDelay']['finding']['pattern'] === 'fixed' && $sleep['testFixedDelay']['max_sleep_ns'] > 0, 'fixed delay');
         ensure($sleep['testPollDatabase']['finding']['pattern'] === 'polling' && $sleep['testPollDatabase']['calls'] === 2, 'SQL polling');
+        $reads = examples(found($r, 'repeated_reads'))['testPollDatabase']['finding'];
+        ensure($reads['polling_cases'] === 1 && str_contains($reads['advice'], 'state change'), 'repeated polling reads');
         ensure($sleep['testWaitForProcess']['finding']['pattern'] === 'polling' && $sleep['testWaitForProcess']['spawns_in_case'] === 1, 'child wait');
         // Polling children lasts as long as they run: the recipe is about the children, not the interval or a clock.
         $children = $sleep['testPollChildren'];
@@ -413,7 +431,7 @@ $checks = [
 
     'IsolatedFixtureTest' => static function (string $raw, string $name): void {
         $world = found(validate($name, $raw, 6), 'repeated_fixture_world');
-        $x = $world[0]['examples'][0];
+        $x = $world[0]['examples'][0] ?? [];
         ensure(count($world) === 1 && $world[0]['cases'] === 3 && $x['method'] === 'testSameA' && $x['shared_cases'] === 3
             && $x['processes'] === 1 && $x['setup_sql_ops'] === 30001, 'one serial setup shape, distinct controls');
     },
@@ -424,6 +442,19 @@ $checks = [
             'testCascadeRepeatsPerRow' => [1, 6, 3],
             'testRepeatedChildren' => [2, 3, 2],
         ], 'recycle()');
+    },
+
+    // A loop of separate builds is the file's factory loop; one batch, a short loop and a cascading loop are not.
+    'LaravelFactoryLoopTest' => static function (string $raw, string $name): void {
+        $r = validate($name, $raw, 4);
+        checkFactoryLoop($r, $name, 70, 25, 'testLoopOfCreates', 'laravel', '->raw()');
+        ensure(array_column(examples(found($r, 'factory_cascade')), 'method') === ['testLoopThatCascades'],
+            "$name: the cascading loop stays a cascade");
+    },
+    'FoundryFactoryLoopTest' => static function (string $raw, string $name): void {
+        $r = validate($name, $raw, 2);
+        checkFactoryLoop($r, $name, 30, 0, 'testManyFlatCreates', 'foundry', 'flush_after()');
+        ensure(!found($r, 'factory_cascade'), "$name: flat builds are no cascade");
     },
 
     // The flushes inside a cascade are the growing unit of work: it ranks first, and the cascade says so.
@@ -473,8 +504,11 @@ $checks = [
     },
 
     'DoctrineReadsTest' => static function (string $raw, string $name): void {
-        $r = validate($name, $raw, 5);
-        checkReads($r, 'body', 'DoctrineLazyLoad', ['testCollections', 'testProxies'], $name, 'JOIN FETCH');
+        $r = validate($name, $raw, 6);
+        checkReads($r, 'body', 'DoctrineLazyLoad', ['testCollections', 'testProxies', 'testProxyGetter'], $name, 'JOIN FETCH');
+        $loads = examples(found($r, 'lazy_loading'));
+        ensure($loads['testProxyGetter']['finding']['site'] === markedSite($name, 'getter'), 'caller of the entity getter');
+        ensure($loads['testProxies']['finding']['site'] === markedSite($name, 'direct'), 'direct proxy property access');
         foreach (found($r, 'lazy_loading') as $f) {
             ensure($f['packages'][0] === 'doctrine/orm' && $f['framework'] === 'doctrine', "$name: lazy loads inside Doctrine");
         }
@@ -487,9 +521,10 @@ $checks = [
         exact($t, ['LazyLoad' => 2, 'Sleep' => 2], $name);
         $lazy = found($r, 'lazy_loading');
         $sleep = $t['events']['Sleep']['inclusive_ns'];
-        // Both sleeps run inside a lazy load; counting the overlap twice would add the first 40 ms sleep again.
+        // The only lazy event is Eloquent's. Its inclusive counter measures the same union independently,
+        // without guessing how long the relationship code around the two sleeps took.
         ensure(count($lazy) === 1 && $lazy[0]['calls'] === 2 && $lazy[0]['exposed_ns'] >= $sleep
-            && $lazy[0]['exposed_ns'] < $sleep + 20_000_000 && $lazy[0]['exposed_ns'] <= $t['wall_ns'], "$name: lazy time is a union");
+            && $lazy[0]['exposed_ns'] === $t['events']['LazyLoad']['inclusive_ns'] && $lazy[0]['exposed_ns'] <= $t['wall_ns'], "$name: lazy time is a union");
     },
 
     'LaravelReadsTest' => static function (string $raw, string $name): void {
@@ -816,9 +851,9 @@ $checks = [
             && str_ends_with($map[0]['file'], "$name.php"), 'clear breaks heavy revisits');
         ensure($x['scans'] === 6 && $x['peak_visits'] === 1000 && $x['revisit_pct'] == 100, 'Doctrine plateau');
         ensure(!found($r, 'growing_managed_set'), 'plateau is not growth');
-        $world = found($r, 'repeated_fixture_world')[0]['examples'][0];
+        $world = found($r, 'repeated_fixture_world')[0]['examples'][0] ?? [];
         // The schema SchemaTool creates in setUp is the reset's own work, not the fixture's.
-        ensure($world['shared_cases'] >= 3 && $world['setup_flushes'] === 1 && $world['setup_sql_ops'] === 1000, 'Doctrine fixture work');
+        ensure(($world['shared_cases'] ?? 0) >= 3 && $world['setup_flushes'] === 1 && $world['setup_sql_ops'] === 1000, 'Doctrine fixture work');
         ensure(!found($r, 'destructive_db_reset') && $r['totals']['layers_ns']['database_reset'] > 0, 'SchemaTool is a reset');
     },
 
@@ -864,6 +899,8 @@ $checks = [
         $r = validate($name, $raw, 4);
         $t = $r['totals'];
         ensure($t['kernel_inits'] === 7, 'Symfony initialization count');
+        $hash = examples(found($r, 'password_hashing'))['testBootThenSql'];
+        ensure($hash['site'] === markedSite($name, 'service'), 'caller outside the compiled service factory');
         $boots = array_map(static fn(array $x): int => $x['boots'], examples(found($r, 'over_booted_test')));
         ensure(count($boots) === 2 && $boots['testBootsContainerWithColdCache'] === 1 && $boots['testRebootsKernelFiveTimes'] === 5, 'Symfony boot controls');
         $churn = found($r, 'kernel_reboot_churn');
@@ -873,7 +910,7 @@ $checks = [
         ensure($t['layers_ns']['kernel'] > 0, "$name: kernel layer has no time");
         positive($t, ['Kernel', 'InitContainer'], $name);
         // Each case boots with its own cache directory, so the container is built once per case that boots.
-        exact($t, ['Container' => 1, 'BuildContainer' => 3], $name);
+        exact($t, ['Container' => 2, 'BuildContainer' => 3], $name);
         ensure(calls($t, 'Kernel') >= 2, "$name: boot and shutdown must both be observed");
     },
 

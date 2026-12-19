@@ -45,13 +45,15 @@ void evidence_start(void)
     cwd_len = getcwd(cwd, sizeof cwd) ? strlen(cwd) : 0;
 }
 
-/* A path in a vendor directory, counted from the working directory for files
- * below it, and from the root for the rest. */
+/* Ignore vendor and cache directories above the checkout itself. */
+static const char *project_path(const char *path)
+{
+    return cwd_len && !strncmp(path, cwd, cwd_len) && path[cwd_len] == '/' ? path + cwd_len : path;
+}
+
 int vendor_path(const char *path)
 {
-    if (cwd_len && !strncmp(path, cwd, cwd_len) && path[cwd_len] == '/')
-        path += cwd_len;
-    return strstr(path, "/vendor/") != NULL;
+    return strstr(project_path(path), "/vendor/") != NULL;
 }
 
 /* Starting the application or resetting the database: framework work that
@@ -176,7 +178,12 @@ static const char *source_path(const zend_execute_data *p)
     if (!p->func || p->func->type != ZEND_USER_FUNCTION || !p->opline)
         return NULL;
     const char *path = ZSTR_VAL(p->func->op_array.filename);
-    return strstr(path, "eval()") || strstr(path, "/__CG__") || strstr(path, "://") ? NULL : path;
+    const char *local = project_path(path);
+    /* Symfony dumps services under var/cache or a Container* directory in a custom cache. */
+    const char *container = strstr(local, "/cache/Container");
+    if (strstr(local, "/var/cache/") || (container && strchr(container + strlen("/cache/Container"), '/')))
+        return NULL;
+    return strstr(path, "eval()") || strstr(local, "/__CG__") || strstr(path, "://") ? NULL : path;
 }
 
 /* The nearest caller outside vendor and generated code within 64 frames, or
@@ -201,13 +208,18 @@ static zend_execute_data *app_caller(zend_execute_data *e, char *packages, int s
     return NULL;
 }
 
+static void site_line(struct site *site, const zend_execute_data *p)
+{
+    site->where[0] = 0;
+    if (p)
+        snprintf(site->where, sizeof site->where, "%s:%u", ZSTR_VAL(p->func->op_array.filename), p->opline->lineno);
+}
+
 /* Where a call came from. Without an application caller, only its packages. */
 static void locate(zend_execute_data *e, struct site *site, int skip_transport)
 {
-    site->where[0] = site->packages[0] = 0;
-    zend_execute_data *p = app_caller(e, site->packages, skip_transport);
-    if (p)
-        snprintf(site->where, sizeof site->where, "%s:%u", ZSTR_VAL(p->func->op_array.filename), p->opline->lineno);
+    site->packages[0] = 0;
+    site_line(site, app_caller(e, site->packages, skip_transport));
 }
 
 /* Locate a call unless an application caller is already known. A call made
@@ -243,10 +255,28 @@ static void slowest_site(zend_execute_data *e, struct slowest *s, ns elapsed, in
     }
 }
 
+/* For both native and VarExporter ghosts, ProxyFactory's initializer takes
+ * the object first. Only step past a method on that very object: an external
+ * property read, even from another entity of the same class, is the site. */
+static int ghost_method(zend_execute_data *e, const zend_execute_data *caller)
+{
+    if (!caller || Z_TYPE(caller->This) != IS_OBJECT ||
+        !zend_string_equals_literal(e->func->common.function_name, "loadById"))
+        return 0;
+    zend_execute_data *init = e->prev_execute_data;
+    zval *object = ZEND_CALL_NUM_ARGS(init) ? ZEND_CALL_ARG(init, 1) : NULL;
+    return object && Z_TYPE_P(object) == IS_OBJECT && Z_OBJ_P(object) == Z_OBJ(caller->This);
+}
+
 /* The row of a call's application caller, located on its first call; -1 when the table is full. */
 static int timed_site(struct timed_sites *t, zend_execute_data *e)
 {
-    const zend_execute_data *p = app_caller(e, NULL, 0);
+    zend_execute_data *p = app_caller(e, NULL, 0);
+    if (t == &lazy_sites && ghost_method(e, p)) {
+        zend_execute_data *outer = app_caller(p, NULL, 0);
+        if (outer)
+            p = outer;
+    }
     const zend_string *file = p ? p->func->op_array.filename : NULL;
     uint32_t line = p ? p->opline->lineno : 0;
     for (unsigned i = 0; i < t->count; i++)
@@ -257,7 +287,10 @@ static int timed_site(struct timed_sites *t, zend_execute_data *e)
     t->rows[t->count].file = file;
     t->rows[t->count].line = line;
     t->rows[t->count].time = 0;
-    locate(e, &t->rows[t->count].site, 0);
+    struct site *site = &t->rows[t->count].site;
+    site->packages[0] = 0;
+    app_caller(e, site->packages, 0);
+    site_line(site, p);
     return (int)t->count++;
 }
 

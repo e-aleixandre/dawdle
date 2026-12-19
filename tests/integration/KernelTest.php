@@ -9,6 +9,7 @@ use Symfony\Component\Config\Loader\LoaderInterface;
 use Symfony\Component\DependencyInjection\ContainerBuilder;
 use Symfony\Component\Filesystem\Filesystem;
 use Symfony\Component\HttpKernel\Kernel;
+use Symfony\Component\PasswordHasher\Hasher\NativePasswordHasher;
 
 final class SampleKernel extends Kernel
 {
@@ -28,6 +29,8 @@ final class SampleKernel extends Kernel
             $container->setParameter('dawdle.sample', 'ok');
             // A public service is dumped to its own factory file, which the container loads on first use.
             $container->register('dawdle.list', \ArrayObject::class)->setPublic(true);
+            $container->register('dawdle.hasher', NativePasswordHasher::class)->setPublic(true)
+                ->setArguments([null, null, 4, PASSWORD_BCRYPT])->addMethodCall('hash', ['test']);
         });
     }
 
@@ -92,6 +95,8 @@ final class KernelTest extends TestCase
     {
         $kernel = new SampleKernel($this->dir);
         $kernel->boot();
+        $hasher = $kernel->getContainer()->get('dawdle.hasher'); // site: service
+        self::assertInstanceOf(NativePasswordHasher::class, $hasher);
         $pdo = new \PDO('sqlite::memory:');
         self::assertSame(1, $pdo->query('SELECT 1')->fetchColumn());
         $kernel->shutdown();

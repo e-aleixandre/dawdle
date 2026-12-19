@@ -114,7 +114,7 @@ try {
         && $o['max_wait_site'] === 'tests/bootstrap.php:9' && $o['max_wait_packages'] === ['laravel/framework'], 'outside summed');
     check(merged(['all.json', $paths[0]])['totals']['tests'] === 8, 'merged report round trips through merge');
     $json = file_get_contents("$dir/all.json");
-    check(!str_contains($json, 'private_canary') && (fileperms("$dir/all.json") & 0077) === 0, 'private output');
+    check(!str_contains($json, 'private_canary') && (fileperms("$dir/all.json") & 0777) === (0666 & ~umask()), 'safe output under caller umask');
     [$rc, $out] = offline('merge', [...$paths, '--format', 'json']);
     check($rc === 0 && $out === $json, 'stdout exactly matches --out');
     check(offline('diff', ['all.json', 'all.json'])[0] === 0, 'aggregate is valid input to diff');
@@ -266,6 +266,29 @@ try {
         ['max_time_cost', 0], ['max_time_cost', '2'], ['max_time_cost', -1]] as [$field, $cost]) {
         [$rc, , $err] = offline('merge', ['--format=json', $newPath, write('bad.json', with($new, ['findings', 0, $field], $cost))]);
         check($rc === 2 && $err !== '', "invalid $field fails closed");
+    }
+    // Flat factory loops of one file add up across shards and keep their largest case; diff tells them apart by file.
+    $loop = static fn(array $x): array => ['calls' => $x['calls'], 'max_builds' => $x['max_builds']]
+        + finding('factory_loop', $x['exposed_ns'], ['file' => $x['file']], [$x], 'laravel');
+    $first = with(shard(3, ['A.php' => 1, 'B.php' => 1]), ['findings'], [$loop($case('A.php', 1, 30_000_000, ['calls' => 25, 'max_builds' => 25]))]);
+    $second = with(shard(3, ['A.php' => 1, 'B.php' => 1]), ['findings'], [$loop($case('A.php', 1, 50_000_000, ['calls' => 40, 'max_builds' => 40])),
+        $loop($case('B.php', 2, 10_000_000, ['calls' => 20, 'max_builds' => 20]))]);
+    [$firstPath, $secondPath] = [write('loop-first.json', $first), write('loop-second.json', $second)];
+    $loops = array_column(array_filter(merged([$firstPath, $secondPath])['findings'], static fn(array $f): bool => $f['kind'] === 'factory_loop'),
+        null, 'file');
+    check(count($loops) === 2 && $loops['A.php']['cases'] === 2 && $loops['A.php']['calls'] === 65 && $loops['A.php']['max_builds'] === 40
+        && $loops['A.php']['exposed_ns'] === 80_000_000 && $loops['A.php']['framework'] === 'laravel'
+        && str_starts_with($loops['A.php']['advice'], 'A case makes up to 40 separate factory builds without children.')
+        && $loops['B.php']['max_builds'] === 20, 'factory loops merge by file');
+    [$rc, $out, $err] = offline('diff', ['--format=json', $firstPath, $secondPath]);
+    $changes = array_column(json_decode($out, true, flags: JSON_THROW_ON_ERROR)['findings'], null, 'file');
+    check($rc === 0 && $err === '' && count($changes) === 2 && $changes['A.php']['kind'] === 'factory_loop'
+        && $changes['A.php']['status'] === 'increased' && $changes['A.php']['exposed_ns']['delta'] === 20_000_000
+        && $changes['B.php']['status'] === 'new', 'diff matches factory loops by file');
+    foreach ([-1, '20', null] as $builds) {
+        $bad = $builds === null ? array_diff_key($second['findings'][0], ['max_builds' => true]) : with($second['findings'][0], ['max_builds'], $builds);
+        [$rc, , $err] = offline('merge', ['--format=json', $firstPath, write('bad.json', with($second, ['findings'], [$bad]))]);
+        check($rc === 2 && $err !== '', 'invalid factory loop builds fail closed');
     }
     echo "OK: offline merge, critical path, file LPT, warnings, diff and failure handling\n";
 } finally {

@@ -107,6 +107,8 @@ try {
         compareIntegrationReport("$argv[1]/LaravelReadsTest.json", ['repeated_reads', 'lazy_loading']);
         compareIntegrationReport("$argv[1]/FoundryCascadeTest.json", ['factory_cascade']);
         compareIntegrationReport("$argv[1]/LaravelCascadeTest.json", ['factory_cascade']);
+        compareIntegrationReport("$argv[1]/LaravelFactoryLoopTest.json", ['factory_loop']);
+        compareIntegrationReport("$argv[1]/FoundryFactoryLoopTest.json", ['factory_loop']);
         compareIntegrationReport("$argv[1]/InfrastructureTest.json", ['hotspot crypto_kdf', 'hotspot filesystem_scan']);
         compareIntegrationReport("$argv[1]/TransportTest.json", ['outbound_http', 'hotspot redis']);
         compareIntegrationReport("$argv[1]/SideEffectsTest.json", ['hotspot mailer', 'hotspot blade', 'hotspot bus']);
@@ -398,7 +400,7 @@ try {
     [$c, $o, $e] = dawdle(['--format=json', '--out', "$dir/res ult.json", $hf, $bf]);
     check($c === 2 && $e !== '' && file_get_contents("$dir/res ult.json") === $before, 'existing --out is kept');
     [$c] = dawdle(['--format=json', "--out=$dir/eq.json", $bf, $hf]);
-    check($c === 0 && is_file("$dir/eq.json") && (fileperms("$dir/eq.json") & 0o077) === 0, '--out=path private file');
+    check($c === 0 && is_file("$dir/eq.json") && (fileperms("$dir/eq.json") & 0777) === (0666 & ~umask()), '--out=path under caller umask');
     [$c, $o, $e] = dawdle(['--format=json', '--out', "$dir/no-such-dir/r.json", $bf, $hf]);
     check($c === 2 && $e !== '', 'missing --out directory');
     $hash = hash_file('sha256', $bf);

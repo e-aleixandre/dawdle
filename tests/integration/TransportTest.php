@@ -81,10 +81,10 @@ final class TransportTest extends TestCase
     }
 
     /** Back-off stays the larger share of the sleep even if a loaded scheduler
-     * stretches the test's own pause: 100 ms of retries against 20 ms. */
+     * stretches the test's own pause: 400 ms of retries against 20 ms. */
     public function testLibraryRetries(): void
     {
-        Retries::exhaust(backoffMs: 50);
+        Retries::exhaust(backoffMs: 200);
         usleep(20_000);
         self::assertTrue(true);
     }
@@ -102,7 +102,7 @@ final class TransportTest extends TestCase
     public function testRetriesWhileChildRuns(): void
     {
         $child = proc_open([PHP_BINARY, '-n', '-r', 'usleep(1000);'], [], $pipes);
-        Retries::exhaust();
+        Retries::exhaust(backoffMs: 200);
         self::assertSame(0, proc_close($child));
     }
 

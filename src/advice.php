@@ -31,7 +31,7 @@ const STACKS = [
 const FINDING_LAYERS = [
     'sleep' => ['sleep'], 'outbound_http' => ['outbound_http'], 'slow_sql' => ['pdo'], 'repeated_reads' => ['pdo'],
     'destructive_db_reset' => ['pdo'], 'lazy_loading' => ['eloquent', 'orm'], 'factory_cascade' => ['factory', 'foundry'],
-    'password_hashing' => ['hasher'], 'growing_managed_set' => ['managed', 'scan_other'],
+    'factory_loop' => ['factory', 'foundry'], 'password_hashing' => ['hasher'], 'growing_managed_set' => ['managed', 'scan_other'],
     'heavy_identity_map' => ['managed', 'scan_other'],
     'repeated_fixture_world' => ['setup', 'factory', 'foundry', 'eloquent', 'orm', 'pdo'],
     'over_booted_test' => ['laravel_app', 'kernel', 'database_reset'], 'kernel_reboot_churn' => ['laravel_app', 'kernel'],
@@ -144,8 +144,9 @@ function fewCasesPerProcess(int $tests, int $processes): bool
  * @param ?string $project The profiled project's directory; null when its packages are unknown, as in a merge.
  * @param int $tests Valid cases of the whole run.
  * @param int $processes Test processes that ran them.
+ * @param int $profilerCases Cases with Symfony profiler collection, across collector combinations.
  */
-function advice(array $f, array $events, ?string $project = null, int $tests = 0, int $processes = 1): string
+function advice(array $f, array $events, ?string $project = null, int $tests = 0, int $processes = 1, int $profilerCases = 0): string
 {
     $fw = $f['framework'];
     return match ($f['kind']) {
@@ -161,6 +162,13 @@ function advice(array $f, array $events, ?string $project = null, int $tests = 0
             'generic' => 'Related records load one at a time. Load them together where this code needs them.',
         ], $fw),
         'factory_cascade' => cascadeAdvice($f),
+        'factory_loop' => "A case makes up to {$f['max_builds']} separate factory builds without children. " . pick([
+            'laravel' => 'Create only the rows the assertions need. When plain rows are enough, insert them in one statement: '
+                . 'Model::insert(Model::factory()->count($n)->raw()).',
+            'foundry' => 'Create only the objects the assertions need. If each build flushes, flush once after the batch '
+                . 'or use flush_after() for Foundry-managed persistence.',
+            'generic' => 'Create only the records the assertions need, and insert them together.',
+        ], $fw),
         'password_hashing' => hashingAdvice($f),
         'destructive_db_reset' => resetAdvice($f) . resetCost($f),
         'growing_managed_set' => 'Every flush() scans a growing set of managed entities. Flush in batches and clear() the '
@@ -184,11 +192,11 @@ function advice(array $f, array $events, ?string $project = null, int $tests = 0
             'laravel' => 'The application is created several times per test. Avoid refreshApplication() or createApplication() inside a test.',
             'generic' => 'The application boots several times per test. Reuse it within the test where requests allow.',
         ], $fw),
-        'profiler_in_test' => profilerAdvice($f['collectors'] ?? []),
+        'profiler_in_test' => profilerAdvice($f['collectors'] ?? [], 2 * $profilerCases < $tests),
         'gc_thrashing' => 'The cycle collector runs often for little gain. Look for large object graphs that stay alive '
             . 'between cases (static caches, registries); do not disable GC.',
-        'memory_retention' => 'Memory grows across the cases of this file and is not released, while the cycle collector '
-            . 'runs. Look for static caches and references that survive tearDown() before suspecting a leak.',
+        'memory_retention' => 'The file retains memory across cases. Check static caches and references that survive tearDown() '
+            . 'before suspecting a leak.',
         'shared_lifecycle' => lifecycleAdvice($f, $events),
         'dataset_churn' => datasetAdvice($f),
         'hotspot' => hotspotAdvice($f, $events, $project, fewCasesPerProcess($tests, $processes)),
@@ -473,7 +481,12 @@ function readsAdvice(array $f): string
         ], $f['framework']);
     }
     $where = $f['scope'] === 'request' ? 'one request' : 'one test body';
-    return "Up to {$f['peak_select_count']} identical SELECTs in $where. " . pick([
+    $peak = "Up to {$f['peak_select_count']} identical SELECTs in $where. ";
+    if ($f['scope'] === 'body' && !empty($f['polling_cases'])) {
+        return $peak . 'Polling sleeps also occur in the affected tests. Check whether the reads wait for a state change '
+            . 'before batching them; a readiness signal may replace the loop.';
+    }
+    return $peak . pick([
         'laravel' => 'Eager load the relation with with() or load(); Model::preventLazyLoading() in tests finds lazy loads.',
         'doctrine' => 'Fetch the association with a join (JOIN FETCH, addSelect) instead of one query per item.',
         'generic' => 'Load the items in one query instead of one per item.',
@@ -481,17 +494,22 @@ function readsAdvice(array $f): string
 }
 
 /** @param list<string> $collectors */
-function profilerAdvice(array $collectors): string
+function profilerAdvice(array $collectors, bool $minority): string
 {
     $steps = [];
     if (in_array('SymfonyProfiler', $collectors, true)) {
-        $steps[] = 'If the profiler collects for every test, set framework.profiler.collect: false under when@test; '
-            . 'tests that read it call $client->enableProfiler().';
+        $steps[] = $minority
+            ? 'Symfony collection was observed in a minority of cases. Check for explicit $client->enableProfiler() calls '
+                . 'and keep them where tests read the profile.'
+            : 'If the profiler collects for every test, set framework.profiler.collect: false under when@test; '
+                . 'tests that read it call $client->enableProfiler().';
     }
-    if (array_intersect(['DoctrineDebug', 'DoctrineLogger'], $collectors)) {
-        $steps[] = 'Turn off DBAL logging for tests (doctrine.dbal.logging: false under when@test). Before turning profiling off, '
-            . "check that no test reads the profiler's db collector (getCollector('db')): with profiling off it records no "
-            . 'queries, so query-budget assertions would pass without checking anything.';
+    if (in_array('DoctrineDebug', $collectors, true)) {
+        $steps[] = "Before setting doctrine.dbal.profiling: false under when@test, check that no test reads getCollector('db'): "
+            . 'with profiling off it records no queries, so query-budget assertions would pass without checking anything.';
+    }
+    if (in_array('DoctrineLogger', $collectors, true)) {
+        $steps[] = 'Turn off DBAL logging for tests (doctrine.dbal.logging: false under when@test).';
     }
     if (in_array('LaravelQueryLog', $collectors, true)) {
         $steps[] = 'The query log is on: leave DB::enableQueryLog() out of tests that do not read it.';
@@ -621,7 +639,9 @@ function hotspotAdvice(array $f, array $events, ?string $project = null, bool $i
         'blade' => 'Views render here, usually for a response the test requests. Start with the views of the slowest example.',
         'bus' => 'Jobs dispatched here run inline, so the test waits for their work. Start with the job of the slowest example; '
             . 'Bus::fake() or Queue::fake() only suits tests that do not check what the job does.',
-        'filesystem_scan' => 'Directories are scanned here. Build the file list once per suite instead of per test.',
+        'filesystem_scan' => isset($f['site'])
+            ? 'Directories are scanned here. Build the file list once per suite instead of per test.'
+            : 'No application caller was found. Check for repeated framework boots, cache invalidation or bundle discovery on each request.',
         'process' => in_array('laravel/framework', $f['packages'] ?? [], true)
             ? 'The case starts or waits for a command. If the command is not under test, use Process::fake().'
             : 'The case starts or waits for a child process. Reuse a long-lived process, or replace the command in tests.',

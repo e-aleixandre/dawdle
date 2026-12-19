@@ -89,6 +89,9 @@ function caseFindings(Findings $findings, array $identity, array $m, array $grou
     foreach (['request_reads' => 'request', 'body_reads' => 'body'] as $lead => $scope) {
         if (isset($leads[$lead])) {
             [$where, $evidence] = located($leads[$lead]);
+            if ($scope === 'body' && ($pattern ?? null) === 'polling') {
+                $evidence['polling_cases'] = 1;
+            }
             $emit('repeated_reads', ['scope' => $scope] + $where, $orm, $evidence);
         }
     }
@@ -108,11 +111,11 @@ function caseFindings(Findings $findings, array $identity, array $m, array $grou
         ['exposed_ns' => $m['growth_ns'], 'scans' => $m['scans'], 'visits' => $m['visits']]);
     $frameworks = ['lazy_loading' => isset($events['LazyLoad']) ? 'laravel' : 'doctrine', 'factory_cascade' => stack('factories', $events),
         'slow_sql' => 'generic', 'destructive_db_reset' => stack('reset', $events), 'profiler_in_test' => 'generic',
-        'heavy_identity_map' => 'doctrine', 'kernel_reboot_churn' => $app, 'over_booted_test' => $app];
+        'heavy_identity_map' => 'doctrine', 'kernel_reboot_churn' => $app, 'over_booted_test' => $app, 'factory_loop' => stack('factories', $events)];
     foreach (array_intersect_key($leads, $frameworks) as $kind => $lead) {
         [$where, $evidence] = located($lead);
-        if ($kind === 'heavy_identity_map') {
-            // Like a growing set, a heavy unit of work belongs to the file whose cases share it.
+        if ($kind === 'heavy_identity_map' || $kind === 'factory_loop') {
+            // Like a growing set, a heavy unit of work or a loop of flat builds belongs to the file whose cases share it.
             $where['file'] = $identity['file'];
         }
         $emit($kind, $where, $frameworks[$kind], $evidence);

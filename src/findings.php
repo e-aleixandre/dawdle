@@ -12,8 +12,8 @@ const LOCATION = ['layer', 'pattern', 'scope', 'site', 'packages', 'file', 'fact
 /** Example evidence summed or maximized into the finding itself. */
 const FINDING_SUMS = ['calls', 'retry_sleep_ns', 'nested_sleep_ns', 'nested_scan_ns', 'nested_hash_ns', 'nested_reset_ns', 'stalled_ops', 'processes',
     'ddl_ops', 'truncate_ops', 'phase_ns', 'unused_db_cases', 'wall_ns', 'body_sql_ops', 'body_requests', 'body_other_cases',
-    'database_reset_ns', 'container_builds', 'container_build_ns'];
-const FINDING_PEAKS = ['peak_select_count', 'max_sql_op_ns', 'max_sleep_ns', 'spawns_in_case', 'max_cost', 'max_time_cost'];
+    'database_reset_ns', 'container_builds', 'container_build_ns', 'polling_cases'];
+const FINDING_PEAKS = ['peak_select_count', 'max_sql_op_ns', 'max_sleep_ns', 'spawns_in_case', 'max_cost', 'max_time_cost', 'max_builds'];
 
 /** Packages of the framework password hashers: their cost is configured once for the suite, not where they are called. */
 const FRAMEWORK_HASHERS = ['laravel/framework', 'illuminate/hashing', 'symfony/password-hasher'];
@@ -129,7 +129,12 @@ final class Findings
     public function report(float $minNs, array $totals, array $files, ?string $project = null, int $processes = 1): array
     {
         $found = [];
+        $profilerCases = 0;
         foreach ($this->groups as $g) {
+            // Each case contributes once, but different collector combinations form separate groups.
+            if ($g['kind'] === 'profiler_in_test' && in_array('SymfonyProfiler', $g['collectors'] ?? [], true)) {
+                $profilerCases += $g['cases'];
+            }
             $g['files'] = count($g['file_set']) + $g['other_files'];
             unset($g['file_set'], $g['other_files']);
             if ($g['exposed_ns'] > 0 && ($g['exposed_ns'] >= $minNs || counted($g)) && shared($g)) {
@@ -141,7 +146,7 @@ final class Findings
         usort($found, static fn(array $a, array $b): int
             => [weight($b, $explained), $b['cases'] ?? 0] <=> [weight($a, $explained), $a['cases'] ?? 0]);
         foreach ($found as &$f) {
-            $f['advice'] = advice($f, $totals['events'] ?? [], $project, $totals['tests'] ?? 0, $processes);
+            $f['advice'] = advice($f, $totals['events'] ?? [], $project, $totals['tests'] ?? 0, $processes, $profilerCases);
         }
         unset($f);
         return array_map(order(...), $found);

@@ -70,8 +70,13 @@ final class LaravelDiagnosticsTest extends TestCase
 
     private function runDdl(): void
     {
-        DB::statement('CREATE TABLE notes (id INTEGER PRIMARY KEY, body TEXT)');
-        DB::statement('ALTER TABLE notes ADD COLUMN extra TEXT');
-        DB::unprepared('DROP TABLE notes');
+        // Whichever call wins the timing sample, both cases have the same application site.
+        foreach ([
+            ['statement', 'CREATE TABLE notes (id INTEGER PRIMARY KEY, body TEXT)'],
+            ['statement', 'ALTER TABLE notes ADD COLUMN extra TEXT'],
+            ['unprepared', 'DROP TABLE notes'],
+        ] as [$method, $sql]) {
+            DB::$method($sql); // site: ddl
+        }
     }
 }

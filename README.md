@@ -91,7 +91,7 @@ before and after.
 | --- | --- |
 | Which tests took longest? | JUnit timings, Pest `--profile` or a slow-test detector. |
 | Which functions called each other, and where exactly did the time go? | Xdebug, Blackfire or SPX for a detailed call graph. |
-| Did these tests rebuild the schema, flush an increasingly large identity map or repeatedly read the same SQL template inside factories? | Dawdle groups selected calls by test and framework operation, and points you to cases worth investigating. |
+| Did these tests rebuild the schema, flush an increasingly large identity map or spend time in [flat factory loops or nested cascades](docs/report.md#orm-and-factories)? | Dawdle groups selected calls by test and framework operation, and points you to cases worth investigating. |
 
 Use the tools together: narrow a suite to a few cases with Dawdle, then profile those cases in detail. Run them separately so instrumentation doesn't distort the comparison.
 
@@ -149,7 +149,7 @@ Put Dawdle options before the PHP runner. `--help`, `-h` and `--version` are res
 | `--php PATH` | Select the same PHP executable for controller and runner. Overrides the `PHP_BINARY` environment variable, then `php` on `PATH`. Use a binary, not a shell command. |
 | `--format human` | Preserve runner output and print a summary (default). |
 | `--format json` | One `dawdle/2` document on stdout; runner output goes to stderr. |
-| `--out PATH` | Save JSON in a **new** local file. Existing files are never overwritten. |
+| `--out PATH` | Save JSON in a **new** local file under your umask (`umask 077` for a private report). Existing files are never overwritten. |
 | `--min-ms N` | Minimum suite-wide exposure per finding, default 10 ms. Zero includes any positive exposure. Does not change collection or totals. A `repeated_reads` finding with 10+ identical SELECTs is always reported. |
 | `--build` | Compile or check the cached module without starting the suite. |
 

@@ -27,7 +27,9 @@ final class RuntimeTest extends TestCase
     {
         $db = new PDO('sqlite::memory:');
         usleep(500);
-        self::assertSame(1, $db->query('SELECT 1')->fetchColumn());
+        for ($i = 0; $i < 5; ++$i) {
+            self::assertSame(1, $db->query('SELECT 1')->fetchColumn());
+        }
         usleep(500);
     }
 

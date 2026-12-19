@@ -15,7 +15,7 @@ const LIST_LOCATIONS = ['packages', 'collectors'];
 
 /** Fields the advice and the summaries read, by finding kind. */
 const FINDING_FIELDS = ['hotspot' => ['layer'], 'sleep' => ['pattern'], 'repeated_reads' => ['scope', 'peak_select_count'],
-    'password_hashing' => ['scope'], 'factory_cascade' => ['factory'], 'destructive_db_reset' => ['scope'],
+    'password_hashing' => ['scope'], 'factory_cascade' => ['factory'], 'factory_loop' => ['file', 'max_builds'], 'destructive_db_reset' => ['scope'],
     'shared_lifecycle' => ['scope', 'site'], 'dataset_churn' => ['site', 'wall_ns']];
 
 function counter(mixed $value): bool
@@ -71,6 +71,8 @@ function validateFindings(stdClass $doc, string $error): void
             || (isset($f->top_files) ? !is_array($f->top_files) : !counter($f->cases ?? null) || !($f->examples ?? null))
             || array_diff(FINDING_FIELDS[$f->kind] ?? [], array_keys((array) $f))
             || (isset($f->peak_select_count) && !counter($f->peak_select_count))
+            || ($f->kind === 'factory_loop' && !counter($f->max_builds ?? null))
+            || (isset($f->polling_cases) && !counter($f->polling_cases))
             // Work factors PHP accepts: bcrypt's cost from 4 to 31, Argon2's time_cost from 1.
             || (isset($f->max_cost) && (!is_int($f->max_cost) || $f->max_cost < 4 || $f->max_cost > 31))
             || (isset($f->max_time_cost) && (!counter($f->max_time_cost) || !$f->max_time_cost))) {

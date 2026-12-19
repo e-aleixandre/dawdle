@@ -51,12 +51,7 @@ function runDiff(array $args): int
     checkOutput($out);
     $diff = compareReports(readReport($paths[0], 'base'), readReport($paths[1], 'head'), $thresholds);
     if ($out !== null || $format === 'json') {
-        $mask = umask(0077);
-        try {
-            emitJson($diff, $format, $out);
-        } finally {
-            umask($mask);
-        }
+        emitJson($diff, $format, $out);
     }
     if ($format === 'human') {
         humanDiff($diff);

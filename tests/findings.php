@@ -55,6 +55,13 @@ function findings(string $cases, float $min = 0.0): array
     return $byKind;
 }
 
+function renderFindings(string $cases): string
+{
+    ob_start();
+    Dawdle\humanFindings(['min_ms' => 0] + report($cases));
+    return ob_get_clean();
+}
+
 function runtimeRow(int $growth, int $collected = 0): string
 {
     $start = max(0, -$growth);
@@ -81,6 +88,8 @@ expect(!isset(findings(sample() . $large, 10)['memory_retention']) && isset(find
     'retention respects min_ms');
 $series = sample() . str_repeat($small, 8);
 $file = findings($series)['memory_retention'][0];
+expect(str_contains(renderFindings($series), 'mem_retained_bytes sums net changes across cases and can exceed peak_mem_bytes'),
+    'retention is cumulative, not a simultaneous peak');
 $witness = $file['examples'][0];
 expect($file['file'] === 'Test.php' && $file['cases'] === 8 && $file['exposed_ns'] === 8_000_000 && $witness['retained_over'] === 'file'
     && $witness['retained_bytes'] === 16 << 20 && $witness['case_retained_bytes'] === 2 << 20 && $witness['case_index'] === 2, 'file retention');
@@ -334,6 +343,27 @@ $doctrine = $reads('Read');
 expect($eloquent['scope'] === 'body' && $eloquent['framework'] === 'laravel' && str_contains($eloquent['advice'], 'with()')
     && !str_contains($eloquent['advice'], 'JOIN FETCH'), 'Eloquent reads recipe');
 expect($doctrine['framework'] === 'doctrine' && str_contains($doctrine['advice'], 'JOIN FETCH'), 'Doctrine reads recipe');
+// Group loops by file: a batch producing many rows with one build is not a loop.
+$loop = static fn(string $event, int $top, string $file = 'Test.php', int $ns = 2_000_000): string
+    => sample([$event => [$top, $ns]], RUNTIME_ROW . "F\t$top\t0\t1\t$ns\t0\t0\n", file: $file);
+$laravelLoop = findings($loop('Factory', 20))['factory_loop'] ?? [];
+expect(count($laravelLoop) === 1 && $laravelLoop[0]['file'] === 'Test.php' && $laravelLoop[0]['framework'] === 'laravel'
+    && $laravelLoop[0]['calls'] === 20 && $laravelLoop[0]['max_builds'] === 20 && $laravelLoop[0]['exposed_ns'] === 2_000_000
+    && str_contains($laravelLoop[0]['advice'], 'up to 20 separate factory builds') && str_contains($laravelLoop[0]['advice'], '->raw()')
+    && !isset(findings($loop('Factory', 20))['factory_cascade']), 'Laravel factory loop recipe');
+$foundryLoop = findings($loop('Foundry', 30))['factory_loop'][0] ?? [];
+expect(($foundryLoop['framework'] ?? null) === 'foundry' && str_contains($foundryLoop['advice'], 'flush_after()')
+    && !str_contains($foundryLoop['advice'], 'raw()'), 'Foundry factory loop recipe');
+expect(!isset(findings($loop('Factory', Dawdle\FACTORY_LOOP_BUILDS - 1))['factory_loop']), 'fewer builds are not a loop');
+$nestedOnce = sample(['Factory' => [26, 2_000_000]], RUNTIME_ROW . "F\t25\t1\t2\t2000000\t100000\t0\n"
+    . "C\tRootFactory\t25\t0\t2000000\t0\t100000\nC\tChildFactory\t0\t1\t100000\t100000\t0\n");
+$mixed = findings($nestedOnce)['factory_loop'][0];
+expect($mixed['calls'] === 24 && $mixed['exposed_ns'] === 1_900_000, 'exclude a lone cascading root and its time');
+expect(!isset(findings($loop('Factory', 100), 3)['factory_loop']), 'fast loops still need the suite time threshold');
+$byFile = findings($loop('Factory', 20) . $loop('Factory', 40, ns: 3_000_000) . $loop('Factory', 25, 'Other.php'))['factory_loop'] ?? [];
+$same = array_column($byFile, null, 'file')['Test.php'] ?? [];
+expect(count($byFile) === 2 && $same['cases'] === 2 && $same['calls'] === 60 && $same['max_builds'] === 40
+    && $same['exposed_ns'] === 5_000_000 && $same['examples'][0]['max_builds'] === 40, 'factory loops add up by file');
 echo "OK: framework recipes\n";
 
 // N+1 queries are cheap on a local database: the count reports them, not the time.
@@ -341,6 +371,17 @@ $counted = $reads('EloquentModel', 16, 300_000, 10);
 expect($counted !== null && $counted['peak_select_count'] === 16 && $counted['site'] === 'tests/ReadTest.php:8'
     && $counted['exposed_ns'] === 300_000, 'many identical SELECTs whatever their time');
 expect($reads('EloquentModel', 6, 300_000, 10) === null, 'few fast identical SELECTs stay below min_ms');
+// One site, two cases: the most expensive example need not have the most SELECTs.
+$expensive = sample(['Read' => [1, 100], 'Execute' => [6, 3000]], RUNTIME_ROW . "R\tbody\t6\t6\t3000\tRead.php:8\t\n", peak: 6, method: 'expensive');
+$frequent = sample(['Read' => [1, 100], 'Execute' => [12, 500], 'Sleep' => [3, 5000]],
+    RUNTIME_ROW . "R\tbody\t12\t12\t500\tRead.php:8\t\n", peak: 12, method: 'frequent');
+$body = findings($expensive . $frequent)['repeated_reads'][0];
+expect($body['polling_cases'] === 1 && str_contains($body['advice'], 'state change') && !str_contains($body['advice'], 'JOIN FETCH'),
+    'a polling case keeps the advice cautious');
+expect(str_contains(renderFindings($expensive . $frequent), '::expensive (#1): 6 identical SELECTs in this example (peak: 12)'),
+    'the example stays ranked by time beside the peak count');
+expect(str_contains(findings($expensive . sample(['Sleep' => [3, 5000]]))['repeated_reads'][0]['advice'], 'JOIN FETCH'),
+    'polling in another case is unrelated');
 echo "OK: count-based repeated reads\n";
 
 // A layer with most of the time and no explanation is named as such, never given a cause.
@@ -579,6 +620,22 @@ expect(str_contains($poll['advice'], 'shorten the interval'), 'control: polling 
 $dbal = found(report(sample(['DoctrineDebug' => [3, 1000]])), 'profiler_in_test')[0]['advice'];
 expect(preg_match("~getCollector\\('db'\\).*profiling off~s", $dbal) === 1,
     'check the db collector before turning DBAL profiling off');
+$logger = findings(sample(['DoctrineLogger' => [1, 100]]))['profiler_in_test'][0]['advice'];
+$both = findings(sample(['DoctrineLogger' => [1, 200], 'DoctrineDebug' => [1, 200]]))['profiler_in_test'][0]['advice'];
+expect(str_contains($dbal, 'doctrine.dbal.profiling: false') && !str_contains($dbal, 'logging'), 'debug only collects profiles');
+expect(str_contains($logger, 'doctrine.dbal.logging: false') && !str_contains($logger, 'profiling')
+    && !str_contains($logger, 'getCollector'), 'logger only logs');
+expect(str_contains($both, 'doctrine.dbal.logging: false') && str_contains($both, 'doctrine.dbal.profiling: false')
+    && str_contains($both, "getCollector('db')"), 'both middlewares');
+$profiled = sample(['SymfonyProfiler' => [6, 2_000_000]]);
+$selective = findings($profiled . sample() . sample())['profiler_in_test'][0]['advice'];
+expect(str_contains($selective, 'enableProfiler()') && !str_contains($selective, 'collect: false'), 'count cases, not profiler calls');
+$widespread = findings($profiled . $debug . sample(), 1)['profiler_in_test'][0]['advice'];
+expect(str_contains($widespread, 'collect: false'), 'count profiler cases even across collector groups below the threshold');
+$scan = ['kind' => 'hotspot', 'layer' => 'filesystem_scan', 'packages' => ['symfony/config'], 'framework' => 'symfony', 'exposed_ns' => 500];
+$vendor = Dawdle\advice($scan, []);
+expect(str_contains($vendor, 'cache') && !str_contains($vendor, 'once per suite')
+    && str_contains(Dawdle\advice($scan + ['site' => 'App.php:1'], []), 'once per suite'), 'framework vs application scan');
 $world = static fn(string $event): string => found(report(str_repeat(sample(['Setup' => [1, 7_000_000], $event => [1, 100]],
     RUNTIME_ROW . "A\t0\t0\t0\t1\t7000000\t0\n", 7_000_000), 3)), 'repeated_fixture_world')[0]['advice'];
 foreach (['Foundry' => 'global_state', 'Kernel' => 'test bootstrap'] as $event => $keep) {
