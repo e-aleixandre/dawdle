@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-19
+
 - New `factory_loop` finding in `dawdle/2`: at least 20 independent factory builds in a case below the cascade threshold. It excludes time building related objects, groups by file, and supports `merge` and `diff`.
 - Call sites skip generated Symfony cache files. Doctrine ghost loads through an entity getter point to its application caller when available.
 - `profiler_in_test` separates DBAL profiling from logging and recognizes selective Symfony collection. `totals.symfony_profiler_cases` preserves coverage across shards even when `--min-ms` hides a finding. Advice for framework-only scans and repeated reads alongside polling now reflects those contexts.
@@ -127,6 +129,7 @@
 - Export the `dawdle/1` JSON report, including runner time, per-file totals, bounded findings and explicitly excluded cases.
 - Choose the PHP binary and build a checked module in a private cache, without global PHP configuration.
 
+[0.8.0]: https://github.com/e-aleixandre/dawdle/compare/v0.7.0...v0.8.0
 [0.7.0]: https://github.com/e-aleixandre/dawdle/compare/v0.6.1...v0.7.0
 [0.6.1]: https://github.com/e-aleixandre/dawdle/compare/v0.6.0...v0.6.1
 [0.6.0]: https://github.com/e-aleixandre/dawdle/compare/v0.5.0...v0.6.0
