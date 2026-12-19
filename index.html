@@ -36,7 +36,7 @@
         "image": "https://dawdle.run/assets/og-dawdle.png",
         "applicationCategory": "DeveloperApplication",
         "operatingSystem": ["Linux", "macOS"],
-        "softwareVersion": "0.7.0",
+        "softwareVersion": "0.8.0",
         "softwareRequirements": "Linux x86-64 or ARM64, or macOS on Apple Silicon. 64-bit PHP CLI 8.2–8.6 (ZTS only on 8.6). Profiling requires a C compiler and matching php-config. PHPUnit 9.6, 11.5 or 12.5, Pest 3.8 or 4.7, php artisan test or ParaTest.",
         "license": "https://opensource.org/license/mit/",
         "isAccessibleForFree": true,
@@ -45,8 +45,8 @@
           "price": "0",
           "priceCurrency": "USD"
         },
-        "releaseNotes": "https://github.com/e-aleixandre/dawdle/releases/tag/v0.7.0",
-        "downloadUrl": "https://github.com/e-aleixandre/dawdle/releases/tag/v0.7.0"
+        "releaseNotes": "https://github.com/e-aleixandre/dawdle/releases/tag/v0.8.0",
+        "downloadUrl": "https://github.com/e-aleixandre/dawdle/releases/tag/v0.8.0"
       },
       {
         "@type": "SoftwareSourceCode",
@@ -177,22 +177,22 @@
         </div>
       </div>
       <div class="signals news">
-        <p class="eyebrow">New in v0.7.0</p>
+        <p class="eyebrow">New in v0.8.0</p>
         <div>
-          <h3>Several suites, one report.</h3>
-          <p><code>--children</code> wraps an orchestrator: <code>dawdle --children composer test</code>, <code>dawdle --children sh scripts/run-suites.sh</code> or any script that starts PHPUnit or Pest processes in turn or at once. Every test process below it joins one <code>dawdle/2</code> report, as workers, and Dawdle exits with the command's status.</p>
+          <h3>Better call sites (Symfony &amp; Doctrine).</h3>
+          <p>Call sites skip compiled Symfony containers (<code>var/cache/</code> and <code>Container&lt;id&gt;/</code> directories under <code>cache/</code>) and Doctrine lazy-ghost getters (<code>symfony/var-exporter</code> / PHP 8.4) to point to the real application caller.</p>
         </div>
         <div>
-          <h3>Password cost, as observed.</h3>
-          <p><a href="https://github.com/e-aleixandre/dawdle/blob/main/docs/report.md"><code>password_hashing</code></a> reports <code>max_cost</code> (bcrypt) and <code>max_time_cost</code> (Argon2) from the options the tests used, or PHP's default cost, never a password or salt. Hashes through the framework's hasher are one finding per <code>scope</code> (<code>app</code> or <code>factory</code>) instead of one per line; a direct <code>password_hash()</code> keeps its <code>site</code>.</p>
+          <h3><code>factory_loop</code> &amp; sharper advice.</h3>
+          <p>Catches flat top-level factory loops (20+ builds below the cascade threshold) alongside <code>factory_cascade</code>. <code>profiler_in_test</code> separates <code>doctrine.dbal.profiling</code> from <code>logging</code> (with merge-safe <code>totals.symfony_profiler_cases</code>). Refines <code>filesystem_scan</code> and polling <code>repeated_reads</code>, clarifies terminal SELECT and memory labels, and respects caller <code>umask</code> on <code>--out</code>.</p>
         </div>
         <div>
-          <h3>Since v0.6.0: MySQLi and the database used.</h3>
-          <p>Queries through <code>mysqli</code> reach the same SQL findings as PDO. <code>database_drivers</code> lists the drivers the tests connected with, never hosts or credentials, and <code>totals.excluded_by_reason</code> counts every excluded case. The <code>database_reset</code> hotspot names <code>DatabaseTruncation</code> and <code>kernel_reboot_churn</code> counts container builds.</p>
+          <h3>Since v0.7.0: <code>--children</code> &amp; hashing cost.</h3>
+          <p><code>--children</code> wraps an orchestrator (<code>dawdle --children composer test</code>, <code>dawdle --children sh scripts/run-suites.sh</code>) into one <code>dawdle/2</code> report. <code>password_hashing</code> reports observed <code>max_cost</code> / <code>max_time_cost</code> and groups framework hashers by <code>scope</code>.</p>
         </div>
         <div>
-          <h3>Since v0.4.0: data sets, async and shared setup.</h3>
-          <p><code>dataset_churn</code> flags parametrized tests that only reboot. PHP Fibers are profiled, one stack per fiber. <code>shared_lifecycle</code> locates the hook many files run, <code>factory_cascade</code> names the shared child factory, and Doctrine and Foundry resets count as <code>database_reset</code>.</p>
+          <h3>Since v0.6.0: MySQLi, data sets &amp; async.</h3>
+          <p>Adds <code>mysqli</code>, <code>database_drivers</code>, <code>totals.excluded_by_reason</code>, <code>dataset_churn</code>, PHP Fibers, <code>shared_lifecycle</code>, <code>factory_cascade</code> <code>scope: "child"</code>, and Doctrine/Foundry resets in <code>database_reset</code>.</p>
         </div>
       </div>
     </section>
@@ -281,12 +281,12 @@ Time several full runs WITHOUT Dawdle. Make one change and repeat WITHOUT profil
     <section id="release" class="release"><div class="wrap">
       <img alt="" src="assets/dawdle-siesta-mark-dark.svg" width="320" height="320" loading="lazy">
       <div>
-        <p class="eyebrow">v0.7.0 · MIT license</p>
+        <p class="eyebrow">v0.8.0 · MIT license</p>
         <h2>Install with Composer</h2>
         <code class="install">composer require --dev dawdle/dawdle</code>
         <p class="requirements">Linux (x86-64 or ARM64) or macOS (Apple Silicon). Use 64-bit PHP CLI 8.2–8.6 (ZTS only on 8.6). Profiling builds a local extension with <code>cc</code> and matching <code>php-config</code>.</p>
         <p><a href="https://github.com/e-aleixandre/dawdle#first-run">Follow the setup guide</a> or <a href="#agents">get the agent prompt</a>.</p>
-        <p><a href="https://github.com/e-aleixandre/dawdle">GitHub</a> · <a href="https://packagist.org/packages/dawdle/dawdle">Packagist</a> · <a href="https://github.com/e-aleixandre/dawdle/releases/tag/v0.7.0">Release notes</a></p>
+        <p><a href="https://github.com/e-aleixandre/dawdle">GitHub</a> · <a href="https://packagist.org/packages/dawdle/dawdle">Packagist</a> · <a href="https://github.com/e-aleixandre/dawdle/releases/tag/v0.8.0">Release notes</a></p>
       </div>
     </div></section>
   </main>
