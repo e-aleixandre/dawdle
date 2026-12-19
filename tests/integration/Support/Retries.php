@@ -11,7 +11,7 @@ use GuzzleHttp\HandlerStack;
 use GuzzleHttp\Middleware;
 use RuntimeException;
 
-/** Guzzle's own retry middleware against a port that refuses at once: no service, no timeout. */
+/** Connection failures on the local machine, without an external service. */
 final class Retries
 {
     public static function refused(): string
@@ -32,7 +32,10 @@ final class Retries
             static fn (): int => $backoffMs,
         ));
         try {
-            (new Client(['handler' => $stack, 'proxy' => '']))->get(self::refused());
+            // TCP refusal can take longer than the back-off on a busy runner. A socket below a
+            // non-directory fails locally on every attempt, still through Guzzle and real cURL.
+            $client = new Client(['handler' => $stack, 'proxy' => '', 'curl' => [CURLOPT_UNIX_SOCKET_PATH => '/dev/null/http.sock']]);
+            $client->get('http://127.0.0.1/canary?token=canary');
         } catch (ConnectException) {
             return;
         }

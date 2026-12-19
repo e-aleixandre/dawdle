@@ -388,8 +388,10 @@ $checks = [
         // Both retrying cases call one helper: one finding, located in the client that retries.
         $retry = $http['testLibraryRetries']['finding'];
         ensure($retry === $http['testRetriesWhileChildRuns']['finding'] && $retry['cases'] === 2 && siteOf($retry, 'Retries')
-            && $retry['packages'] === ['guzzlehttp/guzzle'] && str_starts_with($retry['advice'], 'Mostly back-off')
-            && str_contains($retry['advice'], 'MockHandler'), 'retries grouped by site and package');
+            && $retry['packages'] === ['guzzlehttp/guzzle'] && str_contains($retry['advice'], 'MockHandler'),
+            'retries grouped by site and package');
+        ensure(str_starts_with($retry['advice'], 'Mostly back-off'),
+            "retry back-off should dominate: {$retry['retry_sleep_ns']} ns of {$retry['exposed_ns']} ns");
         $packages = static fn(string $method): array => $http[$method]['finding']['packages'] ?? [];
         ensure($packages('testGuzzleStream') === ['guzzlehttp/guzzle'] && $packages('testLaravel') === ['guzzlehttp/guzzle', 'laravel/framework']
             && $packages('testSymfonyNative') === ['symfony/http-client'] && $packages('testCurl') === [], 'client packages');
