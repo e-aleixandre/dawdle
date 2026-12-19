@@ -38,6 +38,8 @@ const FINDING_LAYERS = [
     'profiler_in_test' => ['profiler'], 'gc_thrashing' => ['gc'], 'memory_retention' => ['gc'],
 ];
 
+const FACTORY_HASH_HINT = ' Check password_hashing first: its time can overlap these builds.';
+
 /** Packages that carry HTTP for another client: the client is the next package out. */
 const TRANSPORTS = ['guzzlehttp/guzzle', 'guzzlehttp/psr7', 'guzzlehttp/promises'];
 
@@ -168,8 +170,7 @@ function advice(array $f, array $events, ?string $project = null, int $tests = 0
             'foundry' => 'Create only the objects the assertions need. If each build flushes, flush once after the batch '
                 . 'or use flush_after() for Foundry-managed persistence.',
             'generic' => 'Create only the records the assertions need, and insert them together.',
-        ], $fw) . (isset($events['FactoryBcrypt']) || isset($events['FactoryArgon']) || isset($events['FactoryHash'])
-            ? ' Check password_hashing first: its time can overlap these builds.' : ''),
+        ], $fw),
         'password_hashing' => hashingAdvice($f),
         'destructive_db_reset' => resetAdvice($f) . resetCost($f),
         'growing_managed_set' => 'Every flush() scans a growing set of managed entities. Flush in batches and clear() the '

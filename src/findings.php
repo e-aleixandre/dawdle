@@ -129,11 +129,15 @@ final class Findings
     public function report(float $minNs, array $totals, array $files, ?string $project = null, int $processes = 1): array
     {
         $found = [];
+        $factoryHashing = false;
         foreach ($this->groups as $g) {
             $g['files'] = count($g['file_set']) + $g['other_files'];
             unset($g['file_set'], $g['other_files']);
             if ($g['exposed_ns'] > 0 && ($g['exposed_ns'] >= $minNs || counted($g)) && shared($g)) {
                 $found[] = $g;
+                if ($g['kind'] === 'password_hashing' && $g['scope'] === 'factory') {
+                    $factoryHashing = true;
+                }
             }
         }
         $explained = explained($found, $totals['layers_ns'], $files);
@@ -143,6 +147,9 @@ final class Findings
         foreach ($found as &$f) {
             $f['advice'] = advice($f, $totals['events'] ?? [], $project, $totals['tests'] ?? 0, $processes,
                 $totals['symfony_profiler_cases'] ?? null);
+            if ($factoryHashing && $f['kind'] === 'factory_loop' && !empty($files[$f['file']]['factory_hash_ns'])) {
+                $f['advice'] .= FACTORY_HASH_HINT;
+            }
         }
         unset($f);
         return array_map(order(...), $found);

@@ -907,6 +907,8 @@ $checks = [
         ensure($t['kernel_inits'] === 7, 'Symfony initialization count');
         $hash = examples(found($r, 'password_hashing'))['testBootThenSql'];
         ensure($hash['site'] === markedSite('Support/src/cache/ContainerBuilder', 'service'), 'caller outside the compiled service factory');
+        $proxy = examples(found($r, 'sleep'))['testBootThenSql']['finding'];
+        ensure($proxy['site'] === markedSite('Support/src/cache/ServiceContainer', 'proxy'), 'skip generated proxies but keep the application container');
         $boots = array_map(static fn(array $x): int => $x['boots'], examples(found($r, 'over_booted_test')));
         ensure(count($boots) === 2 && $boots['testBootsContainerWithColdCache'] === 1 && $boots['testRebootsKernelFiveTimes'] === 5, 'Symfony boot controls');
         $churn = found($r, 'kernel_reboot_churn');

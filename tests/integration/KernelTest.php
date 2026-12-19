@@ -12,6 +12,7 @@ use Symfony\Component\HttpKernel\Kernel;
 use Symfony\Component\PasswordHasher\Hasher\NativePasswordHasher;
 
 require_once __DIR__ . '/Support/src/cache/ContainerBuilder.php';
+require_once __DIR__ . '/Support/src/cache/ServiceContainer.php';
 
 final class SampleKernel extends Kernel
 {
@@ -99,6 +100,11 @@ final class KernelTest extends TestCase
         $kernel->boot();
         $hasher = Support\ContainerBuilder::hasher($kernel->getContainer());
         self::assertInstanceOf(NativePasswordHasher::class, $hasher);
+        // Generated files beside the dumped container are not all named get*Service.php.
+        $directory = dirname((new \ReflectionClass($kernel->getContainer()))->getFileName());
+        $proxy = $directory . '/proxy-classes.php';
+        (new Filesystem())->dumpFile($proxy, '<?php usleep(1000);');
+        Support\ServiceContainer::loadProxies($proxy);
         $pdo = new \PDO('sqlite::memory:');
         self::assertSame(1, $pdo->query('SELECT 1')->fetchColumn());
         $kernel->shutdown();

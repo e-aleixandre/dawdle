@@ -357,6 +357,14 @@ $hashed = findings(sample(['Factory' => [20, 200_000], 'FactoryBcrypt' => [20, 2
     RUNTIME_ROW . "F\t20\t0\t1\t2200000\t0\t0\n"));
 expect(str_contains($hashed['factory_loop'][0]['advice'], 'Check password_hashing first')
     && !str_contains($laravelLoop[0]['advice'], 'password_hashing'), 'flag possible overlap only when factories hash passwords');
+$hidden = findings($loop('Factory', 20) . sample(['FactoryBcrypt' => [1, 100_000]]), 1);
+expect(!isset($hidden['password_hashing']) && !str_contains($hidden['factory_loop'][0]['advice'], 'password_hashing'),
+    'do not refer to a factory hashing finding below the threshold');
+$otherHash = sample(['FactoryBcrypt' => [1, 100_000]], file: 'Other.php');
+foreach ([0, 1] as $min) {
+    $unrelated = findings($loop('Factory', 20) . $otherHash, $min);
+    expect(!str_contains($unrelated['factory_loop'][0]['advice'], 'password_hashing'), 'no pointer to unrelated or hidden hashing');
+}
 $foundryLoop = findings($loop('Foundry', 30))['factory_loop'][0] ?? [];
 expect(($foundryLoop['framework'] ?? null) === 'foundry' && str_contains($foundryLoop['advice'], 'flush_after()')
     && !str_contains($foundryLoop['advice'], 'raw()'), 'Foundry factory loop recipe');

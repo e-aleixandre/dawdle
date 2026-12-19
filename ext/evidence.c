@@ -172,14 +172,8 @@ static int dbal_transport(const zend_class_entry *ce)
     return 0;
 }
 
-static int ends_with(const char *file, const char *suffix)
-{
-    size_t n = strlen(file), len = strlen(suffix);
-    return n >= len && !strcmp(file + n - len, suffix);
-}
-
-/* A custom cache may include an environment directory before Symfony's
- * Container<hash>/get*Service.php. A class named ContainerBuilder is not a dump. */
+/* Symfony dumps services and proxies together under Container<hash>/.
+ * A filename alone cannot distinguish a dump from application code. */
 static int generated_cache(const char *path)
 {
     const char *cache = strstr(path, "/cache/");
@@ -187,10 +181,15 @@ static int generated_cache(const char *path)
         return 0;
     if (strstr(path, "/var/cache/"))
         return 1;
-    const char *file = strrchr(cache, '/') + 1;
-    const char *container = strstr(cache, "/Container");
-    return ends_with(file, "Container.php") ||
-           (container && container < file - 1 && !strncmp(file, "get", 3) && ends_with(file, "Service.php"));
+    for (const char *p = strstr(cache, "/Container"); p; p = strstr(p + 1, "/Container")) {
+        const char *id = p + strlen("/Container");
+        const char *end = id;
+        while (isalnum((unsigned char)*end))
+            ++end;
+        if (end - id >= 6 && *end == '/')
+            return 1;
+    }
+    return 0;
 }
 
 /* A frame of PHP code with a real source file; generated and eval'd code have none. */
