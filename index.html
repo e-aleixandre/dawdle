@@ -176,6 +176,59 @@
           <p>After a timeout (<code>SIGTERM</code>), the OOM killer (<code>SIGKILL</code>) or Ctrl-C, the report keeps every completed case and is marked <code>partial</code>.</p>
         </div>
       </div>
+      <div class="real-world" id="real-world" aria-labelledby="real-world-heading">
+        <p class="eyebrow">Real-world results</p>
+        <h2 id="real-world-heading">Merged in open-source suites.</h2>
+        <div class="real-world-grid">
+          <article class="pr-card">
+            <div class="pr-head">
+              <div class="pr-title">
+                <h3>Kanboard</h3>
+                <a class="pr-link" href="https://github.com/kanboard/kanboard/pull/6084" rel="noopener noreferrer">kanboard/kanboard#6084</a>
+              </div>
+              <span class="pr-status">Merged</span>
+            </div>
+            <dl class="pr-details">
+              <div>
+                <dt>What Dawdle found</dt>
+                <dd>325 s in bcrypt (<code>cost=12</code>) inside the initial SQLite schema migration repeated across 1,544 test setups.</dd>
+              </div>
+              <div>
+                <dt>Fix</dt>
+                <dd>25 lines in test code only (<code>tests/units/Base.php</code> + <code>units.sqlite.xml</code>) — snapshot the clean SQLite schema once per process and restore it between tests, without touching production code or lowering bcrypt cost.</dd>
+              </div>
+              <div>
+                <dt>Measured unprofiled</dt>
+                <dd><code>tests/units/Controller</code> <strong>52.4 s → 5.2 s (−90%)</strong>; full 1,582-test SQLite suite <strong>394.6 s → 30.3 s</strong> (30 s in GitHub Actions).</dd>
+              </div>
+            </dl>
+          </article>
+          <article class="pr-card">
+            <div class="pr-head">
+              <div class="pr-title">
+                <h3>Mautic</h3>
+                <a class="pr-link" href="https://github.com/mautic/mautic/pull/18673" rel="noopener noreferrer">mautic/mautic#18673</a>
+              </div>
+              <span class="pr-status">Merged</span>
+            </div>
+            <dl class="pr-details">
+              <div>
+                <dt>What Dawdle found</dt>
+                <dd>Repeated Symfony debug container rebuilds triggered because <code>BypassFinals</code> rewrote <code>config/reference.php</code> on every boot.</dd>
+              </div>
+              <div>
+                <dt>Fix</dt>
+                <dd>Exclude <code>*/config/reference.php</code> from <code>BypassFinals</code> in <code>app/tests/bootstrap.php</code>.</dd>
+              </div>
+              <div>
+                <dt>Measured unprofiled</dt>
+                <dd>4 affected test files <strong>397–463 s → 56–110 s (−81%)</strong>; 2,489-test Lead+Campaign block <strong>−165 s (−26.5%)</strong>.</dd>
+              </div>
+            </dl>
+          </article>
+        </div>
+        <p class="real-world-note">Dawdle is also used on large private Symfony + Doctrine functional test suites (−161 s across 5 heavy tests in two passes, preserving 100% of assertions and query budgets). All figures shown are measured <strong>unprofiled</strong> (before and after).</p>
+      </div>
       <div class="signals news">
         <p class="eyebrow">New in v0.8.0</p>
         <div>

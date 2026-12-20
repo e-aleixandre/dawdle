@@ -31,6 +31,15 @@ Prompt (identical to the one on the site):
 
 [Findings](https://github.com/e-aleixandre/dawdle/blob/main/docs/report.md#findings): One entry per cause, by kind and location, with `site`, the responsible Composer `packages`, `exposed_ns`, `cases`, `files`, up to three `examples` and `advice` chosen for the framework the cases use (Laravel, Symfony / Doctrine / Foundry or generic). Kinds include `sleep`, `outbound_http`, `slow_sql`, `repeated_reads` (a lead, not proof of N+1), `lazy_loading`, `factory_loop`, `factory_cascade`, `shared_lifecycle`, `dataset_churn`, `password_hashing`, `destructive_db_reset`, `repeated_fixture_world`, `over_booted_test`, `gc_thrashing`, `memory_retention`, `profiler_in_test` and `hotspot` (a located call with no diagnosis, or a layer holding at least 10% of case time that findings explain less than half of: "No specific cause found."). Findings overlap and are not promised savings.
 
+## Real-world results
+
+Merged open-source pull requests measured **unprofiled** (before and after):
+
+- [Kanboard `kanboard/kanboard#6084`](https://github.com/kanboard/kanboard/pull/6084) (Merged): Dawdle found 325 s in bcrypt (`cost=12`) inside the initial SQLite schema migration repeated across 1,544 test setups. Fixed in 25 lines of test code (`tests/units/Base.php` + `units.sqlite.xml`) by snapshotting the clean SQLite schema once per process and restoring it between tests, without touching production code or lowering bcrypt cost. `tests/units/Controller`: 52.4 s → 5.2 s (−90%); full 1,582-test SQLite suite: 394.6 s → 30.3 s (30 s in GitHub Actions).
+- [Mautic `mautic/mautic#18673`](https://github.com/mautic/mautic/pull/18673) (Merged): Dawdle found repeated Symfony debug container rebuilds triggered because `BypassFinals` rewrote `config/reference.php` on every boot. Fixed by excluding `*/config/reference.php` from `BypassFinals` in `app/tests/bootstrap.php`. 4 affected test files: 397–463 s → 56–110 s (−81%); 2,489-test Lead+Campaign block: −165 s (−26.5%).
+
+Dawdle is also used on large private Symfony + Doctrine functional test suites (−161 s across 5 heavy tests in two passes, preserving 100% of assertions and query budgets).
+
 ## CI commands
 
 Both read local reports in pure PHP without a compiler or native extension.
