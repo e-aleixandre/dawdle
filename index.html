@@ -178,7 +178,7 @@
       </div>
       <div class="real-world" id="real-world" aria-labelledby="real-world-heading">
         <p class="eyebrow">Real-world results</p>
-        <h2 id="real-world-heading">Merged in open-source suites.</h2>
+        <h2 id="real-world-heading">Measured on real suites.</h2>
         <div class="real-world-grid">
           <article class="pr-card">
             <div class="pr-head">
@@ -226,8 +226,31 @@
               </div>
             </dl>
           </article>
+          <article class="pr-card">
+            <div class="pr-head">
+              <div class="pr-title">
+                <h3>Private Symfony app</h3>
+                <span class="pr-meta">Symfony 7 · Doctrine · MariaDB</span>
+              </div>
+              <span class="pr-status is-prod">Production</span>
+            </div>
+            <dl class="pr-details">
+              <div>
+                <dt>What Dawdle found</dt>
+                <dd>Growing Doctrine <code>UnitOfWork</code> scans (<code>growing_managed_set</code>), flat factory loops building hundreds of entities per test, repeated identical setups, a concurrency test burning 20 s per run on an unreachable wait condition, and a redundant <code>find()</code> in production code.</dd>
+              </div>
+              <div>
+                <dt>Fix</dt>
+                <dd>Batch flushes + <code>clear()</code>, bulk SQL seeding with <code>RETURNING id</code>, memoized synthetic image generation, and removing the duplicate <code>find()</code> in production.</dd>
+              </div>
+              <div>
+                <dt>Measured unprofiled</dt>
+                <dd><strong>−161 s</strong> across 5 heavy functional tests in two passes (<strong>−36.4%</strong> and <strong>−41.4%</strong>, including one test from <strong>86.3 s → 31.8 s / −63.2%</strong>, memory <strong>213 → 165 MB</strong>), up to <strong>10.99×</strong> faster on UoW-heavy suites, <strong>100% of assertions &amp; query budgets preserved</strong>, plus <strong>1 production performance bug fixed</strong>.</dd>
+              </div>
+            </dl>
+          </article>
         </div>
-        <p class="real-world-note">Dawdle is also used on large private Symfony + Doctrine functional test suites (−161 s across 5 heavy tests in two passes, preserving 100% of assertions and query budgets). All figures shown are measured <strong>unprofiled</strong> (before and after).</p>
+        <p class="real-world-note">All figures shown are measured <strong>unprofiled</strong> (before and after).</p>
       </div>
       <div class="signals news">
         <p class="eyebrow">New in v0.8.0</p>
