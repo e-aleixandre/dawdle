@@ -12,6 +12,9 @@ namespace Dawdle;
 /** Prose wraps here. Paths never wrap, so they can be copied or clicked. */
 const TERMINAL_WIDTH = 80;
 
+/** How src/advice.php starts the advice of a layer that no finding explains; it gets its own row here. */
+const NO_CAUSE = 'No specific cause found. ';
+
 /** Findings listed after the first one. */
 const NEXT_FINDINGS = 3;
 

@@ -61,6 +61,7 @@ try {
     check(found(analyze($f, 15.0), 'sleep') !== [], 'threshold is inclusive');
     // The case's own 5 ms are a quarter of its time and nothing explains them.
     check(array_column(analyze($f, 0.0)['findings'], 'kind') === ['sleep', 'hotspot'], 'zero reports only non-zero exposure');
+    check(str_starts_with(analyze($f, 0.0)['findings'][1]['advice'], Dawdle\NO_CAUSE), 'the terminal recognizes advice without a cause');
 
     foreach (Dawdle\BOUNDARIES as $kind => [$event]) {
         $row = "$event\t1\t15000000\t15000000\tTest.php:8\tvendor/lib\t0" . (['redis' => "\t0", 'outbound_http' => "\t0\t0\t0"][$kind] ?? '');
