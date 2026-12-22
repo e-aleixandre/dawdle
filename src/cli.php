@@ -131,8 +131,16 @@ function options(array $args): array
         if ($args) {
             $args = normalizeRunner($args);
         }
-        if (!$args || !is_file($args[0]) || !is_readable($args[0])) {
+        if (!$args) {
             throw new InvalidArgumentException('Expected a readable PHP runner, e.g. vendor/bin/phpunit or vendor/bin/pest. '
+                . 'For a script or tool that starts them, use --children.');
+        }
+        if (!file_exists($args[0])) {
+            throw new InvalidArgumentException("Runner not found: {$args[0]}. Check the path or install it. "
+                . 'For a script or tool that starts them, use --children.');
+        }
+        if (!is_file($args[0]) || !is_readable($args[0])) {
+            throw new InvalidArgumentException("Expected a readable PHP runner, e.g. vendor/bin/phpunit or vendor/bin/pest: {$args[0]}. "
                 . 'For a script or tool that starts them, use --children.');
         }
     }
@@ -155,29 +163,6 @@ function checkPhpChoice(?string $php): void
         throw new InvalidArgumentException('--php must be the PHP that runs Dawdle. Start Dawdle through bin/dawdle, '
             . 'and for a wrapper script pass the real binary (php -r \'echo PHP_BINARY;\').');
     }
-}
-
-/**
- * Xdebug and pcov inflate every timing and shift the layer split. Probe with
- * the runner's own ini, so the answer matches what the runner will load.
- *
- * @return list<string>
- */
-function profilerExtensions(): array
-{
-    $code = '$o=[];'
-        . 'if(extension_loaded("xdebug")){$m=function_exists("xdebug_info")?xdebug_info("mode"):explode(",",(string)ini_get("xdebug.mode"));'
-        . 'if(array_filter((array)$m,static fn($x)=>!in_array(trim((string)$x),["","off"],true)))$o[]="Xdebug";}'
-        . 'if(extension_loaded("pcov")&&filter_var(ini_get("pcov.enabled"),FILTER_VALIDATE_BOOLEAN))$o[]="pcov";'
-        . 'echo implode(",",$o);';
-    $proc = proc_open([PHP_BINARY, '-r', $code], [['file', '/dev/null', 'r'], ['pipe', 'w'], ['file', '/dev/null', 'w']], $pipes);
-    if (!is_resource($proc)) {
-        return [];
-    }
-    $found = stream_get_contents($pipes[1]);
-    fclose($pipes[1]);
-    proc_close($proc);
-    return $found ? array_values(array_intersect(['Xdebug', 'pcov'], explode(',', $found))) : [];
 }
 
 function save(string $path, string $data): void
@@ -259,8 +244,7 @@ function run(array $args): int
         }
         $slow = profilerExtensions();
         if ($slow) {
-            fwrite(STDERR, 'Dawdle: warning: ' . implode(' and ', $slow)
-                . " is active in the runner and can affect timings. Disable coverage and profiling before measuring.\n");
+            fwrite(STDERR, profilerWarning($slow));
         }
         $doc = profile($runner, $module, $scratch, $format === 'json', $min, $mask, $rc, $opts['children']);
         // Only the report honors the caller's umask; the spool stays private.
@@ -283,10 +267,10 @@ function run(array $args): int
     } catch (Throwable $e) {
         $message = $e->getMessage();
         if (isset($runner[0]) && basename($runner[0]) === 'artisan' && str_starts_with($message, 'No test cases observed')) {
-            $message .= '. If Collision does not launch a supported runner, use vendor/bin/phpunit or vendor/bin/pest directly.';
+            $message = rtrim($message, '.') . '. If Collision does not launch a supported runner, use vendor/bin/phpunit or vendor/bin/pest directly.';
         }
         if ($opts['children'] && str_starts_with($message, 'No test cases observed')) {
-            $message .= '. With --children, the test processes must run the PHP that runs Dawdle (--php) and keep PHP_INI_SCAN_DIR: not php -n.';
+            $message = rtrim($message, '.') . '. With --children, the test processes must run the PHP that runs Dawdle (--php) and keep PHP_INI_SCAN_DIR: not php -n.';
         }
         fwrite(STDERR, 'Dawdle: ' . $message . "\n");
         return $rc ?: 2;

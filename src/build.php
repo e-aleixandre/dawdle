@@ -28,8 +28,26 @@ function commandLineToolsMissing(string $cc): bool
     return !is_resource($proc) || proc_close($proc) !== 0;
 }
 
+/** Exact install command for Linux layouts whose packages we know. */
+function linuxToolchainHint(?string $osRelease = null, string $phpBinary = PHP_BINARY, ?string $phpizeDeps = null): string
+{
+    if (PHP_OS_FAMILY !== 'Linux') {
+        return '';
+    }
+    $osRelease ??= @file_get_contents('/etc/os-release') ?: '';
+    preg_match_all('/^(?:ID|ID_LIKE)=["\']?([^"\'\r\n]+)/m', $osRelease, $matches);
+    $ids = preg_split('/\s+/', strtolower(implode(' ', $matches[1])), -1, PREG_SPLIT_NO_EMPTY) ?: [];
+    if (in_array('alpine', $ids, true) && ($phpizeDeps ?? (string) getenv('PHPIZE_DEPS')) !== '') {
+        return ' Run: apk add --no-cache $PHPIZE_DEPS';
+    }
+    if ((in_array('debian', $ids, true) || in_array('ubuntu', $ids, true)) && dirname($phpBinary) === '/usr/bin') {
+        return ' Run (as root or with sudo): apt-get install build-essential php' . PHP_MAJOR_VERSION . '.' . PHP_MINOR_VERSION . '-dev';
+    }
+    return '';
+}
+
 /** A tool name is a single executable, never a shell expression. */
-function executable(string $name, string $hint): string
+function findExecutable(string $name): ?string
 {
     $candidates = str_contains($name, '/') ? [$name] : array_map(
         static fn(string $dir): string => "$dir/$name",
@@ -40,7 +58,12 @@ function executable(string $name, string $hint): string
             return $candidate;
         }
     }
-    throw new RuntimeException("Missing $name. $hint");
+    return null;
+}
+
+function executable(string $name, string $hint): string
+{
+    return findExecutable($name) ?? throw new RuntimeException("Missing $name. $hint");
 }
 
 /** @param non-empty-list<string> $args */
@@ -75,17 +98,39 @@ function checkModule(string $path): void
     }
 }
 
+/** Run the compiler quietly; print its complete output only on failure (preserving `> log 2>&1`).
+ * @param non-empty-list<string> $args
+ */
+function compile(array $args, string $failure): void
+{
+    $log = tmpfile() ?: throw new RuntimeException($failure);
+    try {
+        $proc = proc_open($args, [['file', '/dev/null', 'r'], $log, $log], $pipes);
+        if (!is_resource($proc) || proc_close($proc) !== 0) {
+            rewind($log);
+            $output = stream_get_contents($log);
+            if ($output !== false && $output !== '') {
+                fwrite(STDERR, str_ends_with($output, "\n") ? $output : "$output\n");
+            }
+            throw new RuntimeException($failure);
+        }
+    } finally {
+        fclose($log);
+    }
+}
+
 /**
  * php-config belonging to the selected PHP: explicit PHP_CONFIG, else the one
  * next to the binary (php8.3 -> php-config8.3), else the one in PATH.
  */
-function phpConfig(): string
+function findPhpConfig(string $hint): ?string
 {
-    $hint = 'Install the matching PHP development headers or set PHP_CONFIG.'
-        . macHint('If Laravel Herd lacks headers, use --php with Homebrew PHP (brew install php) and its php-config.');
     $explicit = getenv('PHP_CONFIG');
     if ($explicit !== false && $explicit !== '') {
-        $config = executable($explicit, $hint);
+        $config = findExecutable($explicit);
+        if ($config === null) {
+            return null;
+        }
         $version = tool([$config, '--vernum'], 'php-config --vernum failed.');
         if ($version !== (string) PHP_VERSION_ID) {
             throw new RuntimeException("php-config ($version) does not match PHP " . PHP_VERSION . ". $hint");
@@ -118,7 +163,7 @@ function phpConfig(): string
     if ($found !== null) {
         throw new RuntimeException("php-config ($found) does not match PHP " . PHP_VERSION . ". $hint");
     }
-    throw new RuntimeException("Missing php-config. $hint");
+    return null;
 }
 
 /** @return list<string> The module's C sources or headers, in a stable order. */
@@ -131,8 +176,22 @@ function moduleFiles(string $extension): array
 
 function compileModule(string $target): void
 {
-    $config = phpConfig();
-    $cc = executable(getenv('CC') ?: 'cc', 'Install a C compiler or set CC.' . macHint('On macOS run: xcode-select --install'));
+    $linux = linuxToolchainHint();
+    $herd = macHint('If Laravel Herd lacks headers, use --php with Homebrew PHP (brew install php) and its php-config.');
+    $xcode = macHint('On macOS run: xcode-select --install');
+    $configName = getenv('PHP_CONFIG') ?: 'php-config';
+    $ccName = getenv('CC') ?: 'cc';
+    $config = findPhpConfig('Install the matching PHP development headers or set PHP_CONFIG.' . $linux . $herd);
+    $cc = findExecutable($ccName);
+    if ($config === null || $cc === null) {
+        $missing = array_filter([$config === null ? $configName : null, $cc === null ? $ccName : null]);
+        $what = array_filter([$config === null ? 'the matching PHP development headers' : null, $cc === null ? 'a C compiler' : null]);
+        $vars = array_filter([$config === null ? 'PHP_CONFIG' : null, $cc === null ? 'CC' : null]);
+        throw new RuntimeException('Missing ' . implode(' and ', $missing)
+            . '. Install ' . implode(' and ', $what) . ($config === null && $cc === null ? ',' : '')
+            . ' or set ' . implode(' and ', $vars) . '.'
+            . $linux . ($cc === null ? $xcode : '') . ($config === null ? $herd : ''));
+    }
     if (commandLineToolsMissing($cc)) {
         throw new RuntimeException('Apple Command Line Tools are missing (C compiler). Run: xcode-select --install, then retry.');
     }
@@ -142,7 +201,7 @@ function compileModule(string $target): void
     }
     // Mach-O modules resolve Zend symbols from the php binary when loaded.
     $link = isMac() ? ['-bundle', '-undefined', 'dynamic_lookup'] : ['-shared'];
-    tool([$cc, '-O3', '-Wall', '-Wextra', '-fPIC', ...$link, '-DCOMPILE_DL_DAWDLE=1', ...$includes,
+    compile([$cc, '-O3', '-fPIC', ...$link, '-DCOMPILE_DL_DAWDLE=1', ...$includes,
         ...moduleFiles('c'), '-o', $target], 'Compilation failed; see compiler output above.'
         . macHint('If the compiler is missing or outdated, run: xcode-select --install'));
     checkModule($target);

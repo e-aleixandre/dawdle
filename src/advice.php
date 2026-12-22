@@ -137,7 +137,7 @@ function pick(array $texts, string $framework): string
 /** Process isolation, or as many workers as cases: few cases share what a process compiles and caches in memory. */
 function fewCasesPerProcess(int $tests, int $processes): bool
 {
-    return $tests >= 2 && CASES_PER_PROCESS * $processes >= $tests;
+    return $processes > 1 && $tests >= 2 && CASES_PER_PROCESS * $processes >= $tests;
 }
 
 /** The next step for a finding, specific to the framework its cases use.
