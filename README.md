@@ -20,7 +20,7 @@ vendor/bin/dawdle vendor/bin/phpunit
 
 With Pest, use `vendor/bin/dawdle vendor/bin/pest`. With Laravel, `vendor/bin/dawdle php artisan test`. Add your usual filters at the end.
 
-**You need** PHP 8.2–8.6 (64-bit CLI) on Linux or an Apple Silicon Mac, plus a C compiler and `php-config` for that PHP: the first run compiles a small extension. If you use Docker or Sail, run both commands inside the container. [Install the tools for your system](docs/install.md).
+**You need** PHP 8.2–8.6 (64-bit CLI) on Linux or an Apple Silicon Mac, plus a C compiler and `php-config` for that PHP: the first run compiles a small extension. If you use Docker, run both commands inside the container; with Sail, use [these commands](docs/install.md#laravel-sail). [Install the tools for your system](docs/install.md).
 
 ## What you get
 

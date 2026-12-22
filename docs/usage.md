@@ -3,10 +3,14 @@
 Dawdle shows **which tests are slow and what they spent time doing**. Did a factory hash 200 passwords? Did every test rerun migrations? Was the slowest database test actually waiting on `sleep()`?
 
 ```sh
-vendor/bin/dawdle vendor/bin/phpunit --filter Checkout
+vendor/bin/dawdle vendor/bin/phpunit
 # Or:
-vendor/bin/dawdle vendor/bin/pest tests/Feature
+vendor/bin/dawdle vendor/bin/pest
 # Or, with Laravel:
+vendor/bin/dawdle php artisan test
+
+# Add your usual paths and filters at the end:
+vendor/bin/dawdle vendor/bin/pest tests/Feature
 vendor/bin/dawdle php artisan test --filter Checkout
 vendor/bin/dawdle --format=json php artisan test tests/Feature
 ```

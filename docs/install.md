@@ -6,7 +6,7 @@ Install the development dependency from Packagist **where your tests run**, usin
 composer require --dev dawdle/dawdle
 ```
 
-If your tests run in Docker or Laravel Sail, run it inside that container. See [supported versions](compatibility.md) for PHP, Linux and Apple Silicon.
+If your tests run in Docker, run it inside that container; for Laravel Sail, see [below](#laravel-sail). See [supported versions](compatibility.md) for PHP, Linux and Apple Silicon.
 
 ## Build tools
 
@@ -16,15 +16,41 @@ Profiling requires `cc` and `php-config` matching the CLI. If they're missing:
 
 | Test environment | Toolchain |
 | --- | --- |
-| Debian / Ubuntu with distro PHP (x86-64 or ARM64) | `apt-get install build-essential php8.4-dev` (substitute your PHP version) |
-| macOS Apple Silicon (native ARM64) | Install Xcode Command Line Tools (`xcode-select --install`) and Homebrew PHP (`brew install php`). Use the `php` and `php-config` from the same installation. |
+| Debian / Ubuntu with distro PHP (x86-64 or ARM64) | The command below, which takes the version of your `php`. |
+| Official `php:*-cli` image (Debian) | Nothing to install. |
 | Official `php:*-cli-alpine` image | `apk add --no-cache $PHPIZE_DEPS` |
-| Laravel Sail | `./vendor/bin/sail root-shell`, then `apt-get update && apt-get install -y build-essential php8.4-dev` with the container's PHP minor. Put this in your development image to keep it across rebuilds. |
+| Laravel Sail | Nothing to install with the PHP 8.6 image, the only one checked. See [Laravel Sail](#laravel-sail). |
+| macOS Apple Silicon (native ARM64) | Install Xcode Command Line Tools (`xcode-select --install`) and Homebrew PHP (`brew install php`). Use the `php` and `php-config` from the same installation. |
+
+On Debian or Ubuntu (leave out `sudo` if you are root, as in most containers):
+
+```sh
+sudo apt-get update
+sudo apt-get install build-essential "php$(php -r 'echo PHP_MAJOR_VERSION.".".PHP_MINOR_VERSION;')-dev"
+```
 
 Check the build without running a test:
 
 ```sh
 vendor/bin/dawdle --build
+```
+
+## Laravel Sail
+
+```sh
+./vendor/bin/sail composer require --dev dawdle/dawdle
+./vendor/bin/sail bin dawdle vendor/bin/phpunit
+# Or:
+./vendor/bin/sail bin dawdle php artisan test
+```
+
+Do not use `sail php vendor/bin/dawdle`: it prints a script and exits with 0, but **runs no tests**.
+
+Sail's image enables `pcov`, so Dawdle warns on every run that it can affect timings. Turn it off for the command line while you measure, and back on when you need coverage:
+
+```sh
+./vendor/bin/sail root-shell -c 'phpdismod -s cli pcov'
+./vendor/bin/sail root-shell -c 'phpenmod -s cli pcov'
 ```
 
 ## Troubleshooting
