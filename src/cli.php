@@ -14,7 +14,7 @@ require __DIR__ . '/terminal.php';
 require __DIR__ . '/aggregate.php';
 require __DIR__ . '/runner.php';
 
-const VERSION = '0.8.0';
+const VERSION = '0.9.0';
 
 /** @param list<string> $args */
 function optionValue(string $key, ?string $value, array &$args): string

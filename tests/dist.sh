@@ -40,7 +40,7 @@ else
     git rev-parse --verify --quiet "$treeish^{tree}" >/dev/null || fail "cannot resolve $treeish (no commit yet? use DAWDLE_DIST_WORKTREE=1)"
 fi
 
-version=0.8.0
+version=0.9.0
 # Every module source and header the build compiles.
 module='ext/config.m4 ext/dawdle.c ext/evidence.c ext/hooks.c ext/php_dawdle.h ext/probe.c ext/probe.h ext/records.c ext/trace.c ext/trace.h'
 mkdir "$tmp/dist" "$tmp/home dir" "$tmp/composer-home" "$tmp/composer-cache"

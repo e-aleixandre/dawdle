@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.9.0] - 2026-12-22
+
 - The terminal summary starts with one problem. When there are findings, `START HERE` is the report's first one: what happens, its share of test time, the file to open and the advice, or `No specific cause found` with the heaviest file. The next findings follow in short, then the slowest tests and where the time went. Without findings it says `Nothing above N ms stands out.` instead of naming a file. Findings and layers have plain names, listed beside the JSON ones in `docs/report.md`, and prose wraps at 80 columns.
 - Warnings about partial reports, tests left out, clipped counters and unobserved database drivers come before the first finding. Tests left out are summed up by reason, and `excluded` still names the first ten. `dawdle merge` prints the same warnings before its shard split and the same blocks after it.
 - The terminal no longer prints the advice of every finding, the seconds of each layer, the layers of the work outside tests, case numbers or Composer packages. They are in the JSON report: save it with `--out`. `dawdle/2` is unchanged.
@@ -141,6 +143,7 @@
 - Export the `dawdle/1` JSON report, including runner time, per-file totals, bounded findings and explicitly excluded cases.
 - Choose the PHP binary and build a checked module in a private cache, without global PHP configuration.
 
+[0.9.0]: https://github.com/e-aleixandre/dawdle/compare/v0.8.0...v0.9.0
 [0.8.0]: https://github.com/e-aleixandre/dawdle/compare/v0.7.0...v0.8.0
 [0.7.0]: https://github.com/e-aleixandre/dawdle/compare/v0.6.1...v0.7.0
 [0.6.1]: https://github.com/e-aleixandre/dawdle/compare/v0.6.0...v0.6.1
