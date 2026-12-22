@@ -19,6 +19,7 @@ done
 php -n tests/analyzer.php
 php -n tests/context.php
 php -n tests/findings.php
+php -n tests/terminal.php
 php -n tests/runner.php
 first=$(bin/dawdle --build)
 test -f "$first"
@@ -80,14 +81,15 @@ integration() {
             --bootstrap vendor/autoload.php "$target" >"$out/$test.log" 2>&1 || {
             cat "$out/$test.log" >&2; exit 1;
         }
-        grep -q '^Dawdle |' "$out/$test.log"
-        grep -q '^Slowest tests:' "$out/$test.log"
+        grep -q '^Dawdle: ' "$out/$test.log"
+        grep -q '^START HERE$' "$out/$test.log"
+        grep -q '^SLOWEST TESTS$' "$out/$test.log"
         if [ "$test" = RecoveryTest ]; then
-            grep -q '^WARNING: 1 invalid case(s) excluded' "$out/$test.log"
-            grep -q 'testTooManyFibers (fibers Dawdle cannot follow' "$out/$test.log"
+            grep -q '^WARNING: 1 test left out of all times and findings:' "$out/$test.log"
+            grep -q '^  1 test: fibers Dawdle cannot follow' "$out/$test.log"
         fi
         if [ "$test" = HookTable ]; then
-            grep -q 'shared lifecycle hooks (over 64 setUp or tearDown hooks, 1 case(s))' "$out/$test.log"
+            grep -q '^  1 test: shared setUp() and tearDown() code (over 64 hooks)' "$out/$test.log"
         fi
         if [ "$test" = IsolationTest ]; then
             grep -q 'add --process-isolation after the runner' "$out/$test.log"
@@ -154,8 +156,8 @@ modern_family() {
     # A command in the bootstrap runs before the first case and names its caller, not its arguments.
     vendor/bin/dawdle --out "$out/outside.json" vendor/bin/phpunit --no-configuration \
         --bootstrap ../../fixtures/command-bootstrap.php ../../integration/IsolationTest.php --filter testInProcess >"$out/outside.log"
-    grep -q '^Outside cases: ' "$out/outside.log"
-    grep -q 'process .*(1 spawn(s); slowest wait .*command-bootstrap.php:[0-9]' "$out/outside.log"
+    grep -q '^Another .* ran outside the tests, .* of it before the first one' "$out/outside.log"
+    grep -q '^Longest wait: .*command-bootstrap.php:[0-9]' "$out/outside.log"
     php -n -r '
         $raw = file_get_contents($argv[1]);
         $o = json_decode($raw, true, flags: JSON_THROW_ON_ERROR)["outside"];

@@ -61,6 +61,7 @@ try {
     check(found(analyze($f, 15.0), 'sleep') !== [], 'threshold is inclusive');
     // The case's own 5 ms are a quarter of its time and nothing explains them.
     check(array_column(analyze($f, 0.0)['findings'], 'kind') === ['sleep', 'hotspot'], 'zero reports only non-zero exposure');
+    check(str_starts_with(analyze($f, 0.0)['findings'][1]['advice'], Dawdle\NO_CAUSE), 'the terminal recognizes advice without a cause');
 
     foreach (Dawdle\BOUNDARIES as $kind => [$event]) {
         $row = "$event\t1\t15000000\t15000000\tTest.php:8\tvendor/lib\t0" . (['redis' => "\t0", 'outbound_http' => "\t0\t0\t0"][$kind] ?? '');
@@ -152,11 +153,12 @@ try {
     ob_start();
     human(analyze($f));
     $out = ob_get_clean();
-    check(str_contains($out, 'Dawdle |') && preg_match('~^  sleep \(fixed\) +0\.015 s +75\.0%  1 case in 1 file$~m', $out)
-        && str_contains($out, '    at Test.php:7; e.g. Test.php::testSlow (#1)'), 'human finding');
+    check(str_contains($out, "Dawdle: 1 test, 20 ms in tests, 30 ms in total, runner exit 0\n")
+        && str_contains($out, "  Tests sleeping: 15 ms, 75.0% of test time\n  1 test in 1 file\n")
+        && str_contains($out, "  Open     Test.php:7\n  Seen in  Test.php::testSlow\n"), 'human finding');
     ob_start();
     human(analyze($f, 100.0));
-    check(str_contains(ob_get_clean(), 'No finding above 100 ms across the suite.'), 'human empty');
+    check(str_contains(ob_get_clean(), 'Nothing above 100 ms stands out.'), 'human empty');
 } finally {
     unlink($f);
 }

@@ -56,7 +56,7 @@ The run's outcome, `totals`, `outside` (when present), `excluded` and `findings`
   summary. Zero invalid cases does not establish full coverage. To investigate
   a mismatch, check the runner's skip reasons (`--display-skipped` on PHPUnit
   10+) and individual JUnit `<testcase>` nodes rather than summing nested suites.
-- `excluded` contains the first ten as `case_index`, `file`, `method` and `reason` (`fiber`, `stack`, `depth`, `aborted` or `process_isolation`). `totals.excluded_by_reason` (since 0.6.0, only when some case was excluded) counts all of them by reason, so it adds up to `totals.invalid_tests` even past the ten listed; the terminal adds the counts when it lists only part. Cases that start, suspend and resume PHP Fibers are timed like any other; `fiber` excludes only a case with more than 16 fibers at once that run nested or wait suspended inside observed calls, one suspended inside a factory build or a Doctrine flush scan, or one whose `TestCase::run` itself runs inside a fiber. Excluded cases contribute no timing or findings. With no valid cases, totals contain only the basic counts, wall time and empty layers; Dawdle still writes the report but exits with the runner's failure status, or 2 if the runner succeeded. A case that calls `exit()` or ends in a fatal error is excluded as `aborted`, and the process stopped early, so the report is also `partial`.
+- `excluded` contains the first ten as `case_index`, `file`, `method` and `reason` (`fiber`, `stack`, `depth`, `aborted` or `process_isolation`). `totals.excluded_by_reason` (since 0.6.0, only when some case was excluded) counts all of them by reason, so it adds up to `totals.invalid_tests` even past the ten listed; the terminal shows these counts. Cases that start, suspend and resume PHP Fibers are timed like any other; `fiber` excludes only a case with more than 16 fibers at once that run nested or wait suspended inside observed calls, one suspended inside a factory build or a Doctrine flush scan, or one whose `TestCase::run` itself runs inside a fiber. Excluded cases contribute no timing or findings. With no valid cases, totals contain only the basic counts, wall time and empty layers; Dawdle still writes the report but exits with the runner's failure status, or 2 if the runner succeeded. A case that calls `exit()` or ends in a fatal error is excluded as `aborted`, and the process stopped early, so the report is also `partial`.
 - `partial` is `true` when `incomplete_processes` test processes stopped before finishing, for example after a CI timeout (`SIGTERM`), the OOM killer (`SIGKILL`), Ctrl-C, or an `exit()` or fatal error inside a test. The report keeps every case those processes completed; the case running at the stop is missing or excluded as `aborted`. Dawdle writes the report and exits with the runner's status, or 2 if the runner still succeeded (a coordinator can hide a dead worker). With `pcntl` in the PHP running Dawdle (Dawdle loads a shared `pcntl` module itself), a `SIGTERM` or `SIGINT` sent only to the controller is forwarded to the runner, and a signal sent to the whole process group (CI cancellation, Ctrl-C) no longer stops Dawdle before it writes the report. Without any completed case there is no report. A malformed trace is an error, not a partial report.
 - `slowest` lists up to ten valid cases by `wall_ns` descending. Indices are 1-based in trace order **including exclusions**, so repeated invocations remain distinguishable without exporting dataset values.
 - `scope`: by default, `TestCase::run` in one serial runner. For `php artisan test`, this is the PHPUnit or Pest child, not Artisan. `runner_ns` and `runner_exit` still describe the entire Artisan command.
@@ -210,9 +210,9 @@ and drops the waiting parent.
   parent that hands every case off, contributes nothing; its waiting time
   during a handoff is never counted. [`dawdle merge`](merge.md) sums it
   across shards in the same way.
-- The terminal shows the phases and the three largest layers when `outside`
-  is at least 1 s and 10% of observed time (outside plus cases); so does the
-  summary of `dawdle merge`.
+- The terminal shows the total, the part before the first case and
+  `max_wait_site` when `outside` is at least 1 s and 10% of observed time
+  (outside plus cases); so does the summary of `dawdle merge`.
 
 ## Findings
 
@@ -657,21 +657,139 @@ The observer retains up to 32,768 scans and 4,096 distinct SQL identities per ca
 
 ## Terminal summary
 
-The CLI prints, in this order:
+The CLI prints one problem to start with, then the rest in less detail. It is plain text without color, so it looks the same in a terminal, a CI log or an issue. Prose wraps at 80 columns; paths never do. Everything it leaves out is in the JSON report, which `--out` saves.
 
-1. The valid case count, time inside cases, total runner time and exit status; the database drivers when any was observed; warnings about exclusions (by reason when not all are listed), clipping, partial runs or database activity without PDO or `mysqli` statements.
-2. Up to five layers by time, then material work outside cases (see [Outside cases](#outside-cases)) and the three slowest tests. This is Level 1.
-3. `Investigate`: the first six findings in rank order, located findings and layer hotspots alike. Each line has the kind, its weight in seconds and as a share of case time, and its spread (`N cases in M files`), followed by `(X s net of other findings)` when the time it ranks by, without the sleep, flush scans, hashing or resets inside it or the part of a layer that findings already explain, is at most 80% of its exposure. Below it: the place (`at site in package`, the factory, the file, or the top file of a layer hotspot, always with an example `file::method (#case)`, and the example's own site when the finding has none), then the advice.
-4. The heaviest `repeated_reads` with ten or more identical SELECTs, if it is not already among the six, because those matter even when they are fast (it is listed last). Further findings are counted (`+N more finding(s) in the JSON report`), not listed.
+The repository's Laravel integration test (`tests/integration/LaravelSuiteTest.php`, 7 tests, PHP 8.4.29), run with `--min-ms 0` from `tests/projects/modern`, which is why paths start with `../../`. After the PHPUnit lines:
 
-For `repeated_reads`, the example shows its own SELECT count beside the peak
-across all contributing cases. The example is still chosen by time, not count.
-For `memory_retention`, the summary distinguishes cumulative retention from
-the peak. A `filesystem_scan` without an application site points to boot,
-cache or bundle configuration rather than assuming a test builds a file list.
+```text
+Dawdle: 7 tests, 741 ms in tests, 916 ms in total, runner exit 0
+
+START HERE
+  Similar setup repeated in 4 tests: 533 ms, 71.9% of test time
+  4 tests in 1 file
+
+  Open     ../../integration/LaravelSuiteTest.php
+  Seen in  ../../integration/LaravelSuiteTest.php::testFixtureCount
+  Try      Several cases build the same setup. If they only read it, seed it
+           once: with RefreshDatabase, protected bool $seed = true seeds during
+           the one-time migration.
+
+THEN
+  26.3%  Class loading (195 ms)
+         ../../integration/LaravelSuiteTest.php
+   1.5%  App boots in tests that may not need them (11 ms)
+         ../../integration/LaravelSuiteTest.php::testBootOnly
+  <0.1%  Tables created, changed or emptied around tests (<1 ms)
+         ../../integration/LaravelSuiteTest.php:54
+
+SLOWEST TESTS
+  201 ms  ../../integration/LaravelSuiteTest.php::testFixtureCount
+  149 ms  ../../integration/LaravelSuiteTest.php::testBootOnly
+  145 ms  ../../integration/LaravelSuiteTest.php::testFixtureFirstCase
+
+WHERE TEST TIME WENT
+  Eloquent 31.4%, class loading 26.3%, Laravel factories 20.4%, SQL 9.6%,
+  Laravel app boots 5.4%
+  Database drivers: sqlite
+
+Times can overlap. They show where to look, not how much you will save. Advice
+for every finding is in the JSON report (--out FILE).
+```
+
+In this order:
+
+1. **Totals:** valid tests, time inside them (`totals.wall_ns`), total runner time (`runner_ns`) and the runner's exit status, which can be 0 when [Dawdle exits with 2](usage.md#exit-status). With several test processes, how many ran tests.
+2. **Warnings**, before anything is read from the times: a partial report, tests left out (counted by reason; `excluded` names the first ten), tests that went over a counting limit and the findings that miss them, database activity without PDO or `mysqli` statements, and work [outside the tests](#outside-cases) when it is at least 1 s and 10% of the observed time.
+3. **`START HERE`:** always `findings[0]`, so a person and an agent start at the same place. It has the problem, its time and share of test time, how many tests and files it affects, and the whole advice. `overlaps other findings` means that the time it ranks by, without the sleep, flush scans, hashing or resets inside it or the part of a layer that findings already explain, is at most 80% of its exposure.
+   - `Open` is the first of these that the finding has: its `site`, its `file`, the heaviest of its `top_files`, or its first example's `site` or test.
+   - `Seen in` is the first example, the one with most time, unless `Open` already names it.
+   - A layer that no finding explains (it has `top_files`) says `Cause    No specific cause found.` and how much of the time its heaviest file holds. Its advice is under `Check` instead of `Try`.
+4. **`THEN`:** the next three findings, without their advice. The heaviest `repeated_reads` with ten or more identical SELECTs after those is added too, because those matter even when they are fast. `overlaps other findings` explains why a larger share can come after a smaller one.
+5. **`SLOWEST TESTS`:** the three slowest. The rows of a parametrized test look the same here; `case_index` tells them apart in the JSON.
+6. **`WHERE TEST TIME WENT`:** the five layers with most time, which count time once, and the database drivers.
+7. How many findings are only in the JSON report.
+
+Without findings, `Nothing above N ms stands out.` takes the place of `START HERE` and `THEN`. If every test was left out, the summary ends after the warnings.
+
+Shares are of the time inside tests. Findings overlap, so they can add up to more than 100% and are **not promised savings**. Try one change, then compare unprofiled runs with the same cases, assertions and isolation guarantees.
+
+For `repeated_reads`, the number is the peak across all contributing cases. The example is chosen by time, not count, so it can have fewer: see its `peak_select_count`. For `memory_retention`, the time is the garbage collector's; retained bytes are in the example, and a file's `mem_retained_bytes` sums net changes across cases, so it can exceed `peak_mem_bytes`. A `filesystem_scan` without an application site points to boot, cache or bundle configuration rather than assuming a test builds a file list.
 
 `--out` creates a new file under the caller's umask, including for `merge`
 and `diff`. Use `umask 077` for a private report. Temporary traces remain
 private regardless of that setting.
 
-With no finding it prints `No finding above N ms across the suite.` The share is of case time; findings overlap, so shares can add up to more than 100%.
+### Names in the terminal
+
+The terminal uses plain names. A `factory_cascade` adds its factory's class, without the namespace unless two on screen would read the same. The JSON keeps its own, which are the ones to use in scripts and to search this page.
+
+| Finding in the JSON (`scope`) | In the terminal |
+| --- | --- |
+| `dataset_churn` | Setup repeated for every data set |
+| `destructive_db_reset` (`setup`) | Tables created, changed or emptied around tests |
+| `destructive_db_reset` (`body`) | Tables created, changed or emptied inside tests |
+| `factory_cascade` | Factories building related records |
+| `factory_loop` | Many separate factory builds in one test |
+| `gc_thrashing` | Frequent garbage collection |
+| `growing_managed_set` | Doctrine flushes scanning more and more entities |
+| `heavy_identity_map` | Doctrine flushes rescanning many entities |
+| `hotspot` | The name of its `layer`, from the next table |
+| `kernel_reboot_churn` | App booted several times in one test |
+| `lazy_loading` | Related records loaded one at a time |
+| `memory_retention` | Memory kept between tests |
+| `outbound_http` | Outbound HTTP requests |
+| `over_booted_test` | App boots in tests that may not need them |
+| `password_hashing` | Password hashing |
+| `profiler_in_test` | Debug data collected during tests |
+| `repeated_fixture_world` | Similar setup repeated in N tests |
+| `repeated_reads` (`body`) | Up to N identical SELECTs in one test |
+| `repeated_reads` (`request`) | Up to N identical SELECTs in one request |
+| `repeated_reads` (`factory`) | Up to N identical SELECTs in one test, from factories |
+| `shared_lifecycle` (`setup`) | Shared setUp() code |
+| `shared_lifecycle` (`teardown`) | Shared tearDown() code |
+| `sleep` | Tests sleeping |
+| `slow_sql` | SQL calls of 250 ms or more |
+
+| Layer in the JSON | In the terminal |
+| --- | --- |
+| `managed` | Doctrine change tracking |
+| `scan_other` | Doctrine change tracking (other) |
+| `recompute` | Doctrine change sets |
+| `orm` | Doctrine ORM |
+| `pdo` | SQL |
+| `dbal` | Doctrine DBAL |
+| `profiler` | debug collection |
+| `kernel` | Symfony kernel boots |
+| `foundry` | Foundry factories |
+| `alice` | Alice fixtures |
+| `data_fixtures` | Doctrine fixtures |
+| `fixture_convention` | fixture code |
+| `process` | child processes |
+| `gc` | garbage collection |
+| `hasher` | password hashing |
+| `twig` | Twig templates |
+| `framework` | Symfony serializer, validator and messenger |
+| `laravel_app` | Laravel app boots |
+| `database_reset` | database resets |
+| `eloquent` | Eloquent |
+| `connection` | Laravel database layer |
+| `factory` | Laravel factories |
+| `cake_orm` | CakePHP ORM |
+| `cake_db` | CakePHP database layer |
+| `cake_fixtures` | CakePHP fixtures |
+| `autoload` | class loading |
+| `setup` | setUp() code |
+| `body` | code in the test methods |
+| `teardown` | tearDown() code |
+| `request` | requests to the app |
+| `http_client` | HTTP client code |
+| `other` | other code |
+| `outbound_http` | outbound HTTP |
+| `redis` | Redis |
+| `crypto_kdf` | key generation |
+| `mailer` | sending mail |
+| `blade` | Blade views |
+| `bus` | jobs run inline |
+| `filesystem_scan` | directory scans |
+
+`sleep`, `mockery`, `prophecy` and `faker` keep their names.

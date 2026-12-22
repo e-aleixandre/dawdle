@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 require dirname(__DIR__) . '/src/report.php';
 require dirname(__DIR__) . '/src/aggregate.php';
+require dirname(__DIR__) . '/src/terminal.php';
 
 /** The report of one serial trace, as the CLI builds it. */
 function analyze(string $path, float $min = 10.0): array

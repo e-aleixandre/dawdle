@@ -18,7 +18,7 @@ php bench/verify.php
 
 1. Start with a real integration test and a negative control. Show which calls should count and which similarly named helpers must not. Include sensitive canaries if adding metadata.
 2. In `ext/hooks.c`, add a rule for a specific function and declaring scope. Zend caches matches: put per-invocation checks in callbacks, and per-case evidence in `ext/evidence.c`. Avoid invoking user code, exporting argument values or retaining object references. Bound per-case state and reset it at each case boundary.
-3. Assign the event to exactly one exclusive layer in `src/report.php`. Keep inclusive events separate. Define a useful signal only if the observation supports one; document units, thresholds and limits in [the JSON contract](docs/report.md).
+3. Assign the event to exactly one exclusive layer in `src/report.php`, and give a new layer or finding kind a readable name in `src/terminal.php`. Keep inclusive events separate. Define a useful signal only if the observation supports one; document units, thresholds and limits in [the JSON contract](docs/report.md).
 4. Extend `tests/integration/check.php` to assert expected counts, balanced time and privacy. Exercise affected PHP versions with `-Wall -Wextra -Werror` and both compilers if possible. Check overhead using [the benchmark method](https://github.com/e-aleixandre/dawdle/blob/main/bench/README.md).
 
 Keep changes focused. Explain the behavior, include commands and versions used, and update the changelog for user-facing changes. For security reports use the [private reporting guidance](SECURITY.md).
