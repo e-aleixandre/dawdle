@@ -11,6 +11,7 @@
 - Two tests in one process no longer get advice about process isolation.
 - Active profiler warnings explain how to disable Xdebug (`XDEBUG_MODE=off`) and `pcov` (putting `pcov.enabled=0` in a `.ini` file and running with `PHP_INI_SCAN_DIR=:/some/dir`, keeping the leading colon).
 - Missing runner paths now report `Runner not found: <path>. Check the path or install it.`, and `No test cases observed` follow-up hints no longer print double periods (`startup..`).
+- Fixed an intermittent `Lost track of the runner process.` when the runner or `--children` command ended before Dawdle started waiting for it.
 
 ## [0.8.0] - 2026-12-19
 

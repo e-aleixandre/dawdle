@@ -6,7 +6,7 @@ require dirname(__DIR__) . '/src/report.php';
 require dirname(__DIR__) . '/src/aggregate.php';
 require dirname(__DIR__) . '/src/runner.php';
 
-use function Dawdle\{phpunitConfiguration, profilerWarning, usesWorkers};
+use function Dawdle\{outliveInterrupts, phpunitConfiguration, profilerWarning, usesWorkers, waitRunner};
 
 function expect(bool $ok, string $test): void
 {
@@ -89,4 +89,30 @@ expect(
         && str_contains($both, 'leading colon'),
     'combined warning covers both Xdebug and pcov'
 );
-echo "OK: runner configuration, outside aggregation and profiler warnings\n";
+echo "OK: profiler warnings\n";
+
+// A runner may end before Dawdle waits for it. SIGCHLD says it has, without reaping it.
+outliveInterrupts();
+if (function_exists('pcntl_waitpid')) {
+    foreach (['exit 0' => 0, 'exit 7' => 7, 'kill -TERM $$' => SIGTERM, 'kill -KILL $$' => SIGKILL] as $script => $status) {
+        $ended = false;
+        pcntl_signal(SIGCHLD, static function () use (&$ended): void {
+            $ended = true;
+        });
+        outliveInterrupts();
+        $child = proc_open(['sh', '-c', $script], [], $pipes);
+        for ($tries = 0; !$ended && $tries < 10000; $tries++) {
+            usleep(1000);
+            pcntl_signal_dispatch();
+        }
+        expect($ended, "runner ended: $script");
+        pcntl_signal(SIGCHLD, SIG_DFL);
+        expect(waitRunner($child) === $status, "status of an ended runner: $script");
+        expect(pcntl_signal_get_handler(SIGINT) === SIG_DFL && pcntl_signal_get_handler(SIGTERM) === SIG_DFL,
+            "default signals after an ended runner: $script");
+    }
+    expect(waitRunner(proc_open(['sh', '-c', 'sleep 0.2; exit 7'], [], $pipes)) === 7, 'status of a running runner');
+} else {
+    echo "SKIP: the controller PHP has no pcntl; waiting for an ended runner not tested\n";
+}
+echo "OK: runner configuration, outside aggregation and runner status\n";
