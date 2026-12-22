@@ -44,6 +44,8 @@ vendor/bin/dawdle --build
 ./vendor/bin/sail bin dawdle php artisan test
 ```
 
+If an older or customized image lacks the tools, open `./vendor/bin/sail root-shell`, run the Debian commands above without `sudo`, and add them to your image to keep them across rebuilds.
+
 Do not use `sail php vendor/bin/dawdle`: it prints a script and exits with 0, but **runs no tests**.
 
 Sail's image enables `pcov`, so Dawdle warns on every run that it can affect timings. Turn it off for the command line while you measure, and back on when you need coverage:

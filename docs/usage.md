@@ -28,7 +28,7 @@ vendor/bin/dawdle --out profile.json --min-ms 5 vendor/bin/phpunit tests/Feature
 PHP_BINARY=/usr/bin/php8.4 vendor/bin/dawdle --format=json vendor/bin/pest > run.json
 ```
 
-Put Dawdle options before the PHP runner. `--help`, `-h` and `--version` are reserved anywhere. Run the executable directly, not through `php bin/dawdle`.
+Put Dawdle options before the PHP runner. `--help`, `-h` and `--version` are reserved anywhere. Run the executable directly: `php vendor/bin/dawdle` prints a script and exits with 0, but **runs no tests**.
 
 | Option | Behavior |
 | --- | --- |
