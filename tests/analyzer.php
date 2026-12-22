@@ -153,7 +153,7 @@ try {
     ob_start();
     human(analyze($f));
     $out = ob_get_clean();
-    check(str_contains($out, "Dawdle: 1 test, 20 ms in tests, 30 ms in total, exit 0\n")
+    check(str_contains($out, "Dawdle: 1 test, 20 ms in tests, 30 ms in total, runner exit 0\n")
         && str_contains($out, "  Tests sleeping: 15 ms, 75.0% of test time\n  1 test in 1 file\n")
         && str_contains($out, "  Open     Test.php:7\n  Seen in  Test.php::testSlow\n"), 'human finding');
     ob_start();

@@ -7,7 +7,7 @@
 
 # Find what's dawdling in your PHP test suite
 
-Dawdle runs your **PHPUnit or Pest** suite and tells you what is making it slow, which file to open and what to try. It runs on your machine, and Dawdle itself sends nothing anywhere.
+Dawdle shows where your **PHPUnit or Pest** suite spends its time, which file to open and what to try. It runs on your machine, and Dawdle itself sends nothing anywhere.
 
 **A real result:** in Kanboard, Dawdle traced a password hash repeated in 1,544 tests to one line of a database migration. [The merged fix](https://github.com/kanboard/kanboard/pull/6084) took the controller tests from **52.38 s to 5.20 s** (median of three runs without the profiler, same 214 tests).
 
@@ -27,7 +27,7 @@ With Pest, use `vendor/bin/dawdle vendor/bin/pest`. With Laravel, `vendor/bin/da
 This is Kanboard's suite before the fix, shortened:
 
 ```text
-Dawdle: 1,582 tests, 434.5 s in tests, 435.1 s in total, exit 0
+Dawdle: 1,582 tests, 434.5 s in tests, 435.1 s in total, runner exit 0
 
 START HERE
   Password hashing: 325.1 s, 74.8% of test time
@@ -42,7 +42,7 @@ START HERE
 THEN
    8.4%  Tables created, changed or emptied around tests (36.7 s)
          app/Schema/Sqlite.php:344
-   2.7%  The same setup built in 46 tests (11.7 s)
+   2.7%  Similar setup repeated in 46 tests (11.7 s)
          tests/units/Core/Http/RequestTest.php
 ...
 ```

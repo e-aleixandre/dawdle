@@ -42,7 +42,7 @@ const LAYER_NAMES = [
 function human(array $doc): void
 {
     $totals = $doc['totals'];
-    printf("\nDawdle: %s, %s in tests, %s in total, exit %d\n", quantity($totals['tests'], 'test'),
+    printf("\nDawdle: %s, %s in tests, %s in total, runner exit %d\n", quantity($totals['tests'], 'test'),
         duration($totals['wall_ns']), duration($doc['runner_ns']), $doc['runner_exit']);
     if (isset($doc['workers'])) {
         printf("Test times are added up across %s.\n", quantity($doc['workers'], 'process', 'processes'));
@@ -139,8 +139,11 @@ function humanFindings(array $doc): void
     $findings = $doc['findings'];
     $next = nextFindings($findings);
     if ($findings) {
-        humanFirst($findings[0], $totals['wall_ns']);
-        humanNext($next, $doc);
+        $located = array_values(array_filter($findings, static fn(array $f): bool => !isset($f['top_files'])));
+        $explained = explained($located, $totals['layers_ns'], $doc['files']);
+        $factories = factoryNames([$findings[0], ...$next]);
+        humanFirst($findings[0], $totals['wall_ns'], $explained, $factories);
+        humanNext($next, $totals['wall_ns'], $explained, $factories);
     } else {
         $minMs = number_format((float) $doc['min_ms'], 3, '.', '');
         printf("\nNothing above %s ms stands out.\n", rtrim(rtrim($minMs, '0'), '.'));
@@ -174,11 +177,17 @@ function humanFindings(array $doc): void
     }
 }
 
-/** @param array<string, mixed> $f The report's first finding: people and agents start at the same place. */
-function humanFirst(array $f, int $testTime): void
+/**
+ * @param array<string, mixed> $f The report's first finding: people and agents start at the same place.
+ * @param array<string, int> $explained
+ * @param array<string, string> $factories
+ */
+function humanFirst(array $f, int $testTime, array $explained, array $factories): void
 {
+    $factory = isset($f['factory']) ? ": {$factories[$f['factory']]}," : ':';
     echo "\nSTART HERE\n";
-    printParagraph(sprintf('%s: %s, %s of test time', findingTitle($f), duration($f['exposed_ns']), share($f['exposed_ns'], $testTime)), 2);
+    printParagraph(sprintf('%s%s %s, %s of test time%s', findingTitle($f), $factory, duration($f['exposed_ns']),
+        share($f['exposed_ns'], $testTime), overlapNote($f, $explained)), 2);
     $files = quantity($f['files'], 'file');
     printf("  %s\n\n", match (true) {
         isset($f['cases']) => quantity($f['cases'], 'test') . " in $files",
@@ -223,23 +232,47 @@ function nextFindings(array $findings): array
 
 /**
  * @param list<array<string, mixed>> $next
- * @param array<string, mixed> $doc
+ * @param array<string, int> $explained
+ * @param array<string, string> $factories
  */
-function humanNext(array $next, array $doc): void
+function humanNext(array $next, int $testTime, array $explained, array $factories): void
 {
     if (!$next) {
         return;
     }
     echo "\nTHEN\n";
-    $located = array_values(array_filter($doc['findings'], static fn(array $f): bool => !isset($f['top_files'])));
-    $explained = explained($located, $doc['totals']['layers_ns'], $doc['files']);
     foreach ($next as $f) {
-        // Findings rank by the time other findings do not already cover: say so when it explains the order.
-        $overlaps = max(0, weight($f, $explained)) <= 0.8 * $f['exposed_ns'] ? ', overlaps other findings' : '';
-        printf(' %6s  ', share($f['exposed_ns'], $doc['totals']['wall_ns']));
-        echo wrapped(sprintf('%s (%s%s)', findingTitle($f), duration($f['exposed_ns']), $overlaps), 9), "\n";
+        $factory = isset($f['factory']) ? ": {$factories[$f['factory']]}" : '';
+        printf(' %6s  ', share($f['exposed_ns'], $testTime));
+        echo wrapped(sprintf('%s%s (%s%s)', findingTitle($f), $factory, duration($f['exposed_ns']), overlapNote($f, $explained)), 9), "\n";
         echo str_repeat(' ', 9), findingPlace($f), "\n";
     }
+}
+
+/** Findings rank by the time other findings do not already cover: say when that is much less than the time shown.
+ * @param array<string, mixed> $f
+ * @param array<string, int> $explained
+ */
+function overlapNote(array $f, array $explained): string
+{
+    return max(0, weight($f, $explained)) <= 0.8 * $f['exposed_ns'] ? ', overlaps other findings' : '';
+}
+
+/** Short names of the factory classes on screen, in full when two of them would read the same.
+ * @param list<array<string, mixed>> $findings
+ * @return array<string, string>
+ */
+function factoryNames(array $findings): array
+{
+    $short = [];
+    foreach (array_column($findings, 'factory') as $class) {
+        $short[$class] = substr($class, (int) strrpos("\\$class", '\\'));
+    }
+    $uses = array_count_values($short);
+    foreach ($short as $class => $name) {
+        $short[$class] = $uses[$name] > 1 ? $class : $name;
+    }
+    return $short;
 }
 
 /** What happens, in plain words; kinds from a newer report keep their JSON name.
@@ -264,7 +297,7 @@ function findingTitle(array $f): string
         'over_booted_test' => 'App boots in tests that may not need them',
         'password_hashing' => 'Password hashing',
         'profiler_in_test' => 'Debug data collected during tests',
-        'repeated_fixture_world' => 'The same setup built in ' . quantity($f['cases'], 'test'),
+        'repeated_fixture_world' => 'Similar setup repeated in ' . quantity($f['cases'], 'test'),
         'repeated_reads' => sprintf('Up to %s identical SELECTs in one %s', number_format($f['peak_select_count']), match ($scope) {
             'request' => 'request',
             'factory' => 'test, from factories',
@@ -277,12 +310,12 @@ function findingTitle(array $f): string
     };
 }
 
-/** The file to open: the calling line, the finding's file, the heaviest file or the first example.
+/** The file to open: the calling line, the finding's file, the heaviest file, or the first example's calling line or test.
  * @param array<string, mixed> $f
  */
 function findingPlace(array $f): string
 {
-    $place = $f['site'] ?? $f['file'] ?? $f['top_files'][0]['file'] ?? null;
+    $place = $f['site'] ?? $f['file'] ?? $f['top_files'][0]['file'] ?? $f['examples'][0]['site'] ?? null;
     return $place !== null ? reportLabel($place) : testName($f['examples'][0]);
 }
 
@@ -351,8 +384,12 @@ function printWarningList(string $title, array $lines): void
     }
 }
 
-/** Reports can come from other checkouts. Don't replay terminal control codes, even beside invalid UTF-8. */
+/** Reports can come from other checkouts: keep printable UTF-8 and replace control codes and invalid bytes.
+ * Matches bytes, since the u modifier rejects a whole string for one invalid byte.
+ */
 function reportLabel(string $value): string
 {
-    return (string) preg_replace('/[\x00-\x1F\x7F]|\xC2[\x80-\x9F]/', '?', $value);
+    $printable = '[\x20-\x7E]|\xC2[\xA0-\xBF]|[\xC3-\xDF][\x80-\xBF]|\xE0[\xA0-\xBF][\x80-\xBF]|[\xE1-\xEC\xEE\xEF][\x80-\xBF]{2}'
+        . '|\xED[\x80-\x9F][\x80-\xBF]|\xF0[\x90-\xBF][\x80-\xBF]{2}|[\xF1-\xF3][\x80-\xBF]{3}|\xF4[\x80-\x8F][\x80-\xBF]{2}';
+    return (string) preg_replace("/(?:$printable)++(*SKIP)(*FAIL)|\xC2[\x80-\x9F]|./s", '?', $value);
 }

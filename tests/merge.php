@@ -131,6 +131,12 @@ try {
     $hostile['findings'][0]['examples'][0]['method'] = "test\e[31m";
     [$rc, $out] = offline('merge', [write('hostile.json', $hostile), $paths[1]]);
     check($rc === 0 && !str_contains($out, "\e") && str_contains($out, 'src/?[31mWait.php:3'), 'terminal output has no control codes');
+    // The shard name and the split too, keeping valid UTF-8. APFS refuses names that are not.
+    $byte = PHP_OS_FAMILY === 'Darwin' ? "\u{9b}" : "\xe9";
+    $named = write("Ñ\e$byte.json", shard(9, ["tests/Ñ\e\u{9b}Test.php" => 8]));
+    [$rc, $out] = offline('merge', [$named, $paths[1]]);
+    check($rc === 0 && str_contains($out, "| straggler #1 Ñ??.json\n") && str_contains($out, "| largest: tests/Ñ??Test.php\n")
+        && !str_contains($out, "\e") && preg_match('//u', $out) === 1, 'clean shard and file names');
     $b['php'] = '8.4.0';
     $b['runner_exit'] = 17;
     $b['totals']['invalid_tests'] = $b['totals']['clipped_tests'] = 1;

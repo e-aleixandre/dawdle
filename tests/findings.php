@@ -383,6 +383,8 @@ $frequent = sample(['Read' => [1, 100], 'Execute' => [12, 500], 'Sleep' => [3, 5
 $body = findings($expensive . $frequent)['repeated_reads'][0];
 expect($body['polling_cases'] === 1 && str_contains($body['advice'], 'state change') && !str_contains($body['advice'], 'JOIN FETCH'),
     'a polling case keeps the advice cautious');
+expect($body['peak_select_count'] === 12 && $body['examples'][0]['method'] === 'expensive'
+    && $body['examples'][0]['peak_select_count'] === 6, 'the example stays ranked by time beside the peak count');
 expect(str_contains(findings($expensive . sample(['Sleep' => [3, 5000]]))['repeated_reads'][0]['advice'], 'JOIN FETCH'),
     'polling in another case is unrelated');
 echo "OK: count-based repeated reads\n";
