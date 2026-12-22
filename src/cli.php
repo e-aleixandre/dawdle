@@ -10,6 +10,7 @@ use Throwable;
 
 require __DIR__ . '/build.php';
 require __DIR__ . '/report.php';
+require __DIR__ . '/terminal.php';
 require __DIR__ . '/aggregate.php';
 require __DIR__ . '/runner.php';
 

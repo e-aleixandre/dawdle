@@ -43,6 +43,9 @@ const FACTORY_HASH_HINT = ' Check password_hashing first: its time can overlap t
 /** Packages that carry HTTP for another client: the client is the next package out. */
 const TRANSPORTS = ['guzzlehttp/guzzle', 'guzzlehttp/psr7', 'guzzlehttp/promises'];
 
+/** Starts the advice of a layer that no finding explains. */
+const NO_CAUSE = 'No specific cause found. ';
+
 /** Where to start on a layer that no finding explains. */
 const LAYER_HINTS = [
     'other' => 'The time is in code Dawdle does not classify: application code, assertions or unhooked libraries. '
@@ -627,7 +630,7 @@ function hotspotAdvice(array $f, array $events, ?string $project = null, bool $i
         if ($layer === 'database_reset' && $f['exposed_ns'] >= DURABLE_RESET_NS) {
             $hint .= ' ' . DURABILITY;
         }
-        return 'No specific cause found. ' . $hint;
+        return NO_CAUSE . $hint;
     }
     return nestedSleep($f, 'these calls') . match ($layer) {
         'redis' => 'Prefer an isolated key prefix and targeted deletes over FLUSHDB or KEYS, and check round trips at the site.',

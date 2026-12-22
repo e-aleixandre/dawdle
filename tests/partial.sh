@@ -38,8 +38,8 @@ for signal in 9 15; do
     partial "$signal"
 done
 run 9 env STOP_SIGNAL=9 "$cli" $stop
-grep -q '^WARNING: partial report; 1 test process(es) stopped before finishing' "$out/stdout"
-grep -q '^Dawdle | 2 cases |' "$out/stdout"
+grep -q '^WARNING: partial report. 1 test process stopped before finishing' "$out/stdout"
+grep -q '^Dawdle: 2 tests, ' "$out/stdout"
 
 # A CI cancellation signals the whole process group, controller included.
 if php -n -r 'if (!extension_loaded("pcntl") && function_exists("dl")) @dl("pcntl." . PHP_SHLIB_SUFFIX); exit(function_exists("pcntl_signal") ? 0 : 1);'; then

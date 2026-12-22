@@ -65,7 +65,7 @@ classic() {
     check 1 1 testClassicFails
     grep -q 'failed' "$out/stderr"
     run 0 "$cli" php artisan test --filter testClassicPasses --without-tty --no-ansi
-    grep -q '^Dawdle | 1 case |' "$out/stdout"
+    grep -q '^Dawdle: 1 test, ' "$out/stdout"
     grep -q 'ClassicTest.php::testClassicPasses' "$out/stdout"
 }
 

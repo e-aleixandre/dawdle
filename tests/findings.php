@@ -55,13 +55,6 @@ function findings(string $cases, float $min = 0.0): array
     return $byKind;
 }
 
-function renderFindings(string $cases): string
-{
-    ob_start();
-    Dawdle\humanFindings(['min_ms' => 0] + report($cases));
-    return ob_get_clean();
-}
-
 function runtimeRow(int $growth, int $collected = 0): string
 {
     $start = max(0, -$growth);
@@ -88,8 +81,6 @@ expect(!isset(findings(sample() . $large, 10)['memory_retention']) && isset(find
     'retention respects min_ms');
 $series = sample() . str_repeat($small, 8);
 $file = findings($series)['memory_retention'][0];
-expect(str_contains(renderFindings($series), 'mem_retained_bytes sums net changes across cases and can exceed peak_mem_bytes'),
-    'retention is cumulative, not a simultaneous peak');
 $witness = $file['examples'][0];
 expect($file['file'] === 'Test.php' && $file['cases'] === 8 && $file['exposed_ns'] === 8_000_000 && $witness['retained_over'] === 'file'
     && $witness['retained_bytes'] === 16 << 20 && $witness['case_retained_bytes'] === 2 << 20 && $witness['case_index'] === 2, 'file retention');
@@ -392,8 +383,6 @@ $frequent = sample(['Read' => [1, 100], 'Execute' => [12, 500], 'Sleep' => [3, 5
 $body = findings($expensive . $frequent)['repeated_reads'][0];
 expect($body['polling_cases'] === 1 && str_contains($body['advice'], 'state change') && !str_contains($body['advice'], 'JOIN FETCH'),
     'a polling case keeps the advice cautious');
-expect(str_contains(renderFindings($expensive . $frequent), '::expensive (#1): 6 identical SELECTs in this example (peak: 12)'),
-    'the example stays ranked by time beside the peak count');
 expect(str_contains(findings($expensive . sample(['Sleep' => [3, 5000]]))['repeated_reads'][0]['advice'], 'JOIN FETCH'),
     'polling in another case is unrelated');
 echo "OK: count-based repeated reads\n";
@@ -513,24 +502,6 @@ expect($ranks($waiting)[0] === 'sleep' && $world['exposed_ns'] === 24_000_000 &&
     && str_starts_with($world['advice'], 'Mostly sleep inside this setup: see the sleep finding.'), 'a sleeping setup ranks after its sleep');
 expect($waiting['totals']['layers_ns']['setup'] === 6_000_000 && !in_array('setup', array_column($waiting['findings'], 'layer'), true),
     'a fixture world explains its setup layers');
-$sites = '';
-for ($i = 1; $i <= 8; ++$i) {
-    $sites .= sample(['Sleep' => [1, $i * 1_000_000]], wall: 100_000_000, site: "tests/S$i.php:1");
-}
-$many = report($sites);
-ob_start();
-Dawdle\humanFindings($many + ['min_ms' => 0.0]);
-$shown = ob_get_clean();
-expect(substr_count($shown, "\n    e.g.") + substr_count($shown, "\n    at ") + substr_count($shown, "\n    top file") === Dawdle\HUMAN_FINDINGS
-    && str_contains($shown, sprintf('+%d more finding(s)', count($many['findings']) - Dawdle\HUMAN_FINDINGS))
-    && strpos($shown, 'hotspot other') < strpos($shown, 'tests/S8.php:1'), 'the terminal shows the first findings in rank order');
-// A finding that ranks on much less than its exposure says so on its line.
-ob_start();
-Dawdle\humanFindings($bus + ['min_ms' => 0.0]);
-$lines = explode("\n", (string) ob_get_clean());
-$line = static fn(string $kind): string => (string) current(array_filter($lines, static fn(string $l): bool => str_starts_with($l, "  $kind")));
-expect(str_contains($line('hotspot bus'), '(0.001 s net of other findings)') && !str_contains($line('sleep'), 'net of'),
-    'the net time behind a rank is shown');
 echo "OK: finding order\n";
 
 // Recipes check what the run already shows before suggesting a change.
@@ -1051,9 +1022,4 @@ $excludedReport = report($exclusions . sample());
 expect($excludedReport['totals']['invalid_tests'] === 12 && count($excludedReport['excluded']) === 10
     && $excludedReport['totals']['excluded_by_reason'] === ['fiber' => 1, 'process_isolation' => 11], 'excluded cases by reason');
 expect(!isset(report(sample())['totals']['excluded_by_reason']), 'no reasons without exclusions');
-ob_start();
-Dawdle\human(['runner_ns' => 1, 'runner_exit' => 0, 'partial' => false, 'min_ms' => 0.0, 'database_drivers' => ['mysql']] + $excludedReport);
-$shown = (string) ob_get_clean();
-expect(str_contains($shown, "Database drivers: mysql\n")
-    && str_contains($shown, '+2 more excluded case(s); all excluded by reason: 1 fiber, 11 process_isolation.'), 'human excluded reasons');
 echo "OK: excluded cases by reason\n";

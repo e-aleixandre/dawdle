@@ -57,25 +57,20 @@ function humanMerge(array $doc): void
     printf("Dawdle merge | %d shards | %d cases | %.3f s in cases | %.3f runner-s total\n",
         $p['units'], $doc['totals']['tests'], $doc['totals']['wall_ns'] / 1e9, $p['sum_runner_ns'] / 1e9);
     foreach ($doc['warnings'] as $warning) {
-        echo "WARNING: $warning\n";
+        printParagraph("WARNING: $warning");
     }
-    if ($doc['database_drivers']) {
-        printf("Database drivers: %s\n", implode(', ', $doc['database_drivers']));
-    }
+    humanNotes($doc);
     printf("Critical path (simultaneous start): %.3f s | straggler #%d %s\n",
         $p['critical_path_ns'] / 1e9, $p['straggler_unit'], reportLabel($p['straggler']));
     printf("Mean %.3f s | median %.3f s | imbalance (max / mean) %s\n", $p['mean_unit_ns'] / 1e9,
         $p['median_unit_ns'] / 1e9, $p['imbalance_ratio'] === null ? 'n/a' : sprintf('%.2fx', $p['imbalance_ratio']));
     $plan = $p['lpt'];
-    printf("LPT estimate by file: %.3f s bottleneck across %d buckets (case time only, not a guarantee)\n",
-        $plan['estimated_max_ns'] / 1e9, count($plan['buckets']));
+    printParagraph(sprintf('LPT estimate by file: %.3f s bottleneck across %d buckets (case time only, not a guarantee)',
+        $plan['estimated_max_ns'] / 1e9, count($plan['buckets'])));
     foreach ($plan['buckets'] as $i => $bucket) {
         printf("  #%d %.3f s | %d file(s) | largest: %s\n", $i + 1, $bucket['wall_ns'] / 1e9,
             count($bucket['files']), reportLabel($bucket['files'][0] ?? '-'));
     }
-    echo "Check suite and database compatibility before moving files. Full assignments in JSON.\n";
-    if (isset($doc['outside'])) {
-        humanOutside($doc['outside'], $doc['totals']['wall_ns'], true);
-    }
+    printParagraph('Check suite and database compatibility before moving files. Full assignments in JSON.');
     humanFindings($doc);
 }

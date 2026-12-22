@@ -12,7 +12,7 @@ vendor/bin/dawdle merge --format=json --rebalance=4 shard-*.json
 vendor/bin/dawdle diff previous-suite.json suite.json
 ```
 
-The default `--format human` shows the slowest shard, a proposed split and the suite's top findings.
+The default `--format human` shows the slowest shard, a proposed split and where to start in the whole suite.
 `--format json` writes just the aggregate to stdout. Either form accepts
 `--out PATH` for a **new** local JSON file. Use `--` before names starting
 with `-`. A successful merge exits 0, even for reports of failed tests.
@@ -92,6 +92,6 @@ report.
   below its own `min_ms`, so a cause that was just below the threshold in every
   shard is missing even if its sum would pass. Use the same `--min-ms` (or zero) on every shard
   when you merge.
-- The terminal summary shows the merged `outside` block when it is material, as for a single run, and
-  ends with the same `Investigate` list as a single run. A
+- The terminal summary prints the shard warnings and the warnings of a single run, then the split between
+  shards, and ends with the same blocks as a [single run](report.md#terminal-summary), from `START HERE` on. A
   `repeated_reads` with ten or more identical SELECTs keeps its always-reported rule.
