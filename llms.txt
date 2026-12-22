@@ -1,6 +1,6 @@
 # Dawdle
 
-> Dawdle v0.8.0 is a local, MIT-licensed profiler for PHP functional tests. Think TestProf for PHP. Read the terminal summary or use `dawdle/2` JSON: where the time went across the whole suite, then findings to investigate.
+> Dawdle v0.9.0 is a local, MIT-licensed profiler for PHP functional tests. Think TestProf for PHP. Read the terminal summary or use `dawdle/2` JSON: where the time went across the whole suite, then findings to investigate.
 
 ## Installation and scope
 
@@ -16,7 +16,9 @@
 - [Copy the agent prompt](https://dawdle.run/#agents): Preview or copy instructions for Claude Code, Codex or Cursor.
 - [JSON report](https://github.com/e-aleixandre/dawdle/blob/main/docs/report.md): The `dawdle/2` schema, attribution and limits. Two levels: measurement (`totals`, exact `layers_ns`, `files`, `outside`, `excluded`, `frameworks`, `database_drivers`) and `findings` aggregated over the whole suite.
 
-New in v0.8.0: Call sites skip compiled Symfony containers (`var/cache/`, `cache/.../Container<id>/`) and Doctrine lazy-ghost getters (`symfony/var-exporter` / PHP 8.4) to point to the real application caller. `factory_loop` catches flat top-level factory loops (20+ independent builds in a case below the cascade threshold) alongside `factory_cascade`, groups by file, and supports `merge` and `diff`. `profiler_in_test` separates `doctrine.dbal.profiling` from `doctrine.dbal.logging` and recognizes selective Symfony collection; `totals.symfony_profiler_cases` preserves coverage across shards even when `--min-ms` hides a finding. Advice for framework-only `filesystem_scan` hotspots and polling `repeated_reads` reflects those contexts; the terminal distinguishes an example's SELECT count from the peak and cumulative memory retention from peak usage. `--out` follows the caller's `umask` (use `umask 077` for private reports) while temporary traces stay private.
+New in v0.9.0: The terminal summary opens with `START HERE`: what takes the time, which file to open and what to try; when there is no specific cause, it says so. The text output changed; the JSON report stays on `dawdle/2`. If build tools are missing on Debian or Ubuntu with distro PHP, or in the official Alpine image, the error gives the command to install them. The first build no longer prints compiler warnings.
+
+Since v0.8.0: Call sites skip compiled Symfony containers (`var/cache/`, `cache/.../Container<id>/`) and Doctrine lazy-ghost getters (`symfony/var-exporter` / PHP 8.4) to point to the real application caller. `factory_loop` catches flat top-level factory loops (20+ independent builds in a case below the cascade threshold) alongside `factory_cascade`, groups by file, and supports `merge` and `diff`. `profiler_in_test` separates `doctrine.dbal.profiling` from `doctrine.dbal.logging` and recognizes selective Symfony collection; `totals.symfony_profiler_cases` preserves coverage across shards even when `--min-ms` hides a finding. Advice for framework-only `filesystem_scan` hotspots and polling `repeated_reads` reflects those contexts; the terminal distinguishes an example's SELECT count from the peak and cumulative memory retention from peak usage. `--out` follows the caller's `umask` (use `umask 077` for private reports) while temporary traces stay private.
 
 Since v0.7.0: `--children` wraps an orchestrator (`dawdle --children composer test`, `dawdle --children sh scripts/run-suites.sh`, any script that starts PHPUnit or Pest processes in turn or at once) and profiles every test process below it into one `dawdle/2` report, as workers; Dawdle exits with the command's status. `password_hashing` reports `max_cost` (highest bcrypt cost) and `max_time_cost` (highest Argon2 time cost) from the options the tests used (bcrypt falls back to PHP's default cost), never a password or salt, and hashes through the framework's hasher are one finding per `scope` (`app` or `factory`) instead of one per calling line; a direct `password_hash()` keeps its `site` and `packages`.
 
@@ -56,6 +58,6 @@ Both read local reports in pure PHP without a compiler or native extension.
 ## Project
 
 - [Source code](https://github.com/e-aleixandre/dawdle): PHP CLI and native C observer.
-- [v0.8.0 release notes](https://github.com/e-aleixandre/dawdle/releases/tag/v0.8.0)
+- [v0.9.0 release notes](https://github.com/e-aleixandre/dawdle/releases/tag/v0.9.0)
 - [Security and support](https://github.com/e-aleixandre/dawdle/blob/main/SECURITY.md): Supported versions and private reporting.
 - [MIT license](https://github.com/e-aleixandre/dawdle/blob/main/LICENSE)
