@@ -200,24 +200,32 @@ function waitRunner($child): int
     if (!function_exists('pcntl_waitpid')) {
         return proc_close($child);
     }
-    $pid = (int) proc_get_status($child)['pid'];
-    pcntl_async_signals(true);
-    foreach ([SIGINT, SIGTERM] as $signal) {
-        // Without SA_RESTART a signal interrupts the wait, so the handler runs.
-        pcntl_signal($signal, static fn(int $signo): bool => proc_terminate($child, $signo), false);
+    // This reaps a runner that has already ended: only $state has its status
+    // then, and its PID is no longer safe to signal.
+    $state = proc_get_status($child);
+    $rc = $state['signaled'] ? $state['termsig'] : $state['exitcode'];
+    if ($state['running']) {
+        pcntl_async_signals(true);
+        foreach ([SIGINT, SIGTERM] as $signal) {
+            // Without SA_RESTART a signal interrupts the wait, so the handler runs.
+            pcntl_signal($signal, static fn(int $signo): bool => proc_terminate($child, $signo), false);
+        }
+        do {
+            $waited = pcntl_waitpid($state['pid'], $status);
+        } while ($waited === -1 && pcntl_get_last_error() === PCNTL_EINTR);
+        if ($waited === $state['pid']) {
+            $rc = (int) (pcntl_wifexited($status) ? pcntl_wexitstatus($status) : pcntl_wtermsig($status));
+        }
     }
-    do {
-        $waited = pcntl_waitpid($pid, $status);
-    } while ($waited === -1 && pcntl_get_last_error() === PCNTL_EINTR);
     // Restore the defaults so Ctrl-C still works during the analysis.
     foreach ([SIGINT, SIGTERM] as $signal) {
         pcntl_signal($signal, SIG_DFL);
     }
     proc_close($child);
-    if ($waited !== $pid) {
+    if ($rc < 0) {
         throw new RuntimeException('Lost track of the runner process.');
     }
-    return (int) (pcntl_wifexited($status) ? pcntl_wexitstatus($status) : pcntl_wtermsig($status));
+    return $rc;
 }
 
 /** @param non-empty-list<string> $runner

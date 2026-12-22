@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- Fixed an intermittent `Lost track of the runner process.` when the runner or `--children` command ended before Dawdle started waiting for it.
+
 ## [0.8.0] - 2026-12-19
 
 - New `factory_loop` finding in `dawdle/2`: at least 20 independent factory builds in a case below the cascade threshold. It excludes time building related objects, groups by file, and supports `merge` and `diff`.
