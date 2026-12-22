@@ -164,43 +164,6 @@ function checkPhpChoice(?string $php): void
     }
 }
 
-/**
- * Xdebug and pcov inflate every timing and shift the layer split. Probe with
- * the runner's own ini, so the answer matches what the runner will load.
- *
- * @return list<string>
- */
-function profilerExtensions(): array
-{
-    $code = '$o=[];'
-        . 'if(extension_loaded("xdebug")){$m=function_exists("xdebug_info")?xdebug_info("mode"):explode(",",(string)ini_get("xdebug.mode"));'
-        . 'if(array_filter((array)$m,static fn($x)=>!in_array(trim((string)$x),["","off"],true)))$o[]="Xdebug";}'
-        . 'if(extension_loaded("pcov")&&filter_var(ini_get("pcov.enabled"),FILTER_VALIDATE_BOOLEAN))$o[]="pcov";'
-        . 'echo implode(",",$o);';
-    $proc = proc_open([PHP_BINARY, '-r', $code], [['file', '/dev/null', 'r'], ['pipe', 'w'], ['file', '/dev/null', 'w']], $pipes);
-    if (!is_resource($proc)) {
-        return [];
-    }
-    $found = stream_get_contents($pipes[1]);
-    fclose($pipes[1]);
-    proc_close($proc);
-    return $found ? array_values(array_intersect(['Xdebug', 'pcov'], explode(',', $found))) : [];
-}
-
-/** @param non-empty-list<string> $slow */
-function profilerWarning(array $slow): string
-{
-    $both = count($slow) > 1;
-    $pcov = 'put pcov.enabled=0 in /some/dir/pcov.ini and run with PHP_INI_SCAN_DIR=:/some/dir (keep the leading colon)';
-    $hint = match ($slow) {
-        ['Xdebug'] => 'Disable it for this run with XDEBUG_MODE=off before measuring.',
-        ['pcov'] => "Disable it before measuring: $pcov.",
-        default => "Disable them before measuring: XDEBUG_MODE=off; for pcov, $pcov.",
-    };
-    return 'Dawdle: warning: ' . implode(' and ', $slow)
-        . ($both ? ' are' : ' is') . " active in the runner and can affect timings. $hint\n";
-}
-
 function save(string $path, string $data): void
 {
     $stream = @fopen($path, 'xb');
@@ -319,13 +282,11 @@ function run(array $args): int
     }
 }
 
-if (is_string($_SERVER['SCRIPT_FILENAME'] ?? null) && realpath($_SERVER['SCRIPT_FILENAME']) === __FILE__) {
-    try {
-        /** @var list<string> $arguments */
-        $arguments = $_SERVER['argv'] ?? [];
-        exit(run(array_slice($arguments, 1)));
-    } catch (Throwable $e) {
-        fwrite(STDERR, 'Dawdle: ' . $e->getMessage() . "\n");
-        exit(2);
-    }
+try {
+    /** @var list<string> $arguments */
+    $arguments = $_SERVER['argv'] ?? [];
+    exit(run(array_slice($arguments, 1)));
+} catch (Throwable $e) {
+    fwrite(STDERR, 'Dawdle: ' . $e->getMessage() . "\n");
+    exit(2);
 }

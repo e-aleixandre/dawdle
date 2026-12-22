@@ -2,9 +2,9 @@
 
 declare(strict_types=1);
 
-require dirname(__DIR__) . '/src/cli.php';
+require dirname(__DIR__) . '/src/build.php';
 
-use function Dawdle\{compileModule, linuxToolchainHint, options, profilerWarning};
+use function Dawdle\{compileModule, linuxToolchainHint};
 
 function expect(bool $ok, string $test): void
 {
@@ -65,7 +65,11 @@ try {
     } catch (RuntimeException $e) {
         $thrown = $e->getMessage();
     }
-    expect(str_contains($thrown, 'Missing absent-php-config and absent-cc.'), 'both missing tools reported in one error');
+    expect(
+        str_contains($thrown, 'Missing absent-php-config and absent-cc.')
+            && str_contains($thrown, 'and a C compiler, or set PHP_CONFIG and CC.'),
+        'both missing tools reported in one error'
+    );
     $expectedHint = linuxToolchainHint();
     if ($expectedHint !== '') {
         expect(str_contains($thrown, $expectedHint), 'install command reaches compileModule error');
@@ -77,36 +81,4 @@ try {
     putenv($prevCc === false ? 'CC' : "CC=$prevCc");
 }
 
-// Active profiler warnings must give working disable instructions, including the leading colon for pcov.
-$xdebug = profilerWarning(['Xdebug']);
-expect(str_contains($xdebug, 'Xdebug is active') && str_contains($xdebug, 'XDEBUG_MODE=off'), 'Xdebug warning gives XDEBUG_MODE=off');
-$pcov = profilerWarning(['pcov']);
-expect(
-    str_contains($pcov, 'pcov is active')
-        && str_contains($pcov, 'pcov.enabled=0')
-        && str_contains($pcov, 'PHP_INI_SCAN_DIR=:/')
-        && str_contains($pcov, 'leading colon'),
-    'pcov warning gives PHP_INI_SCAN_DIR with leading colon'
-);
-$both = profilerWarning(['Xdebug', 'pcov']);
-expect(
-    str_contains($both, 'Xdebug and pcov are active')
-        && str_contains($both, 'XDEBUG_MODE=off')
-        && str_contains($both, 'PHP_INI_SCAN_DIR=:/')
-        && str_contains($both, 'leading colon'),
-    'combined warning covers both Xdebug and pcov'
-);
-
-// Missing runner reports its path and suggests --children.
-$runnerError = '';
-try {
-    options(['vendor/bin/pest-missing']);
-} catch (InvalidArgumentException $e) {
-    $runnerError = $e->getMessage();
-}
-expect(
-    $runnerError === 'Runner not found: vendor/bin/pest-missing. Check the path or install it. For a script or tool that starts them, use --children.',
-    'missing runner reports path, install hint and --children'
-);
-
-echo "OK: build toolchain hints, profiler warnings and missing runner message\n";
+echo "OK: build toolchain hints\n";

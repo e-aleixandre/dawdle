@@ -188,7 +188,8 @@ function compileModule(string $target): void
         $what = array_filter([$config === null ? 'the matching PHP development headers' : null, $cc === null ? 'a C compiler' : null]);
         $vars = array_filter([$config === null ? 'PHP_CONFIG' : null, $cc === null ? 'CC' : null]);
         throw new RuntimeException('Missing ' . implode(' and ', $missing)
-            . '. Install ' . implode(' and ', $what) . ' or set ' . implode(' and ', $vars) . '.'
+            . '. Install ' . implode(' and ', $what) . ($config === null && $cc === null ? ',' : '')
+            . ' or set ' . implode(' and ', $vars) . '.'
             . $linux . ($cc === null ? $xcode : '') . ($config === null ? $herd : ''));
     }
     if (commandLineToolsMissing($cc)) {

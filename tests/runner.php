@@ -6,7 +6,7 @@ require dirname(__DIR__) . '/src/report.php';
 require dirname(__DIR__) . '/src/aggregate.php';
 require dirname(__DIR__) . '/src/runner.php';
 
-use function Dawdle\{phpunitConfiguration, usesWorkers};
+use function Dawdle\{phpunitConfiguration, profilerWarning, usesWorkers};
 
 function expect(bool $ok, string $test): void
 {
@@ -69,4 +69,24 @@ expect($outside['wall_ns'] === 8 && $outside['max_wait_ns'] === 5 && $outside['m
 $aggregate->append($report(9, null));
 $outside = $aggregate->summary(0)['outside'];
 expect(!isset($outside['max_wait_site']) && !isset($outside['max_wait_packages']), 'site belongs to the slowest wait');
-echo "OK: runner configuration and outside aggregation\n";
+
+// Active profiler warnings must give working disable instructions, including the leading colon for pcov.
+$xdebug = profilerWarning(['Xdebug']);
+expect(str_contains($xdebug, 'Xdebug is active') && str_contains($xdebug, 'XDEBUG_MODE=off'), 'Xdebug warning gives XDEBUG_MODE=off');
+$pcov = profilerWarning(['pcov']);
+expect(
+    str_contains($pcov, 'pcov is active')
+        && str_contains($pcov, 'pcov.enabled=0')
+        && str_contains($pcov, 'PHP_INI_SCAN_DIR=:/')
+        && str_contains($pcov, 'leading colon'),
+    'pcov warning gives PHP_INI_SCAN_DIR with leading colon'
+);
+$both = profilerWarning(['Xdebug', 'pcov']);
+expect(
+    str_contains($both, 'Xdebug and pcov are active')
+        && str_contains($both, 'XDEBUG_MODE=off')
+        && str_contains($both, 'PHP_INI_SCAN_DIR=:/')
+        && str_contains($both, 'leading colon'),
+    'combined warning covers both Xdebug and pcov'
+);
+echo "OK: runner configuration, outside aggregation and profiler warnings\n";
