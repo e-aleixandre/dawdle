@@ -5,13 +5,14 @@
 - The terminal summary starts with one problem. `START HERE` is always the report's first finding: what happens, its share of test time, the file to open and the advice, or `No specific cause found` with the heaviest file. The next findings follow in short, then the slowest tests and where the time went. Findings and layers have plain names, listed beside the JSON ones in `docs/report.md`, and prose wraps at 80 columns.
 - Warnings about partial reports, tests left out, clipped counters and unobserved database drivers come before the first finding. Tests left out are summed up by reason, and `excluded` still names the first ten. `dawdle merge` prints the same warnings and blocks after its shard summary.
 - The terminal no longer prints the advice of every finding, the seconds of each layer, the layers of the work outside tests, case numbers or Composer packages. They are in the JSON report: save it with `--out`. `dawdle/2` is unchanged.
-- A shorter README. Installation, usage, and supported versions and limits have their own pages in `docs/`, and `SECURITY.md` explains what stays local and names the latest release as the supported one.
 - Missing build toolchain errors report missing `php-config` and `cc` in one message and include the install command on Debian/Ubuntu distro PHP (`apt-get install build-essential phpX.Y-dev`, as root or with `sudo`) and official Alpine PHP images (`apk add --no-cache $PHPIZE_DEPS`), without suggesting `phpX.Y-dev` for non-distro PHP installs.
+- Active profiler warnings explain how to disable Xdebug (`XDEBUG_MODE=off`) and `pcov` (putting `pcov.enabled=0` in a `.ini` file and running with `PHP_INI_SCAN_DIR=:/some/dir`, keeping the leading colon).
+- Missing runner paths now report `Runner not found: <path>. Check the path or install it.`.
+- A shorter README. Installation, usage, and supported versions and limits have their own pages in `docs/`, and `SECURITY.md` explains what stays local and names the latest release as the supported one.
+- Fixed an intermittent `Lost track of the runner process.` when the runner or `--children` command ended before Dawdle started waiting for it.
 - The first run no longer prints compiler warnings; if compilation fails, the full compiler output is shown, including when output is redirected with `> log 2>&1`.
 - Two tests in one process no longer get advice about process isolation.
-- Active profiler warnings explain how to disable Xdebug (`XDEBUG_MODE=off`) and `pcov` (putting `pcov.enabled=0` in a `.ini` file and running with `PHP_INI_SCAN_DIR=:/some/dir`, keeping the leading colon).
-- Missing runner paths now report `Runner not found: <path>. Check the path or install it.`, and `No test cases observed` follow-up hints no longer print double periods (`startup..`).
-- Fixed an intermittent `Lost track of the runner process.` when the runner or `--children` command ended before Dawdle started waiting for it.
+- `No test cases observed` follow-up hints no longer print double periods (`startup..`).
 
 ## [0.8.0] - 2026-12-19
 
