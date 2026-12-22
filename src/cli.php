@@ -136,12 +136,12 @@ function options(array $args): array
                 . 'For a script or tool that starts them, use --children.');
         }
         if (!file_exists($args[0])) {
-            throw new InvalidArgumentException("Runner not found: {$args[0]}. Check the path or install it. "
-                . 'For a script or tool that starts them, use --children.');
+            throw new InvalidArgumentException('Runner not found: ' . reportLabel($args[0]) . '. Check the path or install it. '
+                . 'For a script or tool that starts PHPUnit or Pest, use --children.');
         }
         if (!is_file($args[0]) || !is_readable($args[0])) {
-            throw new InvalidArgumentException("Expected a readable PHP runner, e.g. vendor/bin/phpunit or vendor/bin/pest: {$args[0]}. "
-                . 'For a script or tool that starts them, use --children.');
+            throw new InvalidArgumentException('Expected a readable PHP runner, e.g. vendor/bin/phpunit or vendor/bin/pest: '
+                . reportLabel($args[0]) . '. For a script or tool that starts PHPUnit or Pest, use --children.');
         }
     }
     checkOutput($out);

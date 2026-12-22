@@ -25,6 +25,19 @@ expect 2 "$cli" no-such-runner
 grep -q 'Runner not found: no-such-runner\. Check the path or install it\.' "$out/stderr"
 expect 2 "$cli" vendor/bin/pest
 grep -q 'Runner not found: vendor/bin/pest\. Check the path or install it\.' "$out/stderr"
+# A runner path is printed on one line of valid UTF-8, whatever bytes it has.
+printable() {
+    expect 2 "$cli" "$1"
+    test "$(wc -l <"$out/stderr")" -eq 1
+    php -n -r 'exit(preg_match("//u", file_get_contents($argv[1])) === 1 ? 0 : 1);' "$out/stderr"
+}
+printable "$(printf 'Caf\351\nx.php')"
+grep -q 'Runner not found: Caf??x\.php\. .*starts PHPUnit or Pest, use --children\.' "$out/stderr"
+# A directory is not a readable runner. APFS rejects names that are not UTF-8.
+unreadable=$out/$(printf 'Dir\351\nx')
+mkdir "$unreadable" 2>/dev/null || { unreadable=$out/$(printf 'Dir\nx'); mkdir "$unreadable"; }
+printable "$unreadable"
+grep -q 'Expected a readable PHP runner.*/Dir??*x\. ' "$out/stderr"
 expect 2 env DAWDLE_SO="$out/missing.so" "$cli" --build
 expect 2 env XDG_CACHE_HOME="$out/no-headers" PHP_CONFIG=absent-php-config "$cli" --build
 grep -q 'development headers' "$out/stderr"

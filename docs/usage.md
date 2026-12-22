@@ -55,7 +55,7 @@ In GitHub Actions, `setup-php` provides `php-config` and the runner image a C co
 
 ## Exit status
 
-The runner keeps its exit status. Invalid options, setup errors, empty selections and broken reports after a successful runner exit with **2**. A failed test can still produce JSON. If the runner is killed (CI timeout, OOM killer, Ctrl-C), Dawdle still reports the cases completed before the stop and marks the report `partial`. Check `runner_exit`, `partial`, `totals.invalid_tests` and `totals.clipped_tests` before comparing reports.
+The runner keeps its exit status. Invalid options, setup errors, empty selections and broken reports after a successful runner exit with **2**. A failed test can still produce JSON. If the runner is killed (CI timeout, OOM killer, Ctrl-C), Dawdle reports the cases completed before the stop and marks the report `partial`. Without any completed case there is no report. When the signal reaches Dawdle too (CI cancellation, Ctrl-C), the report also needs `pcntl` in the PHP running Dawdle. Check `runner_exit`, `partial`, `totals.invalid_tests` and `totals.clipped_tests` before comparing reports.
 
 ## Parallel tests
 

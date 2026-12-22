@@ -49,7 +49,7 @@ THEN
 
 Open the file, confirm the cause, then make one change and time the suite again without Dawdle. The times show where to look, not how much you will save. Here the merged fix kept the hashing cost and reused the migrated database instead.
 
-When Dawdle finds no specific cause, it says so and points to the heaviest file.
+When time stands out but Dawdle finds no specific cause, it says so and points to the heaviest file. When nothing reaches the threshold (10 ms by default), it says `Nothing above 10 ms stands out.` and lists the slowest tests.
 
 ## Use it with an AI coding agent
 
