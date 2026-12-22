@@ -5,6 +5,7 @@
 - The terminal summary starts with one problem. `START HERE` is always the report's first finding: what happens, its share of test time, the file to open and the advice, or `No specific cause found` with the heaviest file. The next findings follow in short, then the slowest tests and where the time went. Findings and layers have plain names, listed beside the JSON ones in `docs/report.md`, and prose wraps at 80 columns.
 - Warnings about partial reports, tests left out, clipped counters and unobserved database drivers come before the first finding. Tests left out are summed up by reason, and `excluded` still names the first ten. `dawdle merge` prints the same warnings and blocks after its shard summary.
 - The terminal no longer prints the advice of every finding, the seconds of each layer, the layers of the work outside tests, case numbers, factory classes or Composer packages. They are in the JSON report: save it with `--out`. `dawdle/2` is unchanged.
+- A shorter README. Installation, usage, and supported versions and limits have their own pages in `docs/`, and `SECURITY.md` explains what stays local and names the latest release as the supported one.
 
 ## [0.8.0] - 2026-12-19
 

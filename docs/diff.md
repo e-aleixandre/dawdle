@@ -6,6 +6,18 @@ The comparison reads `dawdle/2` only; save new reports with the current Dawdle. 
 network access. Use `PHP_BINARY` to select the CLI. Use `--` before file names
 that start with `-`.
 
+Save a report on each revision with the same PHP version, working directory, test selection and `--min-ms` threshold. Use a fresh path for each run:
+
+```sh
+vendor/bin/dawdle --out base.json vendor/bin/phpunit tests/Feature
+# Apply the change, then run the same tests.
+vendor/bin/dawdle --out head.json vendor/bin/phpunit tests/Feature
+vendor/bin/dawdle diff base.json head.json
+vendor/bin/dawdle diff --format=json --fail-on-regression base.json head.json
+```
+
+If you already have both reports:
+
 ```sh
 vendor/bin/dawdle diff base.json head.json
 vendor/bin/dawdle diff --out changes.json base.json head.json
