@@ -17,6 +17,7 @@ for suite in $projects; do
     }
 done
 php -n tests/analyzer.php
+php -n tests/build.php
 php -n tests/context.php
 php -n tests/findings.php
 php -n tests/runner.php

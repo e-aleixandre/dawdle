@@ -28,8 +28,42 @@ function commandLineToolsMissing(string $cc): bool
     return !is_resource($proc) || proc_close($proc) !== 0;
 }
 
+/**
+ * Exact install command for Linux environments whose package layout is known.
+ * Distro PHP on Debian/Ubuntu lives under /usr/bin; official Alpine PHP images set PHPIZE_DEPS.
+ */
+function linuxToolchainHint(
+    ?string $osRelease = null,
+    string $phpBinary = PHP_BINARY,
+    string $phpVersion = PHP_MAJOR_VERSION . '.' . PHP_MINOR_VERSION,
+    ?string $phpizeDeps = null,
+    string $osFamily = PHP_OS_FAMILY,
+): string {
+    if ($osFamily !== 'Linux') {
+        return '';
+    }
+    $osRelease ??= @file_get_contents('/etc/os-release') ?: '';
+    $ids = [];
+    foreach (preg_split('/\R/', $osRelease) ?: [] as $line) {
+        if (preg_match('/^(ID|ID_LIKE)=(.*)$/', trim($line), $match)) {
+            $value = trim($match[2], " \t\"'");
+            foreach (preg_split('/\s+/', $value, -1, PREG_SPLIT_NO_EMPTY) ?: [] as $id) {
+                $ids[] = strtolower($id);
+            }
+        }
+    }
+    $deps = $phpizeDeps ?? (getenv('PHPIZE_DEPS') ?: '');
+    if (in_array('alpine', $ids, true) && $deps !== '') {
+        return ' Run: apk add --no-cache $PHPIZE_DEPS';
+    }
+    if ((in_array('debian', $ids, true) || in_array('ubuntu', $ids, true)) && dirname($phpBinary) === '/usr/bin') {
+        return " Run: apt-get install build-essential php{$phpVersion}-dev";
+    }
+    return '';
+}
+
 /** A tool name is a single executable, never a shell expression. */
-function executable(string $name, string $hint): string
+function findExecutable(string $name): ?string
 {
     $candidates = str_contains($name, '/') ? [$name] : array_map(
         static fn(string $dir): string => "$dir/$name",
@@ -40,7 +74,13 @@ function executable(string $name, string $hint): string
             return $candidate;
         }
     }
-    throw new RuntimeException("Missing $name. $hint");
+    return null;
+}
+
+/** A tool name is a single executable, never a shell expression. */
+function executable(string $name, string $hint): string
+{
+    return findExecutable($name) ?? throw new RuntimeException("Missing $name. $hint");
 }
 
 /** @param non-empty-list<string> $args */
@@ -76,16 +116,55 @@ function checkModule(string $path): void
 }
 
 /**
+ * Run the C compiler quietly; surface its complete output only when it fails.
+ * Capturing through a temporary file avoids pipe deadlocks and preserves errors under `> log 2>&1`.
+ * @param non-empty-list<string> $args
+ */
+function compile(array $args, string $failure): void
+{
+    $log = tmpfile();
+    $descriptors = is_resource($log)
+        ? [['file', '/dev/null', 'r'], $log, $log]
+        : [['file', '/dev/null', 'r'], STDERR, STDERR];
+    $proc = proc_open($args, $descriptors, $pipes);
+    if (!is_resource($proc)) {
+        if (is_resource($log)) {
+            fclose($log);
+        }
+        throw new RuntimeException($failure);
+    }
+    $rc = proc_close($proc);
+    if ($rc !== 0) {
+        if (is_resource($log)) {
+            rewind($log);
+            $output = stream_get_contents($log);
+            fclose($log);
+            if ($output !== false && $output !== '') {
+                fwrite(STDERR, $output);
+                if (!str_ends_with($output, "\n")) {
+                    fwrite(STDERR, "\n");
+                }
+            }
+        }
+        throw new RuntimeException($failure);
+    }
+    if (is_resource($log)) {
+        fclose($log);
+    }
+}
+
+/**
  * php-config belonging to the selected PHP: explicit PHP_CONFIG, else the one
  * next to the binary (php8.3 -> php-config8.3), else the one in PATH.
  */
-function phpConfig(): string
+function findPhpConfig(string $hint): ?string
 {
-    $hint = 'Install the matching PHP development headers or set PHP_CONFIG.'
-        . macHint('If Laravel Herd lacks headers, use --php with Homebrew PHP (brew install php) and its php-config.');
     $explicit = getenv('PHP_CONFIG');
     if ($explicit !== false && $explicit !== '') {
-        $config = executable($explicit, $hint);
+        $config = findExecutable($explicit);
+        if ($config === null) {
+            return null;
+        }
         $version = tool([$config, '--vernum'], 'php-config --vernum failed.');
         if ($version !== (string) PHP_VERSION_ID) {
             throw new RuntimeException("php-config ($version) does not match PHP " . PHP_VERSION . ". $hint");
@@ -118,7 +197,7 @@ function phpConfig(): string
     if ($found !== null) {
         throw new RuntimeException("php-config ($found) does not match PHP " . PHP_VERSION . ". $hint");
     }
-    throw new RuntimeException("Missing php-config. $hint");
+    return null;
 }
 
 /** @return list<string> The module's C sources or headers, in a stable order. */
@@ -131,8 +210,25 @@ function moduleFiles(string $extension): array
 
 function compileModule(string $target): void
 {
-    $config = phpConfig();
-    $cc = executable(getenv('CC') ?: 'cc', 'Install a C compiler or set CC.' . macHint('On macOS run: xcode-select --install'));
+    $linux = linuxToolchainHint();
+    $configHint = 'Install the matching PHP development headers or set PHP_CONFIG.' . $linux
+        . macHint('If Laravel Herd lacks headers, use --php with Homebrew PHP (brew install php) and its php-config.');
+    $explicitConfig = getenv('PHP_CONFIG');
+    $configName = ($explicitConfig !== false && $explicitConfig !== '') ? $explicitConfig : 'php-config';
+    $ccName = getenv('CC') ?: 'cc';
+    $config = findPhpConfig($configHint);
+    $cc = findExecutable($ccName);
+    if ($config === null && $cc === null) {
+        throw new RuntimeException("Missing $configName and $ccName. Install the matching PHP development headers and a C compiler, or set PHP_CONFIG and CC."
+            . $linux
+            . macHint('On macOS run: xcode-select --install. If Laravel Herd lacks headers, use --php with Homebrew PHP (brew install php) and its php-config.'));
+    }
+    if ($config === null) {
+        throw new RuntimeException("Missing $configName. $configHint");
+    }
+    if ($cc === null) {
+        throw new RuntimeException("Missing $ccName. Install a C compiler or set CC." . $linux . macHint('On macOS run: xcode-select --install'));
+    }
     if (commandLineToolsMissing($cc)) {
         throw new RuntimeException('Apple Command Line Tools are missing (C compiler). Run: xcode-select --install, then retry.');
     }
@@ -142,7 +238,7 @@ function compileModule(string $target): void
     }
     // Mach-O modules resolve Zend symbols from the php binary when loaded.
     $link = isMac() ? ['-bundle', '-undefined', 'dynamic_lookup'] : ['-shared'];
-    tool([$cc, '-O3', '-Wall', '-Wextra', '-fPIC', ...$link, '-DCOMPILE_DL_DAWDLE=1', ...$includes,
+    compile([$cc, '-O3', '-fPIC', ...$link, '-DCOMPILE_DL_DAWDLE=1', ...$includes,
         ...moduleFiles('c'), '-o', $target], 'Compilation failed; see compiler output above.'
         . macHint('If the compiler is missing or outdated, run: xcode-select --install'));
     checkModule($target);

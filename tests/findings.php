@@ -1007,7 +1007,12 @@ $autoloadHint = static fn(int $processes): string => Dawdle\advice(['kind' => 'h
 expect(str_contains($autoloadHint(5), 'opcache.file_cache') && !str_contains($autoloadHint(5), 'dump-autoload')
     && str_starts_with($autoloadHint(4), 'No specific cause found. Classes load and compile during the cases. Optimize the autoloader'),
     'autoload recipe follows the cases per process');
-expect(Dawdle\fewCasesPerProcess(10, 5) && !Dawdle\fewCasesPerProcess(10, 4) && !Dawdle\fewCasesPerProcess(1, 1), 'cases per process');
+expect(Dawdle\fewCasesPerProcess(10, 5) && !Dawdle\fewCasesPerProcess(10, 4) && !Dawdle\fewCasesPerProcess(1, 1)
+    && !Dawdle\fewCasesPerProcess(2, 1) && Dawdle\fewCasesPerProcess(2, 2), 'cases per process');
+$twoSerial = Dawdle\advice(['kind' => 'hotspot', 'layer' => 'autoload', 'framework' => 'generic',
+    'exposed_ns' => 1, 'top_files' => []], [], null, 2, 1);
+expect(!str_contains($twoSerial, 'process isolation') && !str_contains($twoSerial, 'worker')
+    && str_contains($twoSerial, 'dump-autoload'), 'two serial tests do not mention process isolation or workers');
 $processSpool = sys_get_temp_dir() . '/dawdle-processes-' . getmypid();
 mkdir($processSpool, 0700);
 try {

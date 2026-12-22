@@ -22,11 +22,36 @@ expect 2 "$cli" --format bad vendor/bin/phpunit
 expect 2 "$cli" --min-ms -1 vendor/bin/phpunit
 expect 2 "$cli" --out missing-dir/result.json vendor/bin/phpunit
 expect 2 "$cli" no-such-runner
+grep -q 'Runner not found: no-such-runner\.' "$out/stderr"
+expect 2 "$cli" vendor/bin/pest
+grep -q 'Runner not found: vendor/bin/pest\.' "$out/stderr"
 expect 2 env DAWDLE_SO="$out/missing.so" "$cli" --build
 expect 2 env XDG_CACHE_HOME="$out/no-headers" PHP_CONFIG=absent-php-config "$cli" --build
 grep -q 'development headers' "$out/stderr"
 expect 2 env XDG_CACHE_HOME="$out/no-cc" CC=absent-cc "$cli" --build
 grep -q 'compiler' "$out/stderr"
+expect 2 env XDG_CACHE_HOME="$out/no-both" PHP_CONFIG=absent-php-config CC=absent-cc "$cli" --build
+grep -q 'Missing absent-php-config and absent-cc\.' "$out/stderr"
+# Successful build hides compiler warnings; failed build preserves compiler output even under > log 2>&1.
+cat >"$out/cc-warn" <<'SH'
+#!/bin/sh
+echo "synthetic-header.h:1: warning: unused parameter 's' [-Wunused-parameter]" >&2
+exec cc "$@"
+SH
+chmod +x "$out/cc-warn"
+expect 0 env XDG_CACHE_HOME="$out/warn-cache" CC="$out/cc-warn" "$cli" --build
+test ! -s "$out/stderr"
+cat >"$out/cc-fail" <<'SH'
+#!/bin/sh
+echo "synthetic-error.c:42:1: error: expected ';' before '}' token" >&2
+exit 1
+SH
+chmod +x "$out/cc-fail"
+rc=0
+XDG_CACHE_HOME="$out/fail-cache" CC="$out/cc-fail" "$cli" --build >"$out/fail-combined.log" 2>&1 || rc=$?
+test "$rc" = 2
+grep -q "synthetic-error.c:42:1: error:" "$out/fail-combined.log"
+grep -q 'Compilation failed' "$out/fail-combined.log"
 expect 0 "$cli" --format json --min-ms=0.1 --out "$out/result with spaces.json" -- vendor/bin/phpunit --no-configuration --filter testExitStatus "$fixture"
 cmp "$out/stdout" "$out/result with spaces.json"
 grep -q 'PHPUnit' "$out/stderr"
@@ -89,7 +114,8 @@ test ! -e "$out/marker"
 cp "$out/error.php" "$out/artisan"
 expect 23 "$cli" --format=json php "$out/artisan" test
 test ! -s "$out/stdout"
-grep -q 'No test cases observed.*use vendor/bin/phpunit' "$out/stderr"
+grep -q 'No test cases observed.*startup\. If Collision.*use vendor/bin/phpunit' "$out/stderr"
+! grep -q 'startup\.\.' "$out/stderr"
 rm -f "$out/marker"
 expect 2 env DAWDLE_MARK="$out/marker" "$cli" -- "$out/mark.php" -- --parallel
 test -e "$out/marker"
@@ -154,7 +180,8 @@ expect 2 "$cli" --children no-such-command
 grep -q 'Missing no-such-command' "$out/stderr"
 expect 2 "$cli" --children "$fixture"
 expect 2 "$cli" --children sh -c 'exit 0'
-grep -q 'No test cases observed.*With --children' "$out/stderr"
+grep -q 'No test cases observed.*startup\. With --children' "$out/stderr"
+! grep -q 'startup\.\.' "$out/stderr"
 echo 'OK: --children profiles the PHPUnit runs of any command'
 
 # --out follows the caller's umask in every command, while the spool stays private.

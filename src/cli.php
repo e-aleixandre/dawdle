@@ -130,8 +130,16 @@ function options(array $args): array
         if ($args) {
             $args = normalizeRunner($args);
         }
-        if (!$args || !is_file($args[0]) || !is_readable($args[0])) {
+        if (!$args) {
             throw new InvalidArgumentException('Expected a readable PHP runner, e.g. vendor/bin/phpunit or vendor/bin/pest. '
+                . 'For a script or tool that starts them, use --children.');
+        }
+        if (!file_exists($args[0])) {
+            throw new InvalidArgumentException("Runner not found: {$args[0]}. Expected a readable PHP runner, e.g. vendor/bin/phpunit or vendor/bin/pest. "
+                . 'For a script or tool that starts them, use --children.');
+        }
+        if (!is_file($args[0]) || !is_readable($args[0])) {
+            throw new InvalidArgumentException("Expected a readable PHP runner, e.g. vendor/bin/phpunit or vendor/bin/pest: {$args[0]}. "
                 . 'For a script or tool that starts them, use --children.');
         }
     }
@@ -177,6 +185,19 @@ function profilerExtensions(): array
     fclose($pipes[1]);
     proc_close($proc);
     return $found ? array_values(array_intersect(['Xdebug', 'pcov'], explode(',', $found))) : [];
+}
+
+/** @param non-empty-list<string> $slow */
+function profilerWarning(array $slow): string
+{
+    $both = count($slow) > 1;
+    $hint = match ($slow) {
+        ['Xdebug'] => 'Disable it for this run with XDEBUG_MODE=off before measuring.',
+        ['pcov'] => 'Disable it before measuring (set pcov.enabled=0 in php.ini, or in an extra .ini directory via PHP_INI_SCAN_DIR).',
+        default => 'Disable them before measuring (XDEBUG_MODE=off; set pcov.enabled=0 in php.ini, or in an extra .ini directory via PHP_INI_SCAN_DIR).',
+    };
+    return 'Dawdle: warning: ' . implode(' and ', $slow)
+        . ($both ? ' are' : ' is') . " active in the runner and can affect timings. $hint\n";
 }
 
 function save(string $path, string $data): void
@@ -258,8 +279,7 @@ function run(array $args): int
         }
         $slow = profilerExtensions();
         if ($slow) {
-            fwrite(STDERR, 'Dawdle: warning: ' . implode(' and ', $slow)
-                . " is active in the runner and can affect timings. Disable coverage and profiling before measuring.\n");
+            fwrite(STDERR, profilerWarning($slow));
         }
         $doc = profile($runner, $module, $scratch, $format === 'json', $min, $mask, $rc, $opts['children']);
         // Only the report honors the caller's umask; the spool stays private.
@@ -282,10 +302,10 @@ function run(array $args): int
     } catch (Throwable $e) {
         $message = $e->getMessage();
         if (isset($runner[0]) && basename($runner[0]) === 'artisan' && str_starts_with($message, 'No test cases observed')) {
-            $message .= '. If Collision does not launch a supported runner, use vendor/bin/phpunit or vendor/bin/pest directly.';
+            $message = rtrim($message, '.') . '. If Collision does not launch a supported runner, use vendor/bin/phpunit or vendor/bin/pest directly.';
         }
         if ($opts['children'] && str_starts_with($message, 'No test cases observed')) {
-            $message .= '. With --children, the test processes must run the PHP that runs Dawdle (--php) and keep PHP_INI_SCAN_DIR: not php -n.';
+            $message = rtrim($message, '.') . '. With --children, the test processes must run the PHP that runs Dawdle (--php) and keep PHP_INI_SCAN_DIR: not php -n.';
         }
         fwrite(STDERR, 'Dawdle: ' . $message . "\n");
         return $rc ?: 2;

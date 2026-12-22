@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+- Missing build toolchain errors now report missing `php-config` and `cc` in a single message and include the exact install command on Debian/Ubuntu distro PHP (`apt-get install build-essential phpX.Y-dev`) and official Alpine PHP images (`apk add --no-cache $PHPIZE_DEPS`), without recommending `phpX.Y-dev` for non-distro PHP installs.
+- First-run extension compilation drops `-Wall -Wextra` and suppresses compiler output on success; on failure, the complete compiler output is written to stderr and preserved even under `> log 2>&1`.
+- `fewCasesPerProcess()` now requires more than one test process, so two serial tests in a single process no longer receive process-isolation / `opcache.file_cache` advice.
+- Active profiler warnings now explain how to disable Xdebug (`XDEBUG_MODE=off`) and `pcov` (`pcov.enabled=0` in `php.ini` or an extra `.ini` directory via `PHP_INI_SCAN_DIR`).
+- Missing runner paths now report `Runner not found: <path>.`, and `No test cases observed` follow-up hints no longer print double periods (`startup..`).
+
 ## [0.8.0] - 2026-12-19
 
 - New `factory_loop` finding in `dawdle/2`: at least 20 independent factory builds in a case below the cascade threshold. It excludes time building related objects, groups by file, and supports `merge` and `diff`.
