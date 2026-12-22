@@ -2,11 +2,11 @@
 
 ## [Unreleased]
 
-- Missing build toolchain errors now report missing `php-config` and `cc` in a single message and include the exact install command on Debian/Ubuntu distro PHP (`apt-get install build-essential phpX.Y-dev`) and official Alpine PHP images (`apk add --no-cache $PHPIZE_DEPS`), without recommending `phpX.Y-dev` for non-distro PHP installs.
-- First-run extension compilation drops `-Wall -Wextra` and suppresses compiler output on success; on failure, the complete compiler output is written to stderr and preserved even under `> log 2>&1`.
-- `fewCasesPerProcess()` now requires more than one test process, so two serial tests in a single process no longer receive process-isolation / `opcache.file_cache` advice.
-- Active profiler warnings now explain how to disable Xdebug (`XDEBUG_MODE=off`) and `pcov` (`pcov.enabled=0` in `php.ini` or an extra `.ini` directory via `PHP_INI_SCAN_DIR`).
-- Missing runner paths now report `Runner not found: <path>.`, and `No test cases observed` follow-up hints no longer print double periods (`startup..`).
+- Missing build toolchain errors report missing `php-config` and `cc` in one message and include the install command on Debian/Ubuntu distro PHP (`apt-get install build-essential phpX.Y-dev`, as root or with `sudo`) and official Alpine PHP images (`apk add --no-cache $PHPIZE_DEPS`), without suggesting `phpX.Y-dev` for non-distro PHP installs.
+- The first run no longer prints compiler warnings; if compilation fails, the full compiler output is shown, including when output is redirected with `> log 2>&1`.
+- Two tests in one process no longer get advice about process isolation.
+- Active profiler warnings explain how to disable Xdebug (`XDEBUG_MODE=off`) and `pcov` (putting `pcov.enabled=0` in a `.ini` file and running with `PHP_INI_SCAN_DIR=:/some/dir`, keeping the leading colon).
+- Missing runner paths now report `Runner not found: <path>. Check the path or install it.`, and `No test cases observed` follow-up hints no longer print double periods (`startup..`).
 
 ## [0.8.0] - 2026-12-19
 

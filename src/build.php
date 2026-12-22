@@ -28,36 +28,20 @@ function commandLineToolsMissing(string $cc): bool
     return !is_resource($proc) || proc_close($proc) !== 0;
 }
 
-/**
- * Exact install command for Linux environments whose package layout is known.
- * Distro PHP on Debian/Ubuntu lives under /usr/bin; official Alpine PHP images set PHPIZE_DEPS.
- */
-function linuxToolchainHint(
-    ?string $osRelease = null,
-    string $phpBinary = PHP_BINARY,
-    string $phpVersion = PHP_MAJOR_VERSION . '.' . PHP_MINOR_VERSION,
-    ?string $phpizeDeps = null,
-    string $osFamily = PHP_OS_FAMILY,
-): string {
-    if ($osFamily !== 'Linux') {
+/** Exact install command for Linux layouts whose packages we know. */
+function linuxToolchainHint(?string $osRelease = null, string $phpBinary = PHP_BINARY, ?string $phpizeDeps = null): string
+{
+    if (PHP_OS_FAMILY !== 'Linux') {
         return '';
     }
     $osRelease ??= @file_get_contents('/etc/os-release') ?: '';
-    $ids = [];
-    foreach (preg_split('/\R/', $osRelease) ?: [] as $line) {
-        if (preg_match('/^(ID|ID_LIKE)=(.*)$/', trim($line), $match)) {
-            $value = trim($match[2], " \t\"'");
-            foreach (preg_split('/\s+/', $value, -1, PREG_SPLIT_NO_EMPTY) ?: [] as $id) {
-                $ids[] = strtolower($id);
-            }
-        }
-    }
-    $deps = $phpizeDeps ?? (getenv('PHPIZE_DEPS') ?: '');
-    if (in_array('alpine', $ids, true) && $deps !== '') {
+    preg_match_all('/^(?:ID|ID_LIKE)=["\']?([^"\'\r\n]+)/m', $osRelease, $matches);
+    $ids = preg_split('/\s+/', strtolower(implode(' ', $matches[1])), -1, PREG_SPLIT_NO_EMPTY) ?: [];
+    if (in_array('alpine', $ids, true) && ($phpizeDeps ?? (string) getenv('PHPIZE_DEPS')) !== '') {
         return ' Run: apk add --no-cache $PHPIZE_DEPS';
     }
     if ((in_array('debian', $ids, true) || in_array('ubuntu', $ids, true)) && dirname($phpBinary) === '/usr/bin') {
-        return " Run: apt-get install build-essential php{$phpVersion}-dev";
+        return ' Run (as root or with sudo): apt-get install build-essential php' . PHP_MAJOR_VERSION . '.' . PHP_MINOR_VERSION . '-dev';
     }
     return '';
 }
@@ -77,7 +61,6 @@ function findExecutable(string $name): ?string
     return null;
 }
 
-/** A tool name is a single executable, never a shell expression. */
 function executable(string $name, string $hint): string
 {
     return findExecutable($name) ?? throw new RuntimeException("Missing $name. $hint");
@@ -115,40 +98,23 @@ function checkModule(string $path): void
     }
 }
 
-/**
- * Run the C compiler quietly; surface its complete output only when it fails.
- * Capturing through a temporary file avoids pipe deadlocks and preserves errors under `> log 2>&1`.
+/** Run the compiler quietly; print its complete output only on failure (preserving `> log 2>&1`).
  * @param non-empty-list<string> $args
  */
 function compile(array $args, string $failure): void
 {
-    $log = tmpfile();
-    $descriptors = is_resource($log)
-        ? [['file', '/dev/null', 'r'], $log, $log]
-        : [['file', '/dev/null', 'r'], STDERR, STDERR];
-    $proc = proc_open($args, $descriptors, $pipes);
-    if (!is_resource($proc)) {
-        if (is_resource($log)) {
-            fclose($log);
-        }
-        throw new RuntimeException($failure);
-    }
-    $rc = proc_close($proc);
-    if ($rc !== 0) {
-        if (is_resource($log)) {
+    $log = tmpfile() ?: throw new RuntimeException($failure);
+    try {
+        $proc = proc_open($args, [['file', '/dev/null', 'r'], $log, $log], $pipes);
+        if (!is_resource($proc) || proc_close($proc) !== 0) {
             rewind($log);
             $output = stream_get_contents($log);
-            fclose($log);
             if ($output !== false && $output !== '') {
-                fwrite(STDERR, $output);
-                if (!str_ends_with($output, "\n")) {
-                    fwrite(STDERR, "\n");
-                }
+                fwrite(STDERR, str_ends_with($output, "\n") ? $output : "$output\n");
             }
+            throw new RuntimeException($failure);
         }
-        throw new RuntimeException($failure);
-    }
-    if (is_resource($log)) {
+    } finally {
         fclose($log);
     }
 }
@@ -211,23 +177,19 @@ function moduleFiles(string $extension): array
 function compileModule(string $target): void
 {
     $linux = linuxToolchainHint();
-    $configHint = 'Install the matching PHP development headers or set PHP_CONFIG.' . $linux
-        . macHint('If Laravel Herd lacks headers, use --php with Homebrew PHP (brew install php) and its php-config.');
-    $explicitConfig = getenv('PHP_CONFIG');
-    $configName = ($explicitConfig !== false && $explicitConfig !== '') ? $explicitConfig : 'php-config';
+    $herd = macHint('If Laravel Herd lacks headers, use --php with Homebrew PHP (brew install php) and its php-config.');
+    $xcode = macHint('On macOS run: xcode-select --install');
+    $configName = getenv('PHP_CONFIG') ?: 'php-config';
     $ccName = getenv('CC') ?: 'cc';
-    $config = findPhpConfig($configHint);
+    $config = findPhpConfig('Install the matching PHP development headers or set PHP_CONFIG.' . $linux . $herd);
     $cc = findExecutable($ccName);
-    if ($config === null && $cc === null) {
-        throw new RuntimeException("Missing $configName and $ccName. Install the matching PHP development headers and a C compiler, or set PHP_CONFIG and CC."
-            . $linux
-            . macHint('On macOS run: xcode-select --install. If Laravel Herd lacks headers, use --php with Homebrew PHP (brew install php) and its php-config.'));
-    }
-    if ($config === null) {
-        throw new RuntimeException("Missing $configName. $configHint");
-    }
-    if ($cc === null) {
-        throw new RuntimeException("Missing $ccName. Install a C compiler or set CC." . $linux . macHint('On macOS run: xcode-select --install'));
+    if ($config === null || $cc === null) {
+        $missing = array_filter([$config === null ? $configName : null, $cc === null ? $ccName : null]);
+        $what = array_filter([$config === null ? 'the matching PHP development headers' : null, $cc === null ? 'a C compiler' : null]);
+        $vars = array_filter([$config === null ? 'PHP_CONFIG' : null, $cc === null ? 'CC' : null]);
+        throw new RuntimeException('Missing ' . implode(' and ', $missing)
+            . '. Install ' . implode(' and ', $what) . ' or set ' . implode(' and ', $vars) . '.'
+            . $linux . ($cc === null ? $xcode : '') . ($config === null ? $herd : ''));
     }
     if (commandLineToolsMissing($cc)) {
         throw new RuntimeException('Apple Command Line Tools are missing (C compiler). Run: xcode-select --install, then retry.');

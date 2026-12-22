@@ -135,7 +135,7 @@ function options(array $args): array
                 . 'For a script or tool that starts them, use --children.');
         }
         if (!file_exists($args[0])) {
-            throw new InvalidArgumentException("Runner not found: {$args[0]}. Expected a readable PHP runner, e.g. vendor/bin/phpunit or vendor/bin/pest. "
+            throw new InvalidArgumentException("Runner not found: {$args[0]}. Check the path or install it. "
                 . 'For a script or tool that starts them, use --children.');
         }
         if (!is_file($args[0]) || !is_readable($args[0])) {
@@ -191,10 +191,11 @@ function profilerExtensions(): array
 function profilerWarning(array $slow): string
 {
     $both = count($slow) > 1;
+    $pcov = 'put pcov.enabled=0 in /some/dir/pcov.ini and run with PHP_INI_SCAN_DIR=:/some/dir (keep the leading colon)';
     $hint = match ($slow) {
         ['Xdebug'] => 'Disable it for this run with XDEBUG_MODE=off before measuring.',
-        ['pcov'] => 'Disable it before measuring (set pcov.enabled=0 in php.ini, or in an extra .ini directory via PHP_INI_SCAN_DIR).',
-        default => 'Disable them before measuring (XDEBUG_MODE=off; set pcov.enabled=0 in php.ini, or in an extra .ini directory via PHP_INI_SCAN_DIR).',
+        ['pcov'] => "Disable it before measuring: $pcov.",
+        default => "Disable them before measuring: XDEBUG_MODE=off; for pcov, $pcov.",
     };
     return 'Dawdle: warning: ' . implode(' and ', $slow)
         . ($both ? ' are' : ' is') . " active in the runner and can affect timings. $hint\n";
@@ -318,11 +319,13 @@ function run(array $args): int
     }
 }
 
-try {
-    /** @var list<string> $arguments */
-    $arguments = $_SERVER['argv'] ?? [];
-    exit(run(array_slice($arguments, 1)));
-} catch (Throwable $e) {
-    fwrite(STDERR, 'Dawdle: ' . $e->getMessage() . "\n");
-    exit(2);
+if (is_string($_SERVER['SCRIPT_FILENAME'] ?? null) && realpath($_SERVER['SCRIPT_FILENAME']) === __FILE__) {
+    try {
+        /** @var list<string> $arguments */
+        $arguments = $_SERVER['argv'] ?? [];
+        exit(run(array_slice($arguments, 1)));
+    } catch (Throwable $e) {
+        fwrite(STDERR, 'Dawdle: ' . $e->getMessage() . "\n");
+        exit(2);
+    }
 }

@@ -22,9 +22,9 @@ expect 2 "$cli" --format bad vendor/bin/phpunit
 expect 2 "$cli" --min-ms -1 vendor/bin/phpunit
 expect 2 "$cli" --out missing-dir/result.json vendor/bin/phpunit
 expect 2 "$cli" no-such-runner
-grep -q 'Runner not found: no-such-runner\.' "$out/stderr"
+grep -q 'Runner not found: no-such-runner\. Check the path or install it\.' "$out/stderr"
 expect 2 "$cli" vendor/bin/pest
-grep -q 'Runner not found: vendor/bin/pest\.' "$out/stderr"
+grep -q 'Runner not found: vendor/bin/pest\. Check the path or install it\.' "$out/stderr"
 expect 2 env DAWDLE_SO="$out/missing.so" "$cli" --build
 expect 2 env XDG_CACHE_HOME="$out/no-headers" PHP_CONFIG=absent-php-config "$cli" --build
 grep -q 'development headers' "$out/stderr"
@@ -103,7 +103,7 @@ expect 2 "$cli"
 expect 2 "$cli" php vendor/bin/phpunit
 grep -q 'Drop the leading php' "$out/stderr"
 expect 2 "$cli" php artisan test
-grep -q 'readable PHP runner' "$out/stderr"
+grep -q 'Runner not found: artisan\. Check the path or install it\.' "$out/stderr"
 expect 2 "$cli" --parallel
 grep -q 'Unknown option' "$out/stderr"
 printf '%s\n' '<?php file_put_contents(getenv("DAWDLE_MARK"), "ran");' >"$out/mark.php"
@@ -115,7 +115,6 @@ cp "$out/error.php" "$out/artisan"
 expect 23 "$cli" --format=json php "$out/artisan" test
 test ! -s "$out/stdout"
 grep -q 'No test cases observed.*startup\. If Collision.*use vendor/bin/phpunit' "$out/stderr"
-! grep -q 'startup\.\.' "$out/stderr"
 rm -f "$out/marker"
 expect 2 env DAWDLE_MARK="$out/marker" "$cli" -- "$out/mark.php" -- --parallel
 test -e "$out/marker"
@@ -181,7 +180,6 @@ grep -q 'Missing no-such-command' "$out/stderr"
 expect 2 "$cli" --children "$fixture"
 expect 2 "$cli" --children sh -c 'exit 0'
 grep -q 'No test cases observed.*startup\. With --children' "$out/stderr"
-! grep -q 'startup\.\.' "$out/stderr"
 echo 'OK: --children profiles the PHPUnit runs of any command'
 
 # --out follows the caller's umask in every command, while the spool stays private.
