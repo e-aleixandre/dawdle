@@ -283,7 +283,7 @@ try {
     [$rc, $out] = offline('diff', ['--format=json', $oldPath, write('hash-more.json', with($new, ['findings', 0, 'exposed_ns'], 140_000_000))]);
     $changes = json_decode($out, true, flags: JSON_THROW_ON_ERROR)['findings'];
     check($rc === 0 && count($changes) === 1 && $changes[0]['status'] === 'increased' && !isset($changes[0]['site'])
-        && $changes[0]['exposed_ns']['base'] === 60_000_000 && $changes[0]['cases'] === ['base' => 2, 'head' => 2, 'delta' => 0, 'pct' => 0],
+        && $changes[0]['exposed_ns']['base'] === 60_000_000 && !isset($changes[0]['cases']),
         'diff sums 0.6.x hashing sites');
     [$rc, $out] = offline('diff', ['--format=json', $newPath, write('hash-fixed.json', with($new, ['findings'], [$new['findings'][0]]))]);
     $changes = json_decode($out, true, flags: JSON_THROW_ON_ERROR)['findings'];
@@ -293,6 +293,23 @@ try {
         ['max_time_cost', 0], ['max_time_cost', '2'], ['max_time_cost', -1]] as [$field, $cost]) {
         [$rc, , $err] = offline('merge', ['--format=json', $newPath, write('bad.json', with($new, ['findings', 0, $field], $cost))]);
         check($rc === 2 && $err !== '', "invalid $field fails closed");
+    }
+    // A library that asks for collections is one finding: its examples keep the lines that led to it, and the suite its totals.
+    $asked = with(shard(3, ['A.php' => 1]), ['findings'], [['calls' => 12] + finding('explicit_gc', 30_000_000, ['packages' => ['acme/sleeper']],
+        [$case('A.php', 1, 30_000_000, ['calls' => 12, 'site' => 'tests/A.php:24'])])]);
+    $asked['totals'] += ['explicit_gc_calls' => 12, 'explicit_gc_ns' => 30_000_000];
+    $path = write('asked.json', $asked);
+    $m = merged([$path, $path]);
+    check($m['findings'][1]['calls'] === 24 && array_column($m['findings'][1]['examples'], 'site') === ['tests/A.php:24', 'tests/A.php:24']
+        && $m['totals']['explicit_gc_ns'] === 60_000_000, 'examples of explicit_gc keep their site');
+    // The versions that measured: one, several or an old report that does not say.
+    $versioned = static fn(string $v): string => write("v$v.json", ['dawdle_version' => $v] + $asked);
+    $same = merged([$versioned('0.9.1'), $versioned('0.9.1')]);
+    check($same['dawdle_version'] === '0.9.1' && !str_contains(json_encode($same['warnings']), 'Dawdle versions'), 'one version');
+    check($m['dawdle_version'] === 'unknown' && !str_contains(json_encode($m['warnings']), 'Dawdle versions'), 'no version anywhere');
+    foreach ([[$versioned('0.9.1'), $versioned('0.9.2')], [$path, $versioned('0.9.1')]] as $paths) {
+        $mixed = merged($paths);
+        check($mixed['dawdle_version'] === 'mixed' && str_contains(json_encode($mixed['warnings']), 'Dawdle versions differ'), 'mixed versions');
     }
     // Flat factory loops of one file add up across shards and keep their largest case; diff tells them apart by file.
     $loop = static fn(array $x): array => ['calls' => $x['calls'], 'max_builds' => $x['max_builds']]

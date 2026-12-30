@@ -41,7 +41,7 @@ Use the same filter, working directory, PHP version, database state, coverage
 settings and `--min-ms` threshold. Check `warnings` before attributing a change to
 an optimization. Dawdle warns about nonzero runner exits (even if equal),
 different valid case counts overall or by file, partial reports (a side with `incomplete_processes`), exclusions, clipped counters,
-and differences in PHP version, `min_ms`, report scope, observed process count or database drivers (when both reports name them, since 0.6.0). Matching counts do **not** prove
+and differences in Dawdle version (also when only one report says which, or one merges several), PHP version, `min_ms`, report scope, observed process count or database drivers (when both reports name them, since 0.6.0). Matching counts do **not** prove
 the same cases ran. A removed file may just be a rename or a changed filter.
 
 Only valid cases contribute to totals. In an entirely excluded run, omitted
@@ -85,7 +85,7 @@ thresholds use unrounded values. Missing sides of layers, files and findings use
 zero for the calculation.
 
 - `schema`: `dawdle-diff/2`. Treat fields as additive.
-- `base`, `head`: objects with `php`, `runner_exit`, `min_ms`, `tests`,
+- `base`, `head`: objects with `dawdle_version` (`unknown` for reports up to 0.9.0), `php`, `runner_exit`, `min_ms`, `tests`,
   `incomplete_processes`, `invalid_tests` and `clipped_tests` from each run.
 - `warnings`: list of strings. `thresholds`: effective `max_wall_pct`,
   `min_wall_delta_ms`, `max_sql_pct`, `min_sql_delta`. `regressions`: list of
@@ -97,7 +97,7 @@ zero for the calculation.
 - `files`: object keyed by exact report path. Each value has `status` (`added`,
   `removed` or `matched`), plus `wall_ns` and `sql_ops` metrics. Neither paths
   nor finding sites are opened by the comparison.
-- `findings`: list of changes by descending absolute exposure delta, with `moved` ones last. Each has
+- `findings`: list of changes by descending absolute exposure delta, with `probably_moved` ones last and `unclear` ones placed by `least_change_ns`. Each has
   the finding's `kind` and location fields (`layer`, `pattern`, `scope`, `site`,
   `packages`, `file`, `factory`, `collectors`, when present), `sites` (when its lines moved), `status`, an
   `exposed_ns` metric and a `cases` metric.
@@ -116,12 +116,18 @@ finding.
 
 **Moved lines.** Editing a file moves its lines, so findings that differ only in the line of their `site` are
 compared together. If every line of one report is also in the other, each compares with itself, and a line that is
-only in one is `new` or `resolved`. Otherwise nothing says which line became which: they are **one** change with
-`sites`, the exposure of each site in `base` and `head`. With one site on each side, `site` is the one in head and the
-terminal adds `(was line N)`; with more, `site` is left out and the terminal counts them. Check that they are the same
-code: a fixed site and a new one in the same file look like this too. When the lines differ but the time does not
-change enough to count, `status` is `moved`, which is neither a fix nor a new problem; `moved` entries come last. One
-case that lines alone cannot reveal: if a site was removed and another moved exactly onto its line, the comparison
+only in one is `new` or `resolved`. Otherwise nothing says which line became which, and Dawdle does not guess: they are
+**one** change with `sites`, the exposure of each site in `base` and `head`.
+
+- **One site on each side:** probably the same code. `site` is the one in head and the terminal adds
+  `(probably was line N)`. A fixed site and a new one of similar cost look like this too.
+- **More sites:** `site` is left out and the terminal says `unclear which is which`. If something changed however they
+  pair, `status` is `unclear` and `least_change_ns` is the least that must have changed, which also decides its place
+  in the list. It can be more than the delta, when some sites got slower and others faster.
+- **`probably_moved`:** the sites can pair without any change large enough to count. These entries come last. It is
+  not proof: look at `sites` if the code did not move.
+
+One case that lines alone cannot reveal: if a site was removed and another moved exactly onto its line, the comparison
 takes the line that both reports have as the same site.
 
 `new` and `resolved` mean present only in head or base respectively. Because
@@ -131,11 +137,12 @@ observed. It is **not** proof that a problem appeared or disappeared; compare wi
 `--min-ms`, as the warning says. (`repeated_reads` with ten or more repeats of one SELECT is
 reported at any exposure.) For a match, `increased` or `decreased` requires a
 change of at least **10 ms and 20%** of the base exposure; smaller changes are
-left out, or `moved`. `cases` shows how many cases contributed on each side: a finding can
-grow because more cases hit it, not because each got slower. Findings can overlap;
+left out, or `probably_moved`. `cases` shows how many cases contributed on each side: a finding can
+grow because more cases hit it, not because each got slower. It is left out when several findings of one
+report are compared together, because one case can be in more than one of them. Findings can overlap;
 never add them up as savings.
 
 Produce both reports with the same Dawdle version: a newer version can add kinds that
-appear as `new`. Check the [original reports](report.md#findings) for
+appear as `new`, or move time to another layer. The warning tells you when they differ. Check the [original reports](report.md#findings) for
 examples, advice, query counts, nesting depth and per-class factory timings; these
 fields are not compared.

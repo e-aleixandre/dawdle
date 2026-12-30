@@ -201,6 +201,9 @@ try {
         'clipped_tests' => [report(), report(['clipped_tests' => 1])],
         'tests' => [report(), report(['tests' => 5])],
         'PHP' => [report(), report([], ['php' => '8.4.0'])],
+        'Dawdle version differs: 0.9.1 -> 0.9.2' => [report([], ['dawdle_version' => '0.9.1']), report([], ['dawdle_version' => '0.9.2'])],
+        'Dawdle version differs: unknown -> 0.9.1' => [report(), report([], ['dawdle_version' => '0.9.1'])],
+        'Dawdle version differs: mixed -> mixed' => [report([], ['dawdle_version' => 'mixed']), report([], ['dawdle_version' => 'mixed'])],
         'min_ms' => [report(), report([], ['min_ms' => 0])],
         'Database drivers' => [report([], ['database_drivers' => ['sqlite']]), report([], ['database_drivers' => ['mysql']])],
     ];
@@ -272,7 +275,7 @@ try {
     // Editing a file moves its lines: the same cost elsewhere in it is neither fixed nor new.
     $moved = changes([at(1, 50 * $ms, 2)], [at(4, 52 * $ms, 3)]);
     $m = $moved['sleep||a.php:4'] ?? [];
-    check(count($moved) === 1 && $m['status'] === 'moved' && $m['sites'] === ['base' => ['a.php:1' => 50 * $ms], 'head' => ['a.php:4' => 52 * $ms]]
+    check(count($moved) === 1 && $m['status'] === 'probably_moved' && $m['sites'] === ['base' => ['a.php:1' => 50 * $ms], 'head' => ['a.php:4' => 52 * $ms]]
         && $m['exposed_ns']['delta'] === 2 * $ms && $m['cases']['delta'] === 1, 'a moved line');
     check(changes([at(1, 50 * $ms)], [at(4, 10 * $ms)])['sleep||a.php:4']['status'] === 'decreased', 'moved and cheaper');
     // Every line of one report in the other: each compares with itself, so a fixed or a new site beside others shows.
@@ -283,9 +286,24 @@ try {
     // Two sites shifted onto each other's lines: line 20 is not the site that was at line 20, so neither is named alone.
     $c = changes([at(10, 90 * $ms), at(20, 30 * $ms)], [at(20, 90 * $ms), at(30, 30 * $ms)]);
     $m = $c['sleep||{"base":["a.php:10","a.php:20"],"head":["a.php:20","a.php:30"]}'] ?? [];
-    check(count($c) === 1 && $m['status'] === 'moved' && !isset($m['site']) && $m['exposed_ns']['delta'] === 0, 'lines that cannot be paired');
+    check(count($c) === 1 && $m['status'] === 'probably_moved' && !isset($m['site']) && !isset($m['cases']) && $m['exposed_ns']['delta'] === 0, 'lines that cannot be paired');
     $c = changes([at(10, 90 * $ms), at(20, 30 * $ms)], [at(25, 30 * $ms)]);
-    check(count($c) === 1 && reset($c)['status'] === 'decreased' && reset($c)['exposed_ns']['delta'] === -90 * $ms, 'a fix that moves the other site');
+    check(count($c) === 1 && reset($c)['status'] === 'unclear' && !isset(reset($c)['cases']) && reset($c)['exposed_ns']['delta'] === -90 * $ms, 'a fix that moves the other site');
+    // Whatever the pairs, something changed: other sites of the file must not dilute it, nor smaller changes come before it.
+    $noise = array_map(static fn(int $i): array => at(1, 11 * $ms, 1, ['site' => "n$i.php:1"]), range(1, 5));
+    foreach ([[[20 => 10_000], [10 => 1500, 21 => 10_000], 1500, 1500], [[10 => 1500, 20 => 10_000], [19 => 10_000], -1500, 1500],
+        [[10 => 1000, 20 => 10_000], [10 => 2000, 21 => 10_000], 1000, 1000], [[10 => 1000, 20 => 10_000], [11 => 5000, 21 => 6000], 0, 8000]] as [$was, $is, $delta, $least]) {
+        $sites = static fn(array $costs): array => array_map(static fn(int $line, int $cost): array => at($line, $cost * $ms), array_keys($costs), $costs);
+        $first = array_values(changes($sites($was), [...$noise, ...$sites($is)]))[0];
+        check($first['status'] === 'unclear' && $first['exposed_ns']['delta'] === $delta * $ms && $first['least_change_ns'] === $least * $ms
+            && isset($first['sites']) && !isset($first['site']) && !isset($first['cases']), "unclear change of $least ms");
+    }
+    [$rc, $o] = dawdle(array_map(static fn(array $x): string => write($x[0], report(['tests' => 10], ['slowest' => []], ['a.php' => fileMetrics(1_000_000_000, 100, 10)], $x[1])),
+        [['b.json', $sites($was)], ['h.json', $sites($is)]]));
+    check($rc === 0 && str_contains($o, "unclear sleep (fixed)  0 ms, at least 8000.000 ms changed  a.php (2 sites -> 2, unclear which is which)\n"), 'changes that cancel out');
+    // One test in two sites is one case: the sum of both is not a number of cases.
+    $c = changes([at(10, 30 * $ms), at(20, 30 * $ms)], [at(11, 30 * $ms), at(21, 30 * $ms)]);
+    check(count($c) === 1 && reset($c)['status'] === 'probably_moved' && !isset(reset($c)['cases']), 'cases only when exact');
     $c = changes([at(1, 50 * $ms)], [at(1, 50 * $ms, 1, ['site' => 'moved.php:1'])]);
     check(count($c) === 2, 'another file is another place');
     // Moves come after the changes, whatever their time.
@@ -293,9 +311,9 @@ try {
     $polling = static fn(int $line): array => at($line, 90 * $ms, 1, ['pattern' => 'polling']);
     $sides = [$side('b.json', [at(1, 900 * $ms), $polling(10), $polling(20)]), $side('h.json', [at(4, 800 * $ms), $polling(12)])];
     [$rc, $o] = dawdle(['--out', "$dir/moves.json", ...$sides]);
-    check($rc === 0 && array_column(json_decode(file_get_contents("$dir/moves.json"), true)['findings'], 'status') === ['decreased', 'moved']
-        && str_contains($o, "moved sleep (fixed)  -100.000 ms (-11.1%), cases 1 -> 1  a.php:4 (was line 1)\n")
-        && str_contains($o, "decreased sleep (polling)  -90.000 ms (-50.0%), cases 2 -> 1  a.php (2 sites -> 1, lines moved)\n"), 'human moves');
+    check($rc === 0 && array_column(json_decode(file_get_contents("$dir/moves.json"), true)['findings'], 'status') === ['unclear', 'probably_moved']
+        && str_contains($o, "probably moved sleep (fixed)  -100.000 ms (-11.1%), cases 1 -> 1  a.php:4 (probably was line 1)\n")
+        && str_contains($o, "unclear sleep (polling)  -90.000 ms (-50.0%)  a.php (2 sites -> 1, unclear which is which)\n"), 'human moves');
     // Whole suites are compared, not top lists: many unchanged sites in a new order are no change.
     $many = array_map(static fn(int $line): array => at($line, (20 + $line) * $ms), range(1, 12));
     check(changes($many, array_reverse($many)) === [], 'no truncation artefact');
@@ -365,7 +383,7 @@ try {
     foreach ([
         'scope' => [false, null], 'excluded' => [42, [[]]], 'slowest' => ['bad', [[]]],
         'slowest:0:wall_ns' => [-1], 'slowest:0:case_index' => [0, 5],
-        'schema' => [null, 1, 'dawdle/1'], 'php' => [null, 8, ''], 'frameworks' => [null, 'laravel'],
+        'schema' => [null, 1, 'dawdle/1'], 'php' => [null, 8, ''], 'dawdle_version' => [1], 'frameworks' => [null, 'laravel'],
         'database_drivers' => [null, 'mysql', [1], ['My SQL'], [''], ['a' => 'mysql']], 'workers' => [0, '2', -1],
         'totals:excluded_by_reason' => [['fiber' => 1], ['fiber' => 0], [1], 'fiber'],
         'partial' => [true, null], 'incomplete_processes' => [1, -1, null],

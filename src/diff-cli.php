@@ -75,7 +75,7 @@ function diffDelta(array $change, bool $time): string
     return diffValue((int) $change['delta'], $time, true) . ($pct === null ? ' (n/a)' : sprintf(' (%+.1f%%)', $pct));
 }
 
-/** Where code went when its lines changed: both lines, or how many when they cannot be paired.
+/** Where code probably went when its lines changed: both lines, or how many when nothing tells which is which.
  * @param array{base: array<string, int>, head: array<string, int>} $sites
  */
 function movedSites(array $sites): string
@@ -84,9 +84,9 @@ function movedSites(array $sites): string
     $was = (string) array_key_first($base);
     $is = (string) array_key_first($head);
     if (count($base) === 1 && count($head) === 1) {
-        return "$is (was line " . substr($was, strlen(siteFile($was)) + 1) . ')';
+        return "$is (probably was line " . substr($was, strlen(siteFile($was)) + 1) . ')';
     }
-    return sprintf('%s (%s -> %d, lines moved)', siteFile($is), quantity(count($base), 'site'), count($head));
+    return sprintf('%s (%s -> %d, unclear which is which)', siteFile($is), quantity(count($base), 'site'), count($head));
 }
 
 /** @param array<string, mixed> $diff */
@@ -142,11 +142,14 @@ function humanDiff(array $diff): void
                 . (isset($f['scope']) ? " ({$f['scope']})" : '');
             $where = isset($f['sites']) ? movedSites($f['sites']) : $f['site'] ?? $f['file'] ?? $f['factory'] ?? $f['packages'][0] ?? '';
             $cases = isset($f['cases']) ? sprintf(', cases %d -> %d', $f['cases']['base'], $f['cases']['head']) : '';
-            printf("  %s %s  %s%s  %s\n", $f['status'], reportLabel($kind), diffDelta($f['exposed_ns'], true), $cases,
+            $least = $f['least_change_ns'] ?? 0;
+            $hidden = $least > abs($f['exposed_ns']['delta']) ? sprintf(', at least %s changed', diffValue($least, true)) : '';
+            printf("  %s %s  %s%s%s  %s\n", str_replace('_', ' ', $f['status']), reportLabel($kind), diffDelta($f['exposed_ns'], true), $hidden, $cases,
                 reportLabel($where));
         }
         if (count($diff['findings']) > 5) {
-            printf("  +%d more in JSON.\n", count($diff['findings']) - 5);
+            $moved = count(array_filter(array_slice($diff['findings'], 5), static fn(array $f): bool => $f['status'] === 'probably_moved'));
+            printf("  +%d more in JSON%s.\n", count($diff['findings']) - 5, $moved ? ", $moved of them probably moved" : '');
         }
     }
     echo "Verify timing changes with repeated runs of the same tests without the profiler.\n";

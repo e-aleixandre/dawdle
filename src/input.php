@@ -124,7 +124,7 @@ function readReport(string $path, string $side): stdClass
     }
     $error = "Invalid $side report: expected " . SCHEMA;
     if (($doc->schema ?? null) !== SCHEMA || !is_string($doc->php ?? null) || $doc->php === ''
-        || !is_string($doc->scope ?? null) || $doc->scope === ''
+        || !is_string($doc->dawdle_version ?? '') || !is_string($doc->scope ?? null) || $doc->scope === ''
         || !is_array($doc->slowest ?? null) || !is_array($doc->excluded ?? null)
         || !is_int($doc->runner_exit ?? null) || !counter($doc->runner_ns ?? null)
         || (!is_int($doc->min_ms ?? null) && !is_float($doc->min_ms ?? null))
@@ -190,10 +190,19 @@ function readReport(string $path, string $side): stdClass
     return $doc;
 }
 
+/** Versions measure and classify time in their own way.
+ * @param list<mixed> $versions
+ */
+function versionsDiffer(array $versions): bool
+{
+    return count(array_unique($versions)) > 1 || in_array('mixed', $versions, true);
+}
+
 /** @return array<string, int|float|string> */
 function runInfo(stdClass $doc): array
 {
-    return ['php' => $doc->php, 'runner_exit' => $doc->runner_exit, 'incomplete_processes' => $doc->incomplete_processes,
+    // Reports up to 0.9.0 do not say which version made them.
+    return ['dawdle_version' => $doc->dawdle_version ?? 'unknown', 'php' => $doc->php, 'runner_exit' => $doc->runner_exit, 'incomplete_processes' => $doc->incomplete_processes,
         'min_ms' => $doc->min_ms,
         'tests' => $doc->totals->tests, 'invalid_tests' => $doc->totals->invalid_tests,
         'clipped_tests' => $doc->totals->clipped_tests];

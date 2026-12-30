@@ -84,8 +84,8 @@ function shardFinding(stdClass $finding): array
             $result[$key] = $finding->$key;
         }
     }
-    // Framework password hashing has no site of its own: each example names its call site.
-    $sited = $finding->kind === 'password_hashing' && !isset($finding->site);
+    // Password hashing by a framework and collections that a library asks for have no site of their own: each example names it.
+    $sited = in_array($finding->kind, ['password_hashing', 'explicit_gc'], true) && !isset($finding->site);
     $example = static fn(stdClass $e): array => shardEntry($e) + ($sited && is_string($e->site ?? null) ? ['site' => $e->site] : []);
     return $result + ['examples' => array_map($example, $finding->examples)];
 }

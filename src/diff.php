@@ -46,6 +46,10 @@ function comparisonWarnings(stdClass $base, stdClass $head): array
             }
         }
     }
+    if (versionsDiffer([$a['dawdle_version'], $b['dawdle_version']])) {
+        $warnings[] = "Dawdle version differs: $a[dawdle_version] -> $b[dawdle_version]. The same time can be in another layer or finding: "
+            . 'measure both sides with one version.';
+    }
     if ($a['php'] !== $b['php']) {
         $warnings[] = "PHP version differs: $a[php] -> $b[php].";
     }
@@ -76,7 +80,8 @@ function findingIdentity(stdClass $finding): array
  * Editing a file moves its lines, so findings that differ only in the line of
  * their site are compared together. While one report has every line of the
  * other, each line is compared with itself. Otherwise nothing tells which line
- * became which: they are one change, with the sites of both reports.
+ * became which: they are one change, with the sites of both reports, that
+ * weighs the least that must have changed however they pair.
  * @param list<stdClass> $base
  * @param list<stdClass> $head
  * @return list<array<string, mixed>>
@@ -108,15 +113,44 @@ function findingChanges(array $base, array $head): array
         }
         $exposed = static fn(array $findings): int => array_sum(array_column($findings, 'exposed_ns'));
         $sites = ['base' => array_map($exposed, $before), 'head' => array_map($exposed, $after)];
+        $where = array_diff_key($identity, ['site' => true]);
         // One site on each side can be named; several only by their list.
-        $where = count($before) === 1 && count($after) === 1 ? ['site' => array_key_first($after)] : [];
-        $changes[] = findingChange(array_replace(array_diff_key($identity, ['site' => true]), $where, ['sites' => $sites]),
-            array_merge(...array_values($before)), array_merge(...array_values($after)));
+        $single = count($before) === 1 && count($after) === 1;
+        $pairs = leastChanges(array_values($sites['base']), array_values($sites['head']));
+        if (!array_filter($pairs, material(...))) {
+            $status = 'probably_moved';
+        } else {
+            $status = $single ? null : 'unclear';
+        }
+        $changes[] = findingChange($where + ($single ? ['site' => array_key_first($after)] : []) + ['sites' => $sites],
+            array_merge(...array_values($before)), array_merge(...array_values($after)), $status)
+            + ($status === 'unclear' ? ['least_change_ns' => array_sum(array_map(abs(...), array_column($pairs, 'delta')))] : []);
     }
     $changes = array_values(array_filter($changes));
-    usort($changes, static fn(array $a, array $b): int => [$a['status'] === 'moved', abs($b['exposed_ns']['delta'])]
-        <=> [$b['status'] === 'moved', abs($a['exposed_ns']['delta'])]);
+    $rank = static fn(array $c): array => [$c['status'] !== 'probably_moved', $c['least_change_ns'] ?? abs($c['exposed_ns']['delta'])];
+    usort($changes, static fn(array $a, array $b): int => $rank($b) <=> $rank($a));
     return $changes;
+}
+
+/**
+ * The smallest set of changes that turns one side's costs into the other's:
+ * the largest with the largest, and a site without a pair whole. It is a lower
+ * bound of what changed, not a guess of which site is which.
+ * @param list<int> $base
+ * @param list<int> $head
+ * @return list<array{base: int, head: int, delta: int, pct: float|int|null}>
+ */
+function leastChanges(array $base, array $head): array
+{
+    rsort($base);
+    rsort($head);
+    return array_map(static fn(?int $a, ?int $b): array => change($a ?? 0, $b ?? 0), $base, $head);
+}
+
+/** @param array{base: int, head: int, delta: int, pct: float|int|null} $time */
+function material(array $time): bool
+{
+    return abs($time['delta']) >= 10_000_000 && abs($time['delta']) * 5 >= $time['base'];
 }
 
 /** A site without its line; a data set's file::method has none. */
@@ -126,28 +160,29 @@ function siteFile(string $site): string
 }
 
 /**
- * A match needs a change of at least 10 ms and 20% of the base to count; a
- * smaller one is only told when its lines differ, as moved.
+ * A match needs a change of at least 10 ms and 20% of the base to count.
  * @param array<string, mixed> $where
  * @param list<stdClass> $base
  * @param list<stdClass> $head
+ * @param ?string $status Decided by the caller when lines do not match.
  * @return array<string, mixed>|null
  */
-function findingChange(array $where, array $base, array $head): ?array
+function findingChange(array $where, array $base, array $head, ?string $status = null): ?array
 {
     $sum = static fn(array $findings, string $key): int => array_sum(array_column($findings, $key));
     $time = change($sum($base, 'exposed_ns'), $sum($head, 'exposed_ns'));
-    $status = match (true) {
+    $status ??= match (true) {
         !$base => 'new',
         !$head => 'resolved',
-        abs($time['delta']) >= 10_000_000 && abs($time['delta']) * 5 >= $time['base'] => $time['delta'] > 0 ? 'increased' : 'decreased',
-        isset($where['sites']) => 'moved',
+        material($time) => $time['delta'] > 0 ? 'increased' : 'decreased',
         default => null,
     };
     if ($status === null) {
         return null;
     }
-    return $where + ['status' => $status, 'exposed_ns' => $time, 'cases' => change($sum($base, 'cases'), $sum($head, 'cases'))];
+    // One case can be in several findings, so their counts do not add up to a number of cases.
+    $cases = max(count($base), count($head)) === 1 ? ['cases' => change($sum($base, 'cases'), $sum($head, 'cases'))] : [];
+    return $where + ['status' => $status, 'exposed_ns' => $time] + $cases;
 }
 
 /**

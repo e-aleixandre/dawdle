@@ -36,7 +36,7 @@ include queueing, staggered starts or steps outside the runner commands.
 - `straggler` (input basename) and `straggler_unit` (1-based input position).
   Ties pick the first maximum. `units_summary`, in input order, marks **all**
   ties with `is_critical_path`. Each has `name`, `runner_ns`, `wall_ns`,
-  `php`, `min_ms`, `runner_exit`, `incomplete_processes`, `tests`,
+  `dawdle_version` (`unknown` for reports up to 0.9.0), `php`, `min_ms`, `runner_exit`, `incomplete_processes`, `tests`,
   `invalid_tests` and `clipped_tests`.
 - `lpt.buckets`, each with `files` and estimated `wall_ns`, and
   `lpt.estimated_max_ns`, the largest proposed load. By default the number

@@ -87,6 +87,11 @@ function mergeReports(array $paths, int $buckets): array
     if (count($versions) > 1) {
         $warnings[] = 'PHP versions differ across shards.';
     }
+    $dawdle = array_column($units, 'dawdle_version');
+    if (versionsDiffer($dawdle)) {
+        $warnings[] = 'Dawdle versions differ across shards (' . implode(', ', array_unique($dawdle)) . '): the same time can be in another layer or finding.';
+        $dawdle = ['mixed'];
+    }
     $thresholds = array_map(static fn(array $unit): float => $unit['min_ms'], $units);
     $min = max($thresholds);
     if (min($thresholds) < $min) {
@@ -95,7 +100,7 @@ function mergeReports(array $paths, int $buckets): array
     $summary = $aggregate->summary($min * 1e6);
     $pipeline = criticalPath($units);
     $pipeline['lpt'] = rebalance($summary['files'], $buckets);
-    return ['schema' => SCHEMA, 'php' => count($versions) === 1 ? $versions[0] : 'mixed',
+    return ['schema' => SCHEMA, 'dawdle_version' => $dawdle[0], 'php' => count($versions) === 1 ? $versions[0] : 'mixed',
         'scope' => 'Sum of shard case times; runner_ns is the longest runner, assuming simultaneous starts',
         'runner_ns' => $pipeline['critical_path_ns'], 'runner_exit' => $exit, 'min_ms' => $min,
         'partial' => $incomplete > 0, 'incomplete_processes' => $incomplete, 'warnings' => $warnings]
