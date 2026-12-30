@@ -126,6 +126,11 @@ try {
     foreach ([$r['totals'], $r['files']['Test.php'], $r['slowest'][0]] as $m) {
         check($m['cpu_ns'] === 7 && $m['child_cpu_ns'] === 3, 'CPU time');
     }
+    // A case whose CPU could not be read keeps everything else, and the sums do not pass for complete.
+    $ok($case . str_replace("\t0\t0\n" . 'G', "\nG", $case));
+    $r = analyze($f);
+    check($r['totals']['tests'] === 2 && $r['totals']['wall_ns'] === 40000000 && !isset($r['totals']['cpu_ns']) && !isset($r['files']['Test.php']['cpu_ns'])
+        && array_map(static fn(array $c): bool => isset($c['cpu_ns']), $r['slowest']) === [true, false], 'CPU not read in one case');
 
     $ok($case . $case);
     $r = analyze($f);

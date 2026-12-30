@@ -112,7 +112,7 @@ enum clip {
 };
 
 /* CPU time of this process, all its threads included, and of the children it
- * waited for, with theirs. */
+ * waited for, with theirs. A negative process time means that they could not be read. */
 struct cpu_time {
     ns process, children;
 };

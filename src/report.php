@@ -347,7 +347,7 @@ function metrics(array $case, array $groups, array $scans, array $context): arra
     $noPdo = !isset($groups['Prepare']) && !isset($groups['Execute']) && !isset($groups['Direct']);
     return [
         'db_without_pdo_tests' => (int) ($hasDriver && $noPdo),
-        'tests' => 1, 'wall_ns' => (int) $case['wall'], 'cpu_ns' => $context['cpu'], 'child_cpu_ns' => $context['childCpu'],
+        'tests' => 1, 'wall_ns' => (int) $case['wall'], ...$context['cpu'],
         'layers_ns' => $layers, 'setup_ns' => (int) $case['setup'], 'http_ns' => (int) $case['http'],
         'setup_sql_ops' => $context['setupOps'] ?? 0, 'setup_flushes' => $context['setupFlushes'] ?? 0,
         'scans' => count($scans), 'flushes' => $groups['Flush']['calls'] ?? 0, 'visits' => $visits,
@@ -390,6 +390,15 @@ function add(array &$target, array $m): void
             $target[$k] = ($target[$k] ?? 0) + $v;
         }
     }
+}
+
+/** A sum without the CPU of some of its cases would pass for the whole one: leave it out.
+ * @param array<string, mixed> $metrics
+ * @return array<string, mixed>
+ */
+function withoutCpu(array $metrics): array
+{
+    return array_diff_key($metrics, array_flip(CPU_METRICS));
 }
 
 /** Attach case-local evidence before aggregation. Keep class names only on bounded finding examples.
@@ -593,6 +602,7 @@ function readTrace($fp, ?bool &$complete = null, bool $allowEmpty = false, ?Fixt
     $datasets ??= new DatasetSeries();
     $done = false;
     $index = $invalid = 0;
+    $cpuCoverage = true;
     $layerOf = eventLayers();
     // Every case of a file names it again: resolve each path once.
     $paths = [];
@@ -642,11 +652,13 @@ function readTrace($fp, ?bool &$complete = null, bool $allowEmpty = false, ?Fixt
                     }
                     break;
                 case 'M':
-                    if ($context !== null && $n === 12 && !isset($context['memoryStart']) && in_array($row[6], ['0', '1'], true)) {
+                    if ($context !== null && ($n === 12 || $n === 10) && !isset($context['memoryStart']) && in_array($row[6], ['0', '1'], true)) {
                         [$memoryStart, $memoryEnd, $peakStart, $peakEnd, $collected, $maxSleep, $interleaved, $commands] = ints(array_slice($row, 0, 8));
                         $context += compact('memoryStart', 'memoryEnd', 'peakStart', 'peakEnd', 'collected', 'maxSleep', 'interleaved', 'commands');
                         $context['processSite'] = location($row[8], $row[9]);
-                        [$context['cpu'], $context['childCpu']] = ints(array_slice($row, 10));
+                        // The two CPU fields are missing when the system could not read them.
+                        $context['cpu'] = $n === 12 ? array_combine(CPU_METRICS, ints(array_slice($row, 10))) : [];
+                        $cpuCoverage = $cpuCoverage && $n === 12;
                         continue 2;
                     }
                     break;
@@ -800,7 +812,7 @@ function readTrace($fp, ?bool &$complete = null, bool $allowEmpty = false, ?Fixt
             $context['requestedGc'] = $requestedGc;
             $file = $paths[$case['file']] ??= relative($case['file']);
             $identity = ['file' => $file, 'method' => $case['method'], 'case_index' => $index];
-            $slowest[] = $identity + ['wall_ns' => $case['wall'], 'cpu_ns' => $m['cpu_ns'], 'child_cpu_ns' => $m['child_cpu_ns']];
+            $slowest[] = $identity + ['wall_ns' => $case['wall']] + array_intersect_key($m, array_flip(CPU_METRICS));
             if (count($slowest) >= 2 * MAX_LISTED) {
                 $slowest = ranked($slowest, 'wall_ns');
             }
@@ -828,6 +840,9 @@ function readTrace($fp, ?bool &$complete = null, bool $allowEmpty = false, ?Fixt
             return [];
         }
         throw new \RuntimeException('No test cases observed. Check filters and runner startup.');
+    }
+    if (!$cpuCoverage) {
+        $files = array_map(withoutCpu(...), $files);
     }
     // Sums and peaks regroup freely: fold the files once instead of every case twice.
     foreach ($files as $metrics) {

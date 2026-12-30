@@ -67,8 +67,8 @@ static struct cpu_time cpu_now(void)
 {
     struct timespec v;
     struct rusage children;
-    clock_gettime(CLOCK_PROCESS_CPUTIME_ID, &v);
-    getrusage(RUSAGE_CHILDREN, &children);
+    if (clock_gettime(CLOCK_PROCESS_CPUTIME_ID, &v) || getrusage(RUSAGE_CHILDREN, &children))
+        return (struct cpu_time){-1, -1};
     return (struct cpu_time){(ns)v.tv_sec * 1000000000 + v.tv_nsec,
                              timeval_ns(children.ru_utime) + timeval_ns(children.ru_stime)};
 }
@@ -243,8 +243,10 @@ static void end_case(ns t)
         return;
     }
     struct cpu_time cpu = cpu_now();
-    c->cpu.process = cpu.process - c->cpu.process;
-    c->cpu.children = cpu.children - c->cpu.children;
+    if (c->cpu.process >= 0 && cpu.process >= 0)
+        c->cpu = (struct cpu_time){cpu.process - c->cpu.process, cpu.children - c->cpu.children};
+    else
+        c->cpu.process = -1;
     record_case(t - c->start);
     c->running = 0;
     /* Leave the trace write out of both accounts. */
