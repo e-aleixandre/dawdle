@@ -136,7 +136,7 @@ function humanDiff(array $diff): void
                 echo $title;
                 $title = '';
                 $status = $file['status'] === 'matched' ? '' : ' [' . $file['status'] . ']';
-                $cpu = $metric === 'wall_ns' && isset($file['cpu_ns']) ? '  CPU ' . diffDelta(usedCpu($file), true) : '';
+                $cpu = $metric === 'wall_ns' && isset($file['cpu_ns']) ? '  CPU (PHP + children) ' . diffDelta(usedCpu($file), true) : '';
                 printf("  %-24s %s%s%s\n", diffDelta($file[$metric], $metric === 'wall_ns'), reportLabel((string) $path), $status, $cpu);
             }
         }

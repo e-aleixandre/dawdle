@@ -218,10 +218,10 @@ expect(section(summary([], [], ['slowest' => $slow]), 'SLOWEST TESTS') === "   4
 // CPU, when the report has it: beside each slow test and for the suite. SQLite computes inside PHP, other databases elsewhere.
 $cpu = static fn(int $children, array $drivers): string => summary([], ['cpu_ns' => 2_500_000_000, 'child_cpu_ns' => $children], ['database_drivers' => $drivers,
     'slowest' => [['cpu_ns' => 40_000_000, 'child_cpu_ns' => $children] + $slow[0], $slow[1]]]);
-expect(section($cpu(0, ['mysql', 'sqlite']), 'SLOWEST TESTS') === "   4.0 s  tests/SlowTest.php::test1 (CPU 40 ms)\n   3.0 s  tests/SlowTest.php::test2", 'CPU of a slow test');
-expect(str_contains($cpu(0, ['mysql', 'sqlite']), "\n  PHP used 2.5 s of CPU, 25.0% of test time; the database server's CPU is not\n  visible.\n"), 'CPU of the suite');
-expect(str_contains($cpu(1_200_000_000, ['sqlite']), "\n  PHP used 2.5 s of CPU, 25.0% of test time, and its child processes 1.2 s.\n")
-    && str_contains($cpu(1_200_000_000, []), 'test1 (CPU 40 ms, child processes 1.2 s)'), 'CPU of child processes');
+expect(section($cpu(0, ['mysql', 'sqlite']), 'SLOWEST TESTS') === "   4.0 s  tests/SlowTest.php::test1 (PHP CPU 40 ms)\n   3.0 s  tests/SlowTest.php::test2", 'CPU of a slow test');
+expect(str_contains($cpu(0, ['mysql', 'sqlite']), "\n  PHP used 2.5 s of CPU in 10.0 s of test time; the database server's CPU is not\n  visible.\n"), 'CPU of the suite');
+expect(str_contains($cpu(1_200_000_000, ['sqlite']), "\n  PHP used 2.5 s of CPU in 10.0 s of test time, and its child processes 1.2 s.\n")
+    && str_contains($cpu(1_200_000_000, []), 'test1 (PHP CPU 40 ms, child processes 1.2 s)'), 'CPU of child processes');
 
 // Prose stays within 80 columns; only paths may pass it, whole.
 $path = 'tests/' . str_repeat('Deep Folder/', 8) . "Caf\xe9\e[31mTest.php";

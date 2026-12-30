@@ -366,7 +366,7 @@ function testCpu(array $test): string
         return '';
     }
     $children = $test['child_cpu_ns'] ?? 0;
-    return ' (CPU ' . duration($test['cpu_ns']) . ($children ? ', child processes ' . duration($children) : '') . ')';
+    return ' (PHP CPU ' . duration($test['cpu_ns']) . ($children ? ', child processes ' . duration($children) : '') . ')';
 }
 
 /** @param array<string, mixed> $totals
@@ -376,7 +376,7 @@ function suiteCpu(array $totals, array $drivers): string
 {
     $children = $totals['child_cpu_ns'];
     // SQLite runs inside PHP; any other database computes where Dawdle cannot see it.
-    return sprintf('PHP used %s of CPU, %s of test time%s%s.', duration($totals['cpu_ns']), share($totals['cpu_ns'], $totals['wall_ns']),
+    return sprintf('PHP used %s of CPU in %s of test time%s%s.', duration($totals['cpu_ns']), duration($totals['wall_ns']),
         $children ? ', and its child processes ' . duration($children) : '',
         array_diff($drivers, ['sqlite']) ? '; the database server\'s CPU is not visible' : '');
 }

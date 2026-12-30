@@ -104,6 +104,20 @@ orm_family() {
     if [ "$1" = orm ]; then sh ../../cli.sh "$out"; fi
     sh ../../partial.sh "$out"
     integration orm
+
+    # The test waits longer while its child processes use far more CPU: the note must not call that waiting less or an improvement.
+    for side in '900 0 before' '1200 300 after'; do
+        set -- $side
+        WAIT_MS=$1 CHILD_MS=$2 vendor/bin/dawdle --out "$out/children-$3.json" vendor/bin/phpunit --no-configuration \
+            --bootstrap vendor/autoload.php ../../fixtures/ParallelChildrenTest.php >"$out/children.log"
+    done
+    vendor/bin/dawdle diff --format=json "$out/children-before.json" "$out/children-after.json" >"$out/children-diff.json"
+    php -n -r '
+        $d = json_decode(file_get_contents($argv[1]), true, flags: JSON_THROW_ON_ERROR);
+        $note = $d["cpu_note"] ?? "none";
+        exit(preg_match("~^Tests took [\\d.]+% more time and used [\\d.]+% more CPU \\(PHP \\+ children\\)\\.~", $note)
+            && !preg_match("~waited|regression|improvement|less~", $note) && $d["layers_ns"]["sleep"]["delta"] >= 250_000_000
+            && $d["totals"]["child_cpu_ns"]["delta"] > 800_000_000 && $d["regressions"] === ["wall_ns"] ? 0 : 1);' "$out/children-diff.json"
 }
 
 modern_family() {

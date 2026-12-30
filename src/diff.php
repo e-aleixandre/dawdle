@@ -11,7 +11,7 @@ const DIFF_THRESHOLDS = [
     'max_sql_pct' => 10, 'min_sql_delta' => 20,
 ];
 
-/** Runs of the same code on a shared machine differ by up to this much CPU: see docs/diff.md. */
+/** Smaller changes of time or CPU get no note: runs of the same code differ by nearly that much. */
 const CPU_NOTE_MIN_PCT = 15;
 const CPU_NOTE_MIN_NS = 100_000_000;
 
@@ -22,41 +22,23 @@ function change(int $base, int $head): array
     return ['base' => $base, 'head' => $head, 'delta' => $delta, 'pct' => $base ? 100 * $delta / $base : null];
 }
 
-/** Which way a time went, or 0 for a change that repeated runs of the same code also show.
- * @param array{base:int, head:int, delta:int, pct:?float} $time
- */
-function timeDirection(array $time): int
-{
-    return abs($time['delta']) >= CPU_NOTE_MIN_NS && 100 * abs($time['delta']) >= CPU_NOTE_MIN_PCT * $time['base'] ? $time['delta'] <=> 0 : 0;
-}
-
 /**
- * How to read a case time that does not follow the CPU used, or null when they agree. The difference between
- * them is time not spent computing. A loaded machine changes it, and so does a real wait: only a new run tells.
+ * What was measured when case time and CPU did not change alike, or null. It says nothing about the code or its waits:
+ * threads and child processes compute while the test waits, so the difference between the two is neither.
  * @param array{base:int, head:int, delta:int, pct:?float} $wall
  * @param array{base:int, head:int, delta:int, pct:?float} $cpu
  */
 function cpuNote(array $wall, array $cpu): ?string
 {
-    $work = timeDirection($cpu);
-    $waiting = $wall['delta'] - $cpu['delta'];
-    if ((!$work && !timeDirection($wall)) || 2 * abs($waiting) <= max(abs($wall['delta']), abs($cpu['delta']))) {
+    $large = static fn(array $time): bool => abs($time['delta']) >= CPU_NOTE_MIN_NS && 100 * abs($time['delta']) >= CPU_NOTE_MIN_PCT * $time['base'];
+    if ((!$large($wall) && !$large($cpu)) || 2 * abs($wall['delta'] - $cpu['delta']) <= max(abs($wall['delta']), abs($cpu['delta']))) {
         return null;
     }
-    $size = static fn(array $time, string $more, string $less, string $same): string => match (true) {
-        abs($time['pct'] ?? 100) < .05 => $same,
-        default => sprintf('%.1f%% %s', abs($time['pct'] ?? 100), $time['delta'] > 0 ? $more : $less),
-    };
-    return sprintf('Tests took %s and used %s CPU: %s, and they waited %s.', $size($wall, 'longer', 'less time', 'the same time'),
-        $size($cpu, 'more', 'less', 'the same'),
-        ['the code does less work', 'about the same work', 'the code does more work'][$work + 1], $waiting > 0 ? 'more' : 'less')
-        . ($waiting > 0 ? ' A busier machine does that, and so does a slower database, network or lock.' : ' A less busy machine does that too.')
-        . ' Repeat both runs on an equally idle machine ' . match (true) {
-            // The work moved the time in the same direction: only its size is in doubt.
-            ($waiting <=> 0) === $work => 'to know how much of the time is real.',
-            $waiting > 0 => 'before you call it a regression.',
-            default => 'before you call it an improvement.',
-        };
+    $size = static fn(array $time): string => $time['delta'] === 0 ? 'the same'
+        : ($time['pct'] === null ? sprintf('%.0f ms', abs($time['delta']) / 1e6) : sprintf('%.1f%%', abs($time['pct']))) . ($time['delta'] > 0 ? ' more' : ' less');
+    return 'Tests took ' . $size($wall) . ' time and used ' . $size($cpu) . ' CPU (PHP + children).'
+        . ' Besides the code, machine load, external waits and changes in parallelism can move time and CPU apart, so time alone does not prove that the code is slower or faster.'
+        . ' Look at the layers and counts, and repeat both runs with the same tests and machine load.';
 }
 
 /** @return list<string> */

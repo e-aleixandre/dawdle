@@ -367,36 +367,42 @@ try {
     check($c === 1 && $j['regressions'] === ['wall_ns', 'sql_ops'], 'all-excluded base accepted');
     check(metric($j, 'totals', 'sql_ops')['base'] === 0 && metric($j, 'totals', 'wall_ns')['base'] === 0, 'all-excluded base metrics are zero');
     check(count(array_filter($j['warnings'], static fn($w) => str_contains($w, 'invalid_tests'))) >= 1, 'all-excluded warns');
-    // CPU beside case time, and how to read them when they disagree. Thresholds still look at case time only.
-    $s = 1_000_000_000;
+    // The note says what was measured when case time and CPU change in different ways. [case time, PHP CPU, child CPU] in ms.
+    $ms = 1_000_000;
     foreach ([
-        'same' => [[100, 50], [103, 51], null], 'both slower' => [[100, 50], [120, 65], null], 'both faster' => [[100, 50], [60, 20], null],
-        'less CPU in a slower run' => [[1000, 600], [1030, 420], '~^Tests took 3\.0% longer and used 30\.0% less CPU: the code does less work, and they waited more\..* a regression\.$~'],
-        'busier machine' => [[100, 80], [140, 82], '~^Tests took 40\.0% longer and used 2\.5% more CPU: about the same work, and they waited more\.~'],
-        'mostly waiting' => [[100, 80], [200, 100], '~the code does more work, and they waited more\..* to know how much of the time is real\.$~'],
-        'less of both' => [[200, 100], [100, 80], '~the code does less work, and they waited less\..* to know how much of the time is real\.$~'],
-        'calmer machine' => [[140, 80], [100, 80], '~^Tests took 28\.6% less time and used the same CPU: .* waited less\..* an improvement\.$~'],
-        'more CPU, same time' => [[100, 50], [100, 70], '~took the same time and used 40\.0% more CPU: the code does more work, and they waited less\.~'],
-        'less CPU, all of it in the time' => [[300, 20], [290, 10], null],
-        'noise' => [[1175, 552], [1176, 515], null],
-        'from no CPU' => [[10, 0], [10, 5], '~used 100\.0% more CPU~'],
-    ] as $name => [$was, $is, $note]) {
-        [$j, $c] = jdiff(cpuReport($was[0] * $s, $was[1] * $s), cpuReport($is[0] * $s, $is[1] * $s), ['--fail-on-regression']);
-        check($note === null ? !isset($j['cpu_note']) : preg_match($note, $j['cpu_note'] ?? '') === 1, "CPU note: $name: " . ($j['cpu_note'] ?? 'none'));
-        check($j['regressions'] === ($is[0] > 1.15 * $was[0] ? ['wall_ns'] : []) && $c === (int) ($j['regressions'] !== []), "CPU decides no regression: $name");
-        check(metric($j, 'totals', 'cpu_ns')['delta'] === ($is[1] - $was[1]) * $s
-            && metric($j, 'files', 'tests/A.php', 'cpu_ns') === metric($j, 'totals', 'cpu_ns'), "CPU compared: $name");
+        'alike' => [[1000, 500, 0], [1030, 510, 0], null], 'both more' => [[1000, 500, 0], [1200, 650, 0], null], 'both less' => [[1000, 500, 0], [600, 200, 0], null],
+        'children explain the time' => [[1000, 100, 600], [1400, 100, 1000], null], 'too short' => [[100, 10, 0], [199, 10, 0], null],
+        'too small a change' => [[11750, 5520, 0], [11760, 5150, 0], null],
+        'less CPU, more time' => [[1000, 600, 0], [1030, 420, 0], ['3.0% more', '30.0% less']],
+        'less time, same CPU' => [[1400, 800, 0], [1000, 800, 0], ['28.6% less', 'the same']],
+        'same time, more CPU' => [[1000, 500, 0], [1000, 700, 0], ['the same', '40.0% more']],
+        'ten times the CPU' => [[1000, 10, 0], [1500, 100, 0], ['50.0% more', '900.0% more']],
+        'work moved out of a child' => [[1000, 800, 600], [1400, 800, 0], ['40.0% more', '42.9% less']],
+        'children compute while the test waits' => [[410, 19, 26], [589, 19, 657], ['43.7% more', '1402.2% more']],
+        'no CPU' => [[1000, 0, 0], [1500, 0, 0], ['50.0% more', 'the same']],
+        'CPU from zero' => [[1000, 0, 0], [1000, 500, 0], ['the same', '500 ms more']],
+        'time from zero' => [[0, 0, 0], [500, 0, 0], ['500 ms more', 'the same']],
+    ] as $name => [$was, $is, $sizes]) {
+        [$j, $c] = jdiff(cpuReport(...array_map(static fn(int $n): int => $n * $ms, $was)), cpuReport(...array_map(static fn(int $n): int => $n * $ms, $is)), ['--fail-on-regression']);
+        $note = $j['cpu_note'] ?? null;
+        check($sizes === null ? $note === null : str_starts_with((string) $note, "Tests took $sizes[0] time and used $sizes[1] CPU (PHP + children). Besides the code,"), "CPU note: $name: $note");
+        check(!preg_match('~work|waited|regression|improvement~', (string) $note), "the note only says what was measured: $name");
+        check($j['regressions'] === ($is[0] - $was[0] >= 100 && $is[0] > 1.15 * $was[0] ? ['wall_ns'] : []) && $c === (int) ($j['regressions'] !== []), "CPU decides no regression: $name");
+        foreach (['cpu_ns' => 1, 'child_cpu_ns' => 2] as $key => $i) {
+            check(metric($j, 'totals', $key)['delta'] === ($is[$i] - $was[$i]) * $ms && metric($j, 'files', 'tests/A.php', $key) === $j['totals'][$key], "CPU compared: $name");
+        }
     }
-    [$j] = jdiff(cpuReport(100 * $s, 10 * $s, 60 * $s), cpuReport(140 * $s, 10 * $s, 100 * $s));
-    check(!isset($j['cpu_note']) && metric($j, 'files', 'tests/A.php', 'child_cpu_ns')['delta'] === 40 * $s, 'child processes that compute more are not waiting');
-    [$j] = jdiff(cpuReport(100_000_000, 10_000_000), cpuReport(199_000_000, 10_000_000));
-    check(!isset($j['cpu_note']), 'too short to read');
-    [, $o] = dawdle([write('b.json', cpuReport(100 * $s, 80 * $s)), write('h.json', cpuReport(140 * $s, 60 * $s))]);
-    check(preg_match('~  PHP CPU +80000\.000 ms -> +60000\.000 ms  -20000\.000 ms \(-25\.0%\)\n.*^Tests took 40\.0% longer .*\nRegression thresholds exceeded: wall_ns \(they do not look at CPU\)\n~ms', $o) === 1
-        && str_contains($o, "tests/A.php  CPU -20000.000 ms (-25.0%)\n") && !str_contains($o, 'Child CPU'), "human CPU: $o");
+    // Half the tests ran: the note asks for the same ones, as the warning does.
+    $half = cpuReport(1000 * $ms, 400 * $ms);
+    $half['totals']['tests'] = $half['files']['tests/A.php']['tests'] = 2;
+    [$j] = jdiff(cpuReport(1000 * $ms, 800 * $ms), $half);
+    check(str_contains($j['warnings'][0], 'different valid case counts') && str_ends_with($j['cpu_note'], 'repeat both runs with the same tests and machine load.'), 'fewer tests');
+    [, $o] = dawdle([write('b.json', cpuReport(1000 * $ms, 800 * $ms)), write('h.json', cpuReport(1400 * $ms, 600 * $ms))]);
+    check(preg_match('~  PHP CPU +800\.000 ms -> +600\.000 ms  -200\.000 ms \(-25\.0%\)\n.*^Tests took 40\.0% more time .*\nRegression thresholds exceeded: wall_ns \(they do not look at CPU\)\n~ms', $o) === 1
+        && str_contains($o, "tests/A.php  CPU (PHP + children) -200.000 ms (-25.0%)\n") && !str_contains($o, 'Child CPU'), "human CPU: $o");
     // A report without CPU says nothing about it: absent is not zero.
-    foreach ([[report(), cpuReport($s, $s), ['CPU time is only in the head report, so it is not compared.']],
-        [cpuReport($s, $s), report(), ['CPU time is only in the base report, so it is not compared.']], [report(), report(), []]] as [$was, $is, $warnings]) {
+    foreach ([[report(), cpuReport($ms, $ms), ['CPU time is only in the head report, so it is not compared.']],
+        [cpuReport($ms, $ms), report(), ['CPU time is only in the base report, so it is not compared.']], [report(), report(), []]] as [$was, $is, $warnings]) {
         [$j] = jdiff($was, $is);
         check($j['warnings'] === $warnings && !isset($j['totals']['cpu_ns']) && !isset($j['files']['tests/A.php']['cpu_ns']) && !isset($j['cpu_note']),
             'CPU not measured');
