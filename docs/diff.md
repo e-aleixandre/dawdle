@@ -25,7 +25,7 @@ vendor/bin/dawdle diff --format=json --fail-on-regression \
     --max-wall-pct 20 --min-wall-delta-ms 250 base.json head.json
 ```
 
-The default summary shows totals, the five largest exclusive layer changes,
+The default summary shows totals, case time and CPU included, the five largest exclusive layer changes,
 up to three increases and three decreases by file for each of case time and SQL
 count, and up to five finding changes. Rank is by absolute change, not percent.
 `--format=json` prints only JSON. `--out PATH` additionally saves the same JSON
@@ -50,6 +50,33 @@ not suppress deltas or change the exit code: check the original runner status
 and reject unsuitable comparisons separately in CI. Confirm time savings with
 repeated runs of the same suite **without profiling**.
 
+## Slower, or on a busier machine?
+
+Case time also grows when other programs keep the machine busy. With [CPU time](report.md#cpu-time) in both reports,
+the comparison shows both, and says how to read them when they disagree. Here a change halved the sorting
+that a small suite does, and the second run had to share its processor with two other programs:
+
+```text
+Dawdle diff | base -> head | 80 -> 80 cases
+  Cases         12741.820 ms ->  17520.156 ms  +4778.336 ms (+37.5%)
+  PHP CPU        6243.081 ms ->   3115.266 ms  -3127.815 ms (-50.1%)
+...
+Tests took 37.5% longer and used 50.1% less CPU: the code does less work, and they waited more. A busier machine does that, and so does a slower database, network or lock. Repeat both runs on an equally idle machine before you call it a regression.
+Regression thresholds exceeded: wall_ns (they do not look at CPU)
+```
+
+The difference between the two changes is time not spent computing. The note appears when it is more than half of the
+larger change and at least one of them is 15% or more, and 100 ms. A CPU change below 15% reads as about the same
+work, because runs of the same code differ by nearly that much on a busy server. The note adds up PHP and its child
+processes, and so does the `CPU` beside each file.
+
+**It cannot tell a busier machine from a real wait**, such as a slower query, a lock or a new sleep: PHP does not
+compute in any of them, and the CPU of a database server is not visible. Look at the layers and the counts, and
+repeat both runs on an equally idle machine. The opposite is also possible: tests that take the same time while the
+code uses more CPU, on a machine that was calmer.
+
+When only one report has CPU time, a warning says so and it is not compared.
+
 ## CI thresholds
 
 A regression is a **positive increase** in either total below that is both
@@ -64,7 +91,9 @@ Options accept finite non-negative numbers. When the base is zero, only the
 absolute minimum applies. For example, 100 → 160 ms is below the default
 minimum despite a 60% increase. 500 → 600 ms meets both conditions.
 Runner startup, individual files, layers and findings are diagnostic only.
-These thresholds filter small changes; they are not a statistical test.
+These thresholds filter small changes; they are not a statistical test. They do not look at
+CPU time either: on a busier machine `wall_ns` can go over its limit when the code did not change.
+Read `cpu_note` before you call it a regression.
 
 - **0:** valid comparison, unless the opt-in gate below fired.
 - **1:** `--fail-on-regression` and at least one threshold pair triggered.
@@ -90,12 +119,13 @@ zero for the calculation.
 - `warnings`: list of strings. `thresholds`: effective `max_wall_pct`,
   `min_wall_delta_ms`, `max_sql_pct`, `min_sql_delta`. `regressions`: list of
   triggered metric names, populated even without `--fail-on-regression`.
-- `totals`: metrics for `wall_ns`, `runner_ns` (whole command, or longest shard for a [merged report](merge.md)), `sql_ops`,
+- `cpu_note`: string, only when [case time and CPU disagree](#slower-or-on-a-busier-machine).
+- `totals`: metrics for `wall_ns`, `cpu_ns` and `child_cpu_ns` (when both reports measured CPU), `runner_ns` (whole command, or longest shard for a [merged report](merge.md)), `sql_ops`,
   `factory_sql_ops`, `sleeps`, `gc_calls` and `kernel_inits`, plus
   `outside_ns` (`outside.wall_ns`) when both reports have an `outside` block.
 - `layers_ns`: object keyed by exclusive layer name, including unchanged layers.
 - `files`: object keyed by exact report path. Each value has `status` (`added`,
-  `removed` or `matched`), plus `wall_ns` and `sql_ops` metrics. Neither paths
+  `removed` or `matched`), plus `wall_ns` and `sql_ops` metrics, and `cpu_ns` and `child_cpu_ns` when `totals` has them. Neither paths
   nor finding sites are opened by the comparison.
 - `findings`: list of changes by descending absolute exposure delta, with `probably_moved` ones last and `unclear` ones placed by `least_change_ns`. Each has
   the finding's `kind` and location fields (`layer`, `pattern`, `scope`, `site`,

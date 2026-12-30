@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 
+- Reports measure CPU time beside elapsed time: `cpu_ns` for the PHP process with its threads, and `child_cpu_ns` for the child processes it waited for, in `totals`, each file and each `slowest` case. The terminal shows it for the suite and its slowest tests. The CPU of a database server is not visible, and there is none by layer or finding: [what it includes](docs/report.md#cpu-time).
+- `dawdle diff` compares CPU time, and when case time and CPU disagree it says how to read them (`cpu_note`): a change that saves CPU can take longer on a busier machine. `regressions`, the thresholds and the exit status are unchanged: they look at case time and SQL only.
+- `dawdle merge` adds up CPU time. If a shard did not measure it, the merged report leaves it out with a warning; `diff` warns when only one report has it. Reports without CPU time are still valid.
 - `dawdle diff` no longer reports code that only moved to another line as `resolved` plus `new`. Findings that differ only in the line of their `site` are compared together; when their lines cannot be paired, they are one change with the new `sites` field, which has the exposure of every site on both sides. The new status `unclear` means that something changed but not which site, and `probably_moved` that only the lines seem to differ. `cases` is now left out where the number would not be exact. It works with reports from earlier versions.
 - Waiting for an HTTP response is transport time, no longer a child process: `curl_multi_select`, and `stream_select` on responses of PHP's `http` and `https` wrappers, are the new `HttpWait` event in the `outbound_http` layer. `outbound_http` findings now include the `stream_select` part (`stream_wait_ns` in the examples), and those waits no longer make a `process` hotspot. Any other `stream_select` is still in `process`. A stream's wait is located where it happened, not at another client's request.
 - New `explicit_gc` finding in `dawdle/2`: garbage collections that code asked for with `gc_collect_cycles()`, by the library that calls it or the application's line, with how many calls and their time. `totals` count all of them (`explicit_gc_calls`, `explicit_gc_ns`), also from callers too small or too many to list. `gc_thrashing` now counts only the collections that PHP starts on its own, in its time, calls, yield and threshold: no collection is in both findings, and it can be lower than in 0.9.0 or missing. When code asks for most of the `gc` layer from places too small to list, the layer's advice says so. For Symfony, whose test kernel collects on purpose after each shutdown, the advice says which version does it less often.
@@ -9,7 +12,7 @@
 - `repeated_reads` no longer calls the SELECTs identical or assumes that they load an association: statements match by their text, their values may differ, and reusing the first result is only advised if nothing changes it between reads.
 - A `process` hotspot whose tests start no child process says that the wait can be for a socket or another stream.
 - Reports say which version made them (`dawdle_version`), and `diff` and `merge` warn when versions differ or one report does not say: this version puts some time in another layer.
-- The private trace framing moves to version 4: rebuild any manually supplied `DAWDLE_SO`.
+- The private trace framing moves to version 5: rebuild any manually supplied `DAWDLE_SO`.
 
 ## [0.9.0] - 2026-12-22
 

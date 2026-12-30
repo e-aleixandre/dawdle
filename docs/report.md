@@ -24,7 +24,7 @@ To aggregate CI shards into another `dawdle/2` report, use [`dawdle merge`](merg
   "incomplete_processes": 0,
   "frameworks": ["laravel"],
   "database_drivers": ["mysql"],
-  "totals": { "tests": 120, "invalid_tests": 0, "wall_ns": 30000000000, "...": "other metrics" },
+  "totals": { "tests": 120, "invalid_tests": 0, "wall_ns": 30000000000, "cpu_ns": 11000000000, "child_cpu_ns": 0, "...": "other metrics" },
   "outside": { "wall_ns": 1200000000, "...": "work outside the cases" },
   "excluded": [],
   "findings": [
@@ -37,7 +37,7 @@ To aggregate CI shards into another `dawdle/2` report, use [`dawdle merge`](merg
         "max_cost": 12, "site": "database/factories/UserFactory.php:31" }]
     }
   ],
-  "slowest": [{ "file": "tests/FooTest.php", "method": "testFoo", "case_index": 1, "wall_ns": 900000000 }],
+  "slowest": [{ "file": "tests/FooTest.php", "method": "testFoo", "case_index": 1, "wall_ns": 900000000, "cpu_ns": 60000000, "child_cpu_ns": 0 }],
   "files": { "tests/FooTest.php": { "...": "metrics of that file" } }
 }
 ```
@@ -60,11 +60,12 @@ The run's outcome, `totals`, `outside` (when present), `excluded` and `findings`
   10+) and individual JUnit `<testcase>` nodes rather than summing nested suites.
 - `excluded` contains the first ten as `case_index`, `file`, `method` and `reason` (`fiber`, `stack`, `depth`, `aborted` or `process_isolation`). `totals.excluded_by_reason` (since 0.6.0, only when some case was excluded) counts all of them by reason, so it adds up to `totals.invalid_tests` even past the ten listed; the terminal shows these counts. Cases that start, suspend and resume PHP Fibers are timed like any other; `fiber` excludes only a case with more than 16 fibers at once that run nested or wait suspended inside observed calls, one suspended inside a factory build or a Doctrine flush scan, or one whose `TestCase::run` itself runs inside a fiber. Excluded cases contribute no timing or findings. With no valid cases, totals contain only the basic counts, wall time and empty layers; Dawdle still writes the report but exits with the runner's failure status, or 2 if the runner succeeded. A case that calls `exit()` or ends in a fatal error is excluded as `aborted`, and the process stopped early, so the report is also `partial`.
 - `partial` is `true` when `incomplete_processes` test processes stopped before finishing, for example after a CI timeout (`SIGTERM`), the OOM killer (`SIGKILL`), Ctrl-C, or an `exit()` or fatal error inside a test. The report keeps every case those processes completed; the case running at the stop is missing or excluded as `aborted`. Dawdle writes the report and exits with the runner's status, or 2 if the runner still succeeded (a coordinator can hide a dead worker). With `pcntl` in the PHP running Dawdle (Dawdle loads a shared `pcntl` module itself), a `SIGTERM` or `SIGINT` sent only to the controller is forwarded to the runner, and a signal sent to the whole process group (CI cancellation, Ctrl-C) no longer stops Dawdle before it writes the report. Without any completed case there is no report. A malformed trace is an error, not a partial report.
-- `slowest` lists up to ten valid cases by `wall_ns` descending. Indices are 1-based in trace order **including exclusions**, so repeated invocations remain distinguishable without exporting dataset values.
+- `slowest` lists up to ten valid cases by `wall_ns` descending, with their [CPU time](#cpu-time). Indices are 1-based in trace order **including exclusions**, so repeated invocations remain distinguishable without exporting dataset values.
 - `scope`: by default, `TestCase::run` in one serial runner. For `php artisan test`, this is the PHPUnit or Pest child, not Artisan. `runner_ns` and `runner_exit` still describe the entire Artisan command.
 - `files`: keyed by path relative to the working directory (using `../` for external paths), sorted by `wall_ns` descending.
 - `totals` and each `files` entry share these valid-case metrics. Sums, except the
   `*peak*` and `max_*` values, which are maxima:
+  - `cpu_ns`, `child_cpu_ns`: see [CPU time](#cpu-time)
   - `tests`, `wall_ns`, `setup_ns`, `http_ns`, `clipped_tests`, `pest_tests`, `db_without_pdo_tests` (database-layer activity without observed PDO or `mysqli` statements)
   - `clipped_limits`, only when some case clipped: the cases that overflowed each bounded table, by name (`sql_templates`, `managed_scans`, `factory_classes`, `lifecycle_hooks`, `gc_callers`; see [Semantics and limits](#semantics-and-limits))
   - `layers_ns`: exclusive ns per layer (`managed`, `orm`, `pdo`, `kernel`,
@@ -110,6 +111,19 @@ The run's outcome, `totals`, `outside` (when present), `excluded` and `findings`
     `calls`, `top_level`, `nested`, `max_depth`, `inclusive_ns` (all roots),
     `cascade_ns` (roots with at least one nested build) and `cascade_scan_ns`
     (Doctrine flush scans inside those roots).
+
+### CPU time
+
+`wall_ns` is elapsed time: it grows when the test computes, when it waits and when other programs keep the processor busy. `cpu_ns` is only the time a processor spent running PHP, so it tells computing from waiting, and changes much less with the load of the machine. Both are in `totals`, in each file and in each `slowest` case.
+
+- **`cpu_ns`:** the PHP process inside the test cases, user and system time, **with all its threads** (some image and compression libraries start them). With threads it can be more than `wall_ns`.
+- **`child_cpu_ns`:** the child processes that ended and that PHP waited for during the case, with the children they waited for in turn. It is never part of `cpu_ns`. A child counts whole in the case where PHP collects it (`proc_close()`, `exec()`, `pcntl_wait()`, Symfony's `Process` when it sees the end), so one started in a test and stopped in `tearDownAfterClass` counts in none. Nor does one that PHP never collects or that detaches.
+- **Not included:** the CPU of a database, Redis or browser server, which is never visible from PHP: a heavy query looks like waiting. SQLite is the exception, because it runs inside PHP. Work [outside the tests](#outside-cases) and excluded cases have no CPU time.
+- **Dawdle's own work** inside a case counts in `cpu_ns`, as it does in `wall_ns`: compare profiled runs only with profiled runs. Writing the trace and the report is in neither. See [what Dawdle costs](https://github.com/e-aleixandre/dawdle/blob/main/bench/README.md).
+- **Not by layer or finding.** Reading CPU time takes a system call, about ten times a clock read (250 ns against 26 ns on Linux x86-64). Once at each end of a case that is below a microsecond per test. Once per observed call it added 7% to 10% of CPU to two small suites of short calls, and would count its own cost in the fastest ones, such as row fetches.
+- **It is not exact.** The same code used between 4.95 and 5.66 s in twelve runs on a busy shared server: processors that share caches and power slow each other down. Do not read differences of a few percent.
+
+Reports up to 0.9.0 do not have these fields. Absent means not measured, never zero.
 
 ### Parallel runners
 
@@ -740,8 +754,8 @@ In this order:
    - `Seen in` is the first example, the one with most time, unless `Open` already names it.
    - A layer that no finding explains (it has `top_files`) says `Cause    No specific cause found.` and how much of the time its heaviest file holds. Its advice is under `Check` instead of `Try`.
 4. **`THEN`:** the next five findings with a known cause, in the JSON's order and without their advice. If `START HERE` has no known cause, it says that these follow. The first `repeated_reads` with ten or more repeats after those is added too, with the reason: a slower database makes it cost more. `overlaps other findings` explains why a larger share can come after a smaller one.
-5. **`SLOWEST TESTS`:** the three slowest. The rows of a parametrized test look the same here; `case_index` tells them apart in the JSON.
-6. **`WHERE TEST TIME WENT`:** the five layers with most time, which count time once; the layer hotspots without a known cause, other than the one in `START HERE`; and the database drivers.
+5. **`SLOWEST TESTS`:** the three slowest, with the [CPU](#cpu-time) each used: much less than its time means that it mostly waits. The rows of a parametrized test look the same here; `case_index` tells them apart in the JSON.
+6. **`WHERE TEST TIME WENT`:** the five layers with most time, which count time once; the layer hotspots without a known cause, other than the one in `START HERE`; the suite's [CPU time](#cpu-time), saying when a database server's is missing from it; and the database drivers.
 7. How many findings are only in the JSON report, and the time of the largest of them. Layers named under `WHERE TEST TIME WENT` are not counted.
 
 Without findings, `Nothing above N ms stands out.` takes the place of `START HERE` and `THEN`. If every test was left out, the summary ends after the warnings.
