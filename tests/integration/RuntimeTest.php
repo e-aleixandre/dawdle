@@ -4,8 +4,11 @@ declare(strict_types=1);
 
 namespace Dawdle\Tests;
 
+use Acme\Sleeper\Sleeper;
 use PDO;
 use PHPUnit\Framework\TestCase;
+
+require_once __DIR__ . '/../fixtures/vendor/acme/sleeper/src/Sleeper.php';
 
 final class RuntimeTest extends TestCase
 {
@@ -72,9 +75,28 @@ final class RuntimeTest extends TestCase
     public function testLowYield(): void
     {
         for ($i = 0; $i < 10; ++$i) {
-            gc_collect_cycles();
+            gc_collect_cycles(); // site: collect
         }
         self::assertTrue(true);
+    }
+
+    public function testLibraryCollects(): void
+    {
+        for ($i = 0; $i < 12; ++$i) {
+            Sleeper::collect(); // site: library collects
+        }
+        self::assertSame(0, Sleeper::collect()); // site: library collects last
+    }
+
+    /** Enough cycles for PHP to collect on its own, inside a function call too. */
+    public function testAutomaticCollections(): void
+    {
+        $before = gc_status()['runs'];
+        array_map(static function (int $i): void {
+            $cycle = new \stdClass();
+            $cycle->self = $cycle;
+        }, range(1, 200_000));
+        self::assertGreaterThan($before, gc_status()['runs']);
     }
 
     public function testCollectedCycles(): void

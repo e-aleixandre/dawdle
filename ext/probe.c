@@ -249,7 +249,7 @@ static inline void tick(ns t)
     ns d = t - c->prior;
     c->time.exclusive[owner(c, top->group)] += d;
     c->prior = t;
-    if (is_pdo(top->group))
+    if (is_pdo(top->group) || top->group == GC)
         top->self += d;
     if (c->time.active[Setup])
         c->in_setup += d;
@@ -517,13 +517,26 @@ void probe_hook(zend_execute_data *e, enum hook_call call)
     evidence_hook(e, call);
 }
 
+/* The frame of gc_collect_cycles() when PHP code called it; NULL when the
+ * engine collects on its own, whatever function is running then. */
+static zend_execute_data *requested_gc(void)
+{
+    zend_execute_data *e = EG(current_execute_data);
+    return e && e->func && e->func->type == ZEND_INTERNAL_FUNCTION && !e->func->common.scope &&
+                   e->func->common.function_name &&
+                   zend_string_equals_literal(e->func->common.function_name, "gc_collect_cycles")
+               ? e
+               : NULL;
+}
+
 static int collect(void)
 {
-    probe_enter(GC, NULL);
+    zend_execute_data *e = requested_gc();
+    probe_enter(GC, e);
     int n = previous_gc();
     if (probe_timing() && n > 0)
         probe_evidence.memory.collected += (unsigned)n;
-    probe_leave(NULL, NULL);
+    probe_leave(e, NULL);
     return n;
 }
 

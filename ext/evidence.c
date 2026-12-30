@@ -18,20 +18,21 @@ struct factory_class probe_factories[MAX_FACTORIES];
 /* Cleared on a boundary's first call in each case, not when the case begins. */
 static struct slowest boundary_sites[BOUNDARIES];
 
-/* Sleeps and outermost lazy loads add up by application caller, so a case
- * names the line that took its time, not its first call. Callers past the
- * table's end are not attributed. */
+/* Sleeps, outermost lazy loads and requested garbage collections add up by
+ * application caller, so a case names the line that took its time, not its
+ * first call. Callers past the table's end are not attributed. */
 #define MAX_TIMED_SITES 32
 struct timed_sites {
     unsigned count;
     struct {
         const zend_string *file; /* Compared by address only; at worst two callers merge. NULL: vendor code only. */
         uint32_t line;
+        unsigned calls;
         ns time;
         struct site site;
     } rows[MAX_TIMED_SITES];
 };
-static struct timed_sites sleep_sites, lazy_sites;
+static struct timed_sites sleep_sites, lazy_sites, gc_sites;
 
 #define ACTIVE(g) probe_case.time.active[g]
 
@@ -104,7 +105,7 @@ void evidence_reset(void)
     probe_sql.calls = probe_sql.distinct = probe_sql.repeats = probe_sql.peak = 0;
     probe_scans.count = 0;
     probe_scans.epoch++;
-    sleep_sites.count = lazy_sites.count = 0;
+    sleep_sites.count = lazy_sites.count = gc_sites.count = 0;
     memset(&probe_evidence, 0, sizeof probe_evidence);
     probe_evidence.memory.start = zend_memory_usage(0);
     probe_evidence.memory.peak_start = zend_memory_peak_usage(0);
@@ -302,13 +303,15 @@ static int timed_site(struct timed_sites *t, zend_execute_data *e)
     const zend_string *file = p ? p->func->op_array.filename : NULL;
     uint32_t line = p ? p->opline->lineno : 0;
     for (unsigned i = 0; i < t->count; i++)
-        if (t->rows[i].file == file && t->rows[i].line == line)
+        if (t->rows[i].file == file && t->rows[i].line == line &&
+            /* Who asks for a collection can be a library: keep each one apart. */
+            (t != &gc_sites || !strcmp(t->rows[i].site.packages, packages)))
             return (int)i;
     if (t->count == MAX_TIMED_SITES)
         return -1;
     t->rows[t->count].file = file;
     t->rows[t->count].line = line;
-    t->rows[t->count].time = 0;
+    t->rows[t->count].time = t->rows[t->count].calls = 0;
     struct site *site = &t->rows[t->count].site;
     memcpy(site->packages, packages, strlen(packages) + 1);
     site_line(site, p);
@@ -341,6 +344,15 @@ const struct site *evidence_sleep_site(void)
 const struct site *evidence_lazy_site(void)
 {
     return costliest(&lazy_sites);
+}
+
+const struct site *evidence_gc_caller(unsigned row, unsigned *calls, ns *time)
+{
+    if (row >= gc_sites.count)
+        return NULL;
+    *calls = gc_sites.rows[row].calls;
+    *time = gc_sites.rows[row].time;
+    return &gc_sites.rows[row].site;
 }
 
 /* Read declared storage only, without invoking property hooks or user code.
@@ -867,8 +879,6 @@ void evidence_boundary(int g, zend_execute_data *e)
     if (g == Redis)
         ev->redis_sweeps += redis_sweep(e);
     if (g == OutboundHttp) {
-        if (zend_string_equals_literal(e->func->common.function_name, "curl_multi_exec"))
-            ev->http.multi = 1;
         /* The next attempt confirms that the preceding back-off was a retry. */
         ev->http.retry_sleep += ev->http.pending_sleep;
         ev->http.retry_sleeps += ev->http.pending_sleeps;
@@ -992,6 +1002,10 @@ int evidence_enter(int g, zend_execute_data *e, struct case_frame *f)
             f->site = timed_site(&sleep_sites, e);
             sleep_begin();
             break;
+        case GC:
+            if (e)
+                f->site = timed_site(&gc_sites, e);
+            break;
     }
     return g;
 }
@@ -1091,12 +1105,16 @@ void evidence_leave(const struct case_frame *f, zend_execute_data *e, ns elapsed
     /* A reset's own commands are not the application's processes. */
     if ((g == Spawn || g == Wait || g == Poll) && !resetting())
         slowest_site(e, &ev->process.site, elapsed, 0);
-    /* Multi-cURL waits between exec calls. Keep the existing Poll layer intact. */
-    if (g == Poll && ev->http.multi && !ACTIVE(OutboundHttp) &&
-        zend_string_equals_literal(e->func->common.function_name, "curl_multi_select"))
-        ev->http.multi_wait += elapsed;
-    if (f->site >= 0)
-        (g == Sleep ? &sleep_sites : &lazy_sites)->rows[f->site].time += elapsed;
+    /* Waiting for a response happens between transport calls: a wait inside one is already its time. */
+    if (g == HttpWait && !ACTIVE(OutboundHttp))
+        *(zend_string_equals_literal(e->func->common.function_name, "curl_multi_select") ? &ev->http.multi_wait
+                                                                                       : &ev->http.stream_wait) += elapsed;
+    if (f->site >= 0) {
+        struct timed_sites *t = g == Sleep ? &sleep_sites : g == GC ? &gc_sites : &lazy_sites;
+        ++t->rows[f->site].calls;
+        /* Destructors that a collection runs keep their own layers. */
+        t->rows[f->site].time += g == GC ? f->self : elapsed;
+    }
     if ((g == Factory || g == Foundry) && f->factory >= 0)
         factory_end(f->factory, elapsed);
     /* Do not pool unrelated HTTP calls or charge them to the winning request. */

@@ -332,10 +332,23 @@ $checks = [
     },
 
     'RuntimeTest' => static function (string $raw, string $name): void {
-        $r = validate($name, $raw, 8);
+        $r = validate($name, $raw, 10);
         $t = $r['totals'];
         ensure($t['gc_collected'] >= 200 && $t['gc_calls'] >= 6, 'GC collection counts');
-        ensure(array_keys(examples(found($r, 'gc_thrashing'))) === ['testLowYield'], 'GC yield control');
+        // Who asks for a collection: a line of the application, or a library whatever line calls it. PHP's own are nobody's.
+        $asked = examples(found($r, 'explicit_gc'));
+        ksort($asked);
+        ensure(array_map(static fn(array $x): int => $x['calls'], $asked) === ['testCollectedCycles' => 1, 'testLibraryCollects' => 13, 'testLowYield' => 10]
+            && $t['gc_calls'] > 24, 'requested collections only');
+        ensure($asked['testLowYield']['finding']['site'] === markedSite($name, 'collect') && !isset($asked['testLowYield']['finding']['packages']),
+            'the line that asks');
+        $library = $asked['testLibraryCollects'];
+        ensure($library['finding']['packages'] === ['acme/sleeper'] && !isset($library['finding']['site'])
+            && in_array($library['site'], [markedSite($name, 'library collects'), markedSite($name, 'library collects last')], true), 'the library that asks');
+        ensure(array_sum(array_column(found($r, 'explicit_gc'), 'exposed_ns')) < $t['layers_ns']['gc'], 'requested time is part of the layer');
+        $thrashing = examples(found($r, 'gc_thrashing'));
+        ensure(isset($thrashing['testLowYield']) && $thrashing['testLowYield']['explicit_gc_ns'] === $thrashing['testLowYield']['exposed_ns']
+            && !($thrashing['testAutomaticCollections']['explicit_gc_ns'] ?? 0), 'GC yield control');
         // The next case releases the block one case retained: the file keeps nothing.
         ensure(!found($r, 'memory_retention') && $t['mem_retained_bytes'] < (4 << 20) && $t['peak_mem_bytes'] > (5 << 20),
             'a later release cancels retention');
@@ -371,13 +384,13 @@ $checks = [
     },
 
     'TransportTest' => static function (string $raw, string $name): void {
-        $r = validate($name, $raw, 13);
+        $r = validate($name, $raw, 15);
         checkBoundary($r, 'outbound_http', 'OutboundHttp', [
             'testCurl' => 1, 'testGuzzle' => 1, 'testGuzzleStream' => 1, 'testLaravel' => 1,
-            'testSymfonyMulti' => null, 'testSymfonyNative' => 1,
+            'testSymfonyMulti' => null, 'testSymfonyNative' => 1, 'testSymfonyNativeSlowBody' => 1,
             'testLibraryRetries' => 3, 'testDeliberatePauseBetweenRequests' => 2, 'testRetriesWhileChildRuns' => 3,
         ], $name);
-        exact($r['totals'], ['HttpClient' => 13], $name);
+        exact($r['totals'], ['HttpClient' => 14, 'Poll' => 1], $name);
         $retried = ['testLibraryRetries' => 'http_retry', 'testRetriesWhileChildRuns' => 'polling'];
         $http = examples(found($r, 'outbound_http'));
         foreach ($http as $method => $x) {
@@ -385,6 +398,18 @@ $checks = [
             ensure($x['retry_sleeps'] === $retries && $x['retry_sleep_ns'] >= $retries * 20_000_000, "$method: retry back-off");
             ensure($x['exposed_ns'] >= ($method === 'testDeliberatePauseBetweenRequests' ? 0 : 10_000_000), "$method: missed transport wait");
         }
+        // Waiting for a response is transport, whichever function waits, and counts once; waiting for a child is not.
+        ensure($http['testSymfonyMulti']['multi_wait_ns'] > 0 && $http['testSymfonyMulti']['stream_wait_ns'] === 0
+            && $http['testSymfonyNativeSlowBody']['stream_wait_ns'] >= 10_000_000 && $http['testSymfonyNativeSlowBody']['multi_wait_ns'] === 0,
+            'HTTP waits by function');
+        $transport = found($r, 'outbound_http');
+        $events = $r['totals']['events'];
+        ensure(array_sum(array_column($transport, 'exposed_ns')) - array_sum(array_column($transport, 'retry_sleep_ns'))
+            === $events['OutboundHttp']['inclusive_ns'] + $events['HttpWait']['inclusive_ns']
+            && $r['totals']['layers_ns']['outbound_http'] >= $events['HttpWait']['inclusive_ns'],
+            'HTTP waits count once');
+        $child = array_filter(found($r, 'hotspot', 'process'), static fn(array $f): bool => ($f['site'] ?? '') === markedSite($name, 'child output'));
+        ensure(count($child) === 1 && reset($child)['exposed_ns'] >= 10_000_000, 'a child is still waited for in the process layer');
         // Both retrying cases call one helper: one finding, located in the client that retries.
         $retry = $http['testLibraryRetries']['finding'];
         ensure($retry === $http['testRetriesWhileChildRuns']['finding'] && $retry['cases'] === 2 && siteOf($retry, 'Retries')

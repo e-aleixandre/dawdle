@@ -36,7 +36,7 @@ Put Dawdle options before the PHP runner. `--help`, `-h` and `--version` are res
 | `--format human` | Preserve runner output and print a summary (default). |
 | `--format json` | One `dawdle/2` document on stdout; runner output goes to stderr. |
 | `--out PATH` | Save JSON in a **new** local file under your umask (`umask 077` for a private report). Existing files are never overwritten. |
-| `--min-ms N` | Minimum suite-wide exposure per finding, default 10 ms. Zero includes any positive exposure. Does not change collection or totals. A `repeated_reads` finding with 10+ identical SELECTs is always reported. |
+| `--min-ms N` | Minimum suite-wide exposure per finding, default 10 ms. Zero includes any positive exposure. Does not change collection or totals. A `repeated_reads` finding with 10+ repeats of one SELECT is always reported. |
 | `--build` | Compile or check the cached module without starting the suite. |
 
 ## GitHub Actions

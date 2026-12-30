@@ -69,6 +69,37 @@ expect(isset(findings($low, 5)['gc_thrashing']) && !report($low, 5.01)['findings
 expect(!isset(findings(sample($gc, runtimeRow(0, 300)))['gc_thrashing']), 'efficient collections');
 expect(isset(findings(sample(['GC' => [10, 100]], runtimeRow(0, 5000)))['gc_thrashing']), 'frequent GC');
 
+// Collections that code asks for: by the library that calls gc_collect_cycles(), or the application's own line.
+$asked = static fn(array $rows, int $calls = 12, int $ns = 6_000_000): string => sample(['GC' => [$calls, $ns]], runtimeRow(0) . implode('', array_map(
+    static fn(array $row): string => "Q\t" . implode("\t", $row) . "\n", $rows)));
+$library = 'symfony/framework-bundle phpunit/phpunit';
+$case = $asked([[4, 1_000_000, 'tests/A.php:3', 'symfony/framework-bundle'], [5, 3_000_000, 'tests/A.php:9', $library], [1, 500_000, 'tests/A.php:20', '']]);
+$gc = findings($case . $case);
+$byCaller = array_column($gc['explicit_gc'], null, 'calls');
+$symfony = $byCaller[18] ?? [];
+expect(count($byCaller) === 2 && $symfony['packages'] === ['symfony/framework-bundle'] && !isset($symfony['site']) && $symfony['cases'] === 2
+    && $symfony['exposed_ns'] === 8_000_000 && $symfony['examples'][0]['calls'] === 9 && $symfony['examples'][0]['site'] === 'tests/A.php:9',
+    'one finding per library, whatever line reaches it');
+expect($byCaller[2]['site'] === 'tests/A.php:20' && !isset($byCaller[2]['packages']) && !str_contains($byCaller[2]['advice'], 'Symfony'),
+    'the application asks at its own line');
+expect(str_contains($symfony['advice'], '18 calls, 0.4 ms on average') && str_contains($symfony['advice'], 'on purpose'), 'how often and how much');
+// Frequent collections still count them all, but rank and advise by the ones PHP started.
+$mostly = $gc['gc_thrashing'][0];
+expect($mostly['exposed_ns'] === 12_000_000 && $mostly['explicit_gc_ns'] === 9_000_000 && Dawdle\ownTime($mostly) === 3_000_000
+    && str_contains($mostly['advice'], 'explicit_gc') && !str_contains($mostly['advice'], 'object graphs'), 'requested collections are no thrashing');
+expect(str_contains(findings($asked([[1, 1_000_000, 'tests/A.php:3', '']]))['gc_thrashing'][0]['advice'], 'object graphs')
+    && !isset(findings($asked([]))['explicit_gc']), 'automatic collections keep their advice');
+expect(!array_filter(report($asked([[12, 6_000_000, '', $library]]))['findings'], static fn(array $f): bool => ($f['layer'] ?? '') === 'gc'),
+    'the caller explains the gc layer');
+foreach ([[13, 1, '', ''], [1, 6_000_001, '', '']] as $row) {
+    try {
+        report($asked([$row]));
+        expect(false, 'more requested than collected');
+    } catch (RuntimeException $e) {
+        expect($e->getMessage() === 'Unbalanced garbage collection', $e->getMessage());
+    }
+}
+
 // Memory: net retention per file once its cases are in, weighed by the cycle collector's time in them.
 $collecting = static fn(int $growth, string $file = 'Test.php'): string => sample(['GC' => [1, 1_000_000]], runtimeRow($growth), file: $file);
 $large = $collecting(4 << 20);
@@ -108,6 +139,14 @@ expect($fixed['pattern'] === 'fixed' && $poll['pattern'] === 'polling', 'repeate
 expect(str_contains($poll['advice'], 'Wait on the condition itself'), 'safe polling advice');
 $wait = findings(sample(['Wait' => [1, 1]]))['hotspot'][0];
 expect($wait['layer'] === 'process' && !isset($wait['site']) && !isset($wait['packages']), 'no synthetic site');
+expect(str_contains($wait['advice'], 'without starting a child process')
+    && str_contains(findings(sample(['Spawn' => [1, 1], 'Wait' => [1, 1]]))['hotspot'][0]['advice'], 'starts or waits for a child process'),
+    'a wait in a case that starts no child may be for something else');
+// Waiting for a response is transport time, once, and never a child process.
+$http = findings(sample(['HttpWait' => [2, 3_000_000], 'Sleep' => [1, 1_000_000]], RUNTIME_ROW
+    . "G\tOutboundHttp\t3\t0\t1000000\tTest.php:4\t\t0\t2000000\t1000000\t0\t0\n"));
+expect(!isset($http['hotspot']) && $http['outbound_http'][0]['exposed_ns'] === 4_000_000
+    && $http['outbound_http'][0]['examples'][0]['stream_wait_ns'] === 1_000_000, 'HTTP waits are transport');
 
 $autoload = sample(['Autoload' => [50, 5_000_000]], runtimeRow(5 << 20));
 expect(!findings(sample() . $autoload), 'cold autoload control');
@@ -181,7 +220,7 @@ function retryCase(string $extra = '', int $extraNs = 0, int $retryNs = 4_000_00
     $case = 10_000_000 - 1_000_000 - 4_000_000 - $extraNs;
     $retries = $retryNs ? 2 : 0;
     return "T\t10000000\t0\t0\t0\t0\t0\t0\tTest.php\tSample\ttestRun\t\t\nX\t0\t0\t0\t0\t0\t\t\t0\t0\t\t\t0\t0\n" . RUNTIME_ROW
-        . "G\tOutboundHttp\t3\t1000000\t1000000\tTest.php:4\t$packages\t0\t0\t$retries\t$retryNs\nG\tSleep\t2\t4000000\t4000000\n"
+        . "G\tOutboundHttp\t3\t1000000\t1000000\tTest.php:4\t$packages\t0\t0\t0\t$retries\t$retryNs\nG\tSleep\t2\t4000000\t4000000\n"
         . $extra . "G\tCase\t1\t$case\t10000000\n.\n";
 }
 
@@ -333,7 +372,9 @@ $eloquent = $reads('EloquentModel');
 $doctrine = $reads('Read');
 expect($eloquent['scope'] === 'body' && $eloquent['framework'] === 'laravel' && str_contains($eloquent['advice'], 'with()')
     && !str_contains($eloquent['advice'], 'JOIN FETCH'), 'Eloquent reads recipe');
-expect($doctrine['framework'] === 'doctrine' && str_contains($doctrine['advice'], 'JOIN FETCH'), 'Doctrine reads recipe');
+expect($doctrine['framework'] === 'doctrine' && str_contains($doctrine['advice'], 'If it loads an association'), 'Doctrine reads recipe');
+expect(!str_contains($doctrine['advice'], 'identical') && str_contains($doctrine['advice'], 'maybe with different values'),
+    'statements match by text, never by the values they bind');
 // Group loops by file: a batch producing many rows with one build is not a loop.
 $loop = static fn(string $event, int $top, string $file = 'Test.php', int $ns = 2_000_000): string
     => sample([$event => [$top, $ns]], RUNTIME_ROW . "F\t$top\t0\t1\t$ns\t0\t0\n", file: $file);
@@ -507,7 +548,7 @@ expect($waiting['totals']['layers_ns']['setup'] === 6_000_000 && !in_array('setu
 echo "OK: finding order\n";
 
 // Recipes check what the run already shows before suggesting a change.
-$fixtureTrace = static fn(int $cases): string => "W\t3\n" . str_repeat($fixture(7_000_000, 'Isolated'), $cases) . "END\n";
+$fixtureTrace = static fn(int $cases): string => "W\t4\n" . str_repeat($fixture(7_000_000, 'Isolated'), $cases) . "END\n";
 $isolatedSpool = sys_get_temp_dir() . '/dawdle-isolated-' . getmypid();
 mkdir($isolatedSpool, 0700);
 try {
@@ -841,8 +882,8 @@ $workerSpool = sys_get_temp_dir() . '/dawdle-workers-' . getmypid();
 mkdir($workerSpool, 0700);
 try {
     $one = sample(['Sleep' => [1, 5_000_000]], site: 'tests/Wait.php:3');
-    file_put_contents("$workerSpool/1-0.trace", "W\t3\n" . $one . "END\n");
-    file_put_contents("$workerSpool/2-0.trace", "W\t3\n" . $one . "END\n");
+    file_put_contents("$workerSpool/1-0.trace", "W\t4\n" . $one . "END\n");
+    file_put_contents("$workerSpool/2-0.trace", "W\t4\n" . $one . "END\n");
     $merged = Dawdle\readSpool($workerSpool, 0.0, serial: false);
     $s = found($merged, 'sleep')[0];
     expect($merged['totals']['tests'] === 2 && $s['cases'] === 2 && $s['files'] === 1 && $s['exposed_ns'] === 10_000_000,
@@ -903,7 +944,7 @@ expect(str_contains($sql, 'Rows that only read') && !str_contains($sql, 'Validat
 // Outbound HTTP, a child process or a driver Dawdle does not see are body work too.
 expect(str_contains($advice(['AppRefresh' => [1, 7_000_000]]), 'The rows run no SQL or request'), 'a quiet body');
 $outboundRow = "T\t10000000\t0\t0\t0\t0\t0\t0\tTest.php\tSample\ttestRules\t\t\nX\t0\t0\t0\t0\t0\t\t\t0\t0\t\t\t0\t0\n" . RUNTIME_ROW
-    . "G\tAppRefresh\t1\t7000000\t7000000\nG\tOutboundHttp\t1\t1000000\t1000000\tTest.php:4\t\t0\t0\t0\t0\nG\tCase\t1\t2000000\t10000000\n.\n";
+    . "G\tAppRefresh\t1\t7000000\t7000000\nG\tOutboundHttp\t1\t1000000\t1000000\tTest.php:4\t\t0\t0\t0\t0\t0\nG\tCase\t1\t2000000\t10000000\n.\n";
 $outbound = found(report(str_repeat($outboundRow, 10)), 'dataset_churn')[0];
 expect($outbound['body_other_cases'] === 10 && !str_contains($outbound['advice'], 'The rows run no SQL or request'), 'a body with outbound HTTP is not quiet');
 // Time inside a request to the application is no outbound HTTP: requests count on their own.
@@ -926,7 +967,7 @@ $dataSpool = sys_get_temp_dir() . '/dawdle-dataset-' . getmypid();
 mkdir($dataSpool, 0700);
 try {
     foreach ([1, 2] as $worker) {
-        file_put_contents("$dataSpool/$worker-0.trace", "W\t3\n" . $rows(6) . "END\n");
+        file_put_contents("$dataSpool/$worker-0.trace", "W\t4\n" . $rows(6) . "END\n");
     }
     $split = Dawdle\readSpool($dataSpool, 0.0, serial: false);
     $joined = found($split, 'dataset_churn')[0];
@@ -990,31 +1031,31 @@ $processSpool = sys_get_temp_dir() . '/dawdle-processes-' . getmypid();
 mkdir($processSpool, 0700);
 try {
     foreach ([1, 2, 3] as $worker) {
-        file_put_contents("$processSpool/$worker-0.trace", "W\t3\n" . sample(['Autoload' => [500, 8_000_000]]) . "END\n");
+        file_put_contents("$processSpool/$worker-0.trace", "W\t4\n" . sample(['Autoload' => [500, 8_000_000]]) . "END\n");
     }
     $isolated = found(Dawdle\readSpool($processSpool, 0.0, serial: false), 'hotspot');
     expect($isolated[0]['layer'] === 'autoload' && str_contains($isolated[0]['advice'], 'only one or two cases on average'), 'one process per case');
     // Each worker builds its cold container once: that is no invalidation.
     array_map('unlink', glob("$processSpool/*") ?: []);
     foreach ([1, 2] as $worker) {
-        file_put_contents("$processSpool/$worker-0.trace", "W\t3\n" . sample(['InitContainer' => [5, 5_000_000],
+        file_put_contents("$processSpool/$worker-0.trace", "W\t4\n" . sample(['InitContainer' => [5, 5_000_000],
             'BuildContainer' => [1, 2_000_000]]) . sample(['InitContainer' => [5, 5_000_000]]) . "END\n");
     }
     $cold = found(Dawdle\readSpool($processSpool, 0.0, serial: false), 'kernel_reboot_churn')[0];
     expect($cold['container_builds'] === 2 && str_contains($cold['advice'], 'disableReboot()'), 'cold builds across workers');
     // Eight workers, one of them running the only case: its six builds are no cold cache in eight processes.
     array_map('unlink', glob("$processSpool/*") ?: []);
-    file_put_contents("$processSpool/1-0.trace", "W\t3\n" . sample(['InitContainer' => [5, 5_000_000], 'BuildContainer' => [6, 2_000_000]]) . "END\n");
+    file_put_contents("$processSpool/1-0.trace", "W\t4\n" . sample(['InitContainer' => [5, 5_000_000], 'BuildContainer' => [6, 2_000_000]]) . "END\n");
     foreach (range(2, 8) as $worker) {
-        file_put_contents("$processSpool/$worker-0.trace", "W\t3\n" . sample() . "END\n");
+        file_put_contents("$processSpool/$worker-0.trace", "W\t4\n" . sample() . "END\n");
     }
     $lone = found(Dawdle\readSpool($processSpool, 0.0, serial: false), 'kernel_reboot_churn')[0];
     expect($lone['cases'] === 1 && str_contains($lone['advice'], 'built the kernel container 6 times') && !str_contains($lone['advice'], 'disableReboot'),
         'builds are compared with the processes that ran the cases');
     array_map('unlink', glob("$processSpool/*") ?: []);
-    file_put_contents("$processSpool/1-0.trace", "W\t3\n" . str_repeat(sample(['InitContainer' => [5, 5_000_000],
+    file_put_contents("$processSpool/1-0.trace", "W\t4\n" . str_repeat(sample(['InitContainer' => [5, 5_000_000],
         'BuildContainer' => [1, 2_000_000]]), 4) . "END\n");
-    file_put_contents("$processSpool/2-0.trace", "W\t3\n" . sample() . "END\n");
+    file_put_contents("$processSpool/2-0.trace", "W\t4\n" . sample() . "END\n");
     expect(!str_contains(found(Dawdle\readSpool($processSpool, 0.0, serial: false), 'kernel_reboot_churn')[0]['advice'], 'disableReboot'),
         'one worker rebuilding its container');
 } finally {

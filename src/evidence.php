@@ -7,7 +7,7 @@ namespace Dawdle;
 /**
  * Library back-off between transport attempts is a retry, unless the case also
  * runs or polls a child process: a concurrency test waiting for readiness.
- * Multi-cURL select waits are part of the transfer, not a child.
+ * Waiting for an HTTP response is part of the transfer, not a child.
  * @param array<string, mixed> $m
  * @param array<string, array{calls:int, exclusive:int, inclusive:int}> $groups
  * @param array<string, mixed> $context
@@ -15,13 +15,38 @@ namespace Dawdle;
  */
 function sleepPattern(array $m, array $groups, array $context, ?array $http): string
 {
-    $children = $m['spawns'] || isset($groups['Wait'])
-        || ($groups['Poll']['exclusive'] ?? 0) > ($http['multi_wait_ns'] ?? 0);
+    $children = $m['spawns'] || isset($groups['Wait']) || isset($groups['Poll']);
     if (!$children && $http && $http['retry_sleep_ns'] && 2 * $http['retry_sleep_ns'] >= $m['layers_ns']['sleep']) {
         return 'http_retry';
     }
-    $polling = $m['sleeps'] >= 3 || $context['interleaved'] || isset($groups['Wait']) || isset($groups['Poll']) || $m['spawns'];
+    $polling = $m['sleeps'] >= 3 || $context['interleaved'] || $children || isset($groups['HttpWait']);
     return $polling ? 'polling' : 'fixed';
+}
+
+/**
+ * The garbage collections of a case that code asked for, by who called
+ * gc_collect_cycles(): a library, or a line of the application.
+ * @param array<string, mixed> $m
+ * @param list<array<string, mixed>> $rows One per application caller.
+ * @return array<string, array<string, mixed>>
+ */
+function requestedCollections(array $m, array $rows): array
+{
+    if (array_sum(array_column($rows, 'exposed_ns')) > $m['layers_ns']['gc'] || array_sum(array_column($rows, 'calls')) > $m['gc_calls']) {
+        throw new \RuntimeException('Unbalanced garbage collection');
+    }
+    $callers = [];
+    // The costliest call of a library gives the example its site.
+    foreach (ranked($rows, 'exposed_ns', count($rows)) as $row) {
+        $caller = $row['packages'][0] ?? $row['site'] ?? '';
+        if (isset($callers[$caller])) {
+            $callers[$caller]['calls'] += $row['calls'];
+            $callers[$caller]['exposed_ns'] += $row['exposed_ns'];
+        } else {
+            $callers[$caller] = $row;
+        }
+    }
+    return $callers;
 }
 
 /** Split a lead into where it happened and what was measured.
@@ -77,12 +102,18 @@ function caseFindings(Findings $findings, array $identity, array $m, array $grou
         [$where, $costs] = located($lead);
         $emit('password_hashing', ['scope' => $scope] + $where, $hasher, ['exposed_ns' => $ns] + $costs);
     }
+    $requested = requestedCollections($m, $context['requestedGc'] ?? []);
+    foreach ($requested as $caller) {
+        [$where, $evidence] = located($caller);
+        $emit('explicit_gc', $where, $app, $evidence);
+    }
     if ($m['gc_calls']) {
         $calls = $m['gc_calls'];
         $collected = $m['gc_collected'];
         if ($calls >= 10 || ($calls >= 3 && $collected < 100 * $calls)) {
             $emit('gc_thrashing', [], 'generic', ['exposed_ns' => $layers['gc'], 'gc_calls' => $calls, 'gc_collected' => $collected,
-                'collected_per_call' => round($collected / $calls, 2), 'peak_mem_bytes' => $m['peak_mem_bytes']]);
+                'collected_per_call' => round($collected / $calls, 2), 'peak_mem_bytes' => $m['peak_mem_bytes'],
+                'explicit_gc_ns' => array_sum(array_column($requested, 'exposed_ns'))]);
         }
     }
     $orm = stack('orm', $events);

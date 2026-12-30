@@ -10,7 +10,7 @@ require_once __DIR__ . '/advice.php';
 const LOCATION = ['layer', 'pattern', 'scope', 'site', 'packages', 'file', 'factory', 'collectors'];
 
 /** Example evidence summed or maximized into the finding itself. */
-const FINDING_SUMS = ['calls', 'retry_sleep_ns', 'nested_sleep_ns', 'nested_scan_ns', 'nested_hash_ns', 'nested_reset_ns', 'stalled_ops', 'processes',
+const FINDING_SUMS = ['calls', 'retry_sleep_ns', 'nested_sleep_ns', 'nested_scan_ns', 'nested_hash_ns', 'nested_reset_ns', 'explicit_gc_ns', 'stalled_ops', 'processes',
     'ddl_ops', 'truncate_ops', 'phase_ns', 'unused_db_cases', 'wall_ns', 'body_sql_ops', 'body_requests', 'body_other_cases',
     'database_reset_ns', 'container_builds', 'container_build_ns', 'polling_cases'];
 const FINDING_PEAKS = ['peak_select_count', 'max_sql_op_ns', 'max_sleep_ns', 'spawns_in_case', 'max_cost', 'max_time_cost', 'max_builds'];
@@ -22,12 +22,16 @@ const FRAMEWORK_HASHERS = ['laravel/framework', 'illuminate/hashing', 'symfony/p
  * The part of a location that identifies a finding, and the rest, which its
  * examples keep. Password hashing through a framework's hasher is one setting
  * for the whole suite, so its call sites only tell the examples apart; a direct
- * password_hash() call is fixed at its own site.
+ * password_hash() call is fixed at its own site. Likewise, a library that asks
+ * for garbage collection decides it for every line that reaches it.
  * @param array<string, mixed> $where
  * @return array{array<string, mixed>, array<string, mixed>}
  */
 function findingLocation(string $kind, array $where): array
 {
+    if ($kind === 'explicit_gc' && isset($where['packages'])) {
+        return [['packages' => array_slice($where['packages'], 0, 1)], array_intersect_key($where, ['site' => true])];
+    }
     if ($kind !== 'password_hashing' || !array_intersect(FRAMEWORK_HASHERS, $where['packages'] ?? [])) {
         return [$where, []];
     }
@@ -281,14 +285,15 @@ function explained(array $found, array $layers, array $files = []): array
 
 /**
  * A located finding's time without the sleep, Doctrine flush scans, password
- * hashing and manual schema resets inside it, which the sleep, managed-set,
- * hashing and destructive_db_reset findings or layers report.
+ * hashing, manual schema resets and requested garbage collections inside it,
+ * which the sleep, managed-set, hashing, destructive_db_reset and explicit_gc
+ * findings or layers report.
  * @param array<string, mixed> $f
  */
 function ownTime(array $f): int
 {
     return $f['exposed_ns'] - ($f['nested_sleep_ns'] ?? 0) - ($f['nested_scan_ns'] ?? 0) - ($f['nested_hash_ns'] ?? 0)
-        - ($f['nested_reset_ns'] ?? 0);
+        - ($f['nested_reset_ns'] ?? 0) - ($f['explicit_gc_ns'] ?? 0);
 }
 
 /**

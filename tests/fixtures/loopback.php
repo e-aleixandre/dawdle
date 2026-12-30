@@ -10,7 +10,11 @@ if ($argv[1] === 'http') {
     while (($line = fgets($socket)) !== false && $line !== "\r\n") {
     }
     usleep(15000);
-    fwrite($socket, "HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: 2\r\n\r\nok");
+    fwrite($socket, "HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: 2\r\n\r\n");
+    if (isset($argv[2])) {
+        usleep(30000);
+    }
+    fwrite($socket, 'ok');
     exit;
 }
 

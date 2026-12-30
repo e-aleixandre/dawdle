@@ -128,6 +128,36 @@ static void isolation_parent(zend_execute_data *e)
     probe_park_case();
 }
 
+/* stream_select() waits on child pipes, sockets or HTTP responses. Only
+ * streams that PHP's http and https wrappers opened are known to be HTTP. */
+static int only_http_streams(zend_execute_data *e)
+{
+    int found = 0;
+    for (uint32_t i = 1; i <= 3 && i <= ZEND_CALL_NUM_ARGS(e); i++) {
+        zval *streams = ZEND_CALL_ARG(e, i), *z;
+        ZVAL_DEREF(streams);
+        if (Z_TYPE_P(streams) != IS_ARRAY)
+            continue;
+        ZEND_HASH_FOREACH_VAL(Z_ARRVAL_P(streams), z)
+        {
+            ZVAL_DEREF(z);
+            const php_stream *s = Z_TYPE_P(z) == IS_RESOURCE
+                                      ? zend_fetch_resource2(Z_RES_P(z), NULL, php_file_le_stream(), php_file_le_pstream())
+                                      : NULL;
+            if (!s || !s->wrapper || strcmp(s->wrapper->wops->label, "http"))
+                return 0;
+            found = 1;
+        }
+        ZEND_HASH_FOREACH_END();
+    }
+    return found;
+}
+
+static void stream_select(zend_execute_data *e)
+{
+    probe_enter(only_http_streams(e) ? HttpWait : Poll, e);
+}
+
 /* Synchronous commands launch a child but retain their historical Wait timing. */
 static void command(zend_execute_data *e)
 {
@@ -298,7 +328,7 @@ enum {
 /* Begin/end pairs beyond a plain group frame, numbered after the groups. */
 enum special {
     RUN = GROUP_COUNT, ISOLATION_PARENT, COMMAND, HASHING, ENTITY, PROXY_LOAD, QUERY_EVENT, COLLECTOR,
-    SCAN, BOOTSTRAP, CONFIG_FILES, ROUTE_FILES, CONNECT, PREPARE_STATEMENT, NEW_STATEMENT, STMT_CONSTRUCT
+    SCAN, STREAM_SELECT, BOOTSTRAP, CONFIG_FILES, ROUTE_FILES, CONNECT, PREPARE_STATEMENT, NEW_STATEMENT, STMT_CONSTRUCT
 };
 static const zend_observer_fcall_handlers specials[] = {
     [RUN - GROUP_COUNT] = {probe_run, probe_leave},
@@ -310,6 +340,7 @@ static const zend_observer_fcall_handlers specials[] = {
     [QUERY_EVENT - GROUP_COUNT] = {query_event, conditional_end},
     [COLLECTOR - GROUP_COUNT] = {collector_begin, conditional_end},
     [SCAN - GROUP_COUNT] = {scan_begin, conditional_end},
+    [STREAM_SELECT - GROUP_COUNT] = {stream_select, probe_leave},
     [BOOTSTRAP - GROUP_COUNT] = {bootstrap_begin, probe_leave},
     [CONFIG_FILES - GROUP_COUNT] = {config_begin, conditional_end},
     [ROUTE_FILES - GROUP_COUNT] = {routes_begin, conditional_end},
@@ -332,9 +363,9 @@ static const struct rule functions[] = {
     {NULL, "usleep", 0, Sleep},
     {NULL, "time_nanosleep", 0, Sleep},
     {NULL, "time_sleep_until", 0, Sleep},
-    {NULL, "stream_select", 0, Poll},
+    {NULL, "stream_select", INTERNAL_FUNCTION, STREAM_SELECT},
     {NULL, "proc_get_status", 0, Poll},
-    {NULL, "curl_multi_select", 0, Poll},
+    {NULL, "curl_multi_select", INTERNAL_FUNCTION, HttpWait},
     {NULL, "proc_open", 0, Spawn},
     {NULL, "exec", 0, COMMAND},
     {NULL, "shell_exec", 0, COMMAND},

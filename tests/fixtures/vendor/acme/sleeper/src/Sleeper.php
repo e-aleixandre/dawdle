@@ -11,6 +11,11 @@ final class Sleeper
         dawdle_tool_nap();
     }
 
+    public static function collect(): int
+    {
+        return gc_collect_cycles();
+    }
+
     /** Sleep below more vendor frames than Dawdle walks to find the caller. */
     public static function deep(int $frames): void
     {

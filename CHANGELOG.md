@@ -2,6 +2,14 @@
 
 ## [Unreleased]
 
+- `dawdle diff` no longer reports code that only moved to another line as `resolved` plus `new`. Findings that differ only in the line of their `site` are compared together; when their lines cannot be paired, they are one change with the new `sites` field, which has the exposure of every site on both sides. The new status `moved` means other lines and no material change in time. It works with reports from earlier versions.
+- Waiting for an HTTP response is transport time, no longer a child process: `curl_multi_select`, and `stream_select` on responses of PHP's `http` and `https` wrappers, are the new `HttpWait` event in the `outbound_http` layer. `outbound_http` findings now include the `stream_select` part (`stream_wait_ns` in the examples), and those waits no longer make a `process` hotspot. Any other `stream_select` is still in `process`. Compare reports made with the same version: the time changes layer.
+- New `explicit_gc` finding in `dawdle/2`: garbage collections that code asked for with `gc_collect_cycles()`, by the library that calls it or the application's line, with how many calls and their time. `gc_thrashing` gains `explicit_gc_ns`, ranks without it, and no longer advises looking for retained objects when code asked for most of its collections. For Symfony, whose test kernel collects on purpose after each shutdown, the advice says which version does it less often.
+- After `START HERE`, the terminal lists the next five findings with a known cause instead of the next three of any kind. Layers without a known cause are named under `WHERE TEST TIME WENT`, a repeated SELECT listed only for its count says so, and the last line gives the time of the largest finding left out. The order in the JSON is unchanged.
+- `repeated_reads` no longer calls the SELECTs identical or assumes that they load an association: statements match by their text, their values may differ, and the advice for each case is conditional.
+- A `process` hotspot whose tests start no child process says that the wait can be for a socket or another stream.
+- The private trace framing moves to version 4: rebuild any manually supplied `DAWDLE_SO`.
+
 ## [0.9.0] - 2026-12-22
 
 - The terminal summary starts with one problem. When there are findings, `START HERE` is the report's first one: what happens, its share of test time, the file to open and the advice, or `No specific cause found` with the heaviest file. The next findings follow in short, then the slowest tests and where the time went. Without findings it says `Nothing above N ms stands out.` instead of naming a file. Findings and layers have plain names, listed beside the JSON ones in `docs/report.md`, and prose wraps at 80 columns.

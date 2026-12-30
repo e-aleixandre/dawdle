@@ -15,8 +15,8 @@ const TERMINAL_WIDTH = 80;
 /** How src/advice.php starts the advice of a layer that no finding explains; it gets its own row here. */
 const NO_CAUSE = 'No specific cause found. ';
 
-/** Findings listed after the first one. */
-const NEXT_FINDINGS = 3;
+/** Known causes listed after the first finding. */
+const NEXT_FINDINGS = 5;
 
 /** Outside work below this is never summarized in the terminal. */
 const OUTSIDE_MATERIAL_NS = 1_000_000_000;
@@ -143,6 +143,9 @@ function humanFindings(array $doc): void
         $explained = explained($located, $totals['layers_ns'], $doc['files']);
         $factories = factoryNames([$findings[0], ...$next]);
         humanFirst($findings[0], $totals['wall_ns'], $explained, $factories);
+        if ($next && isset($findings[0]['top_files'])) {
+            echo "\n  Known causes, each with a place to open, are listed next.\n";
+        }
         humanNext($next, $totals['wall_ns'], $explained, $factories);
     } else {
         $minMs = number_format((float) $doc['min_ms'], 3, '.', '');
@@ -162,15 +165,21 @@ function humanFindings(array $doc): void
     }
     echo "\nWHERE TEST TIME WENT\n";
     printParagraph(implode(', ', $shares), 2);
+    $unexplained = array_filter(array_slice($findings, 1, null, true), static fn(array $f): bool => isset($f['top_files']));
+    if ($unexplained) {
+        printParagraph('No specific cause found for ' . implode(', ', array_map(layerName(...), array_column($unexplained, 'layer'))) . '.', 2);
+    }
     if ($doc['database_drivers'] ?? []) {
         printParagraph('Database drivers: ' . implode(', ', $doc['database_drivers']), 2);
     }
 
     if ($findings) {
         $more = count($findings) - 1 - count($next);
+        $largest = max([0, ...array_column(array_diff_key($findings, [0 => true], $next, $unexplained), 'exposed_ns')]);
         echo "\n";
         printParagraph('Times can overlap. They show where to look, not how much you will save.' . match (true) {
-            $more > 0 => ' ' . quantity($more, 'more finding') . ' in the JSON report (--out FILE).',
+            $more > 0 => ' ' . quantity($more, 'more finding') . ' in the JSON report (--out FILE)'
+                . ($largest ? ', the largest of ' . duration($largest) : '') . '.',
             $next !== [] => ' Advice for every finding is in the JSON report (--out FILE).',
             default => '',
         });
@@ -214,24 +223,20 @@ function humanFirst(array $f, int $testTime, array $explained, array $factories)
     printRow('Try', $f['advice']);
 }
 
-/** The next findings in rank order, plus the heaviest N+1 candidate: repeated reads matter even when they are fast.
+/** The next known causes in rank order, plus the first N+1 candidate after them: repeated reads matter even when they are fast.
+ * Layers without a cause are only named beside the layer times: a list of causes to try must not end before the large ones.
  * @param list<array<string, mixed>> $findings
- * @return list<array<string, mixed>>
+ * @return array<int, array<string, mixed>> By their position in the report.
  */
 function nextFindings(array $findings): array
 {
-    $next = array_slice($findings, 1, NEXT_FINDINGS);
-    foreach (array_slice($findings, 1 + NEXT_FINDINGS) as $f) {
-        if (counted($f)) {
-            $next[] = $f;
-            break;
-        }
-    }
-    return $next;
+    $known = array_filter($findings, static fn(array $f, int $i): bool => $i > 0 && !isset($f['top_files']), ARRAY_FILTER_USE_BOTH);
+    $rest = array_filter(array_slice($known, NEXT_FINDINGS, null, true), counted(...));
+    return array_slice($known, 0, NEXT_FINDINGS, true) + array_slice($rest, 0, 1, true);
 }
 
 /**
- * @param list<array<string, mixed>> $next
+ * @param array<int, array<string, mixed>> $next
  * @param array<string, int> $explained
  * @param array<string, string> $factories
  */
@@ -241,10 +246,11 @@ function humanNext(array $next, int $testTime, array $explained, array $factorie
         return;
     }
     echo "\nTHEN\n";
-    foreach ($next as $f) {
+    foreach (array_values($next) as $i => $f) {
         $factory = isset($f['factory']) ? ": {$factories[$f['factory']]}" : '';
         printf(' %6s  ', share($f['exposed_ns'], $testTime));
-        echo wrapped(sprintf('%s%s (%s%s)', findingTitle($f), $factory, duration($f['exposed_ns']), overlapNote($f, $explained)), 9), "\n";
+        $why = $i === NEXT_FINDINGS ? ', listed for its count: a slower database makes it cost more' : '';
+        echo wrapped(sprintf('%s%s (%s%s%s)', findingTitle($f), $factory, duration($f['exposed_ns']), overlapNote($f, $explained), $why), 9), "\n";
         echo str_repeat(' ', 9), findingPlace($f), "\n";
     }
 }
@@ -284,6 +290,7 @@ function findingTitle(array $f): string
     return match ($f['kind']) {
         'dataset_churn' => 'Setup repeated for every data set',
         'destructive_db_reset' => 'Tables created, changed or emptied ' . ($scope === 'body' ? 'inside' : 'around') . ' tests',
+        'explicit_gc' => 'Garbage collection requested ' . quantity($f['calls'], 'time') . (isset($f['packages']) ? " by {$f['packages'][0]}" : ''),
         'factory_cascade' => 'Factories building related records',
         'factory_loop' => 'Many separate factory builds in one test',
         'gc_thrashing' => 'Frequent garbage collection',
@@ -298,7 +305,7 @@ function findingTitle(array $f): string
         'password_hashing' => 'Password hashing',
         'profiler_in_test' => 'Debug data collected during tests',
         'repeated_fixture_world' => 'Similar setup repeated in ' . quantity($f['cases'], 'test'),
-        'repeated_reads' => sprintf('Up to %s identical SELECTs in one %s', number_format($f['peak_select_count']), match ($scope) {
+        'repeated_reads' => sprintf('Same SELECT repeated up to %s times in one %s', number_format($f['peak_select_count']), match ($scope) {
             'request' => 'request',
             'factory' => 'test, from factories',
             default => 'test',

@@ -63,6 +63,7 @@ const LAYERS = [
     'cake_orm' => ['CakeTable', 'CakeQuery'], 'cake_db' => ['CakeConnection'], 'cake_fixtures' => ['CakeFixture'],
     'autoload' => ['Autoload'], 'setup' => ['Setup'], 'body' => ['Body'], 'teardown' => ['Teardown'],
     'request' => ['Request'], 'http_client' => ['HttpClient'], 'other' => ['Case', 'Other'],
+    'outbound_http' => ['OutboundHttp', 'HttpWait'],
 ] + BOUNDARIES;
 
 /** Metrics aggregated with max() instead of a sum. */
@@ -516,7 +517,7 @@ function boundaryLead(string $kind, int $calls, int $inclusive, int $wall, array
     $site = array_shift($fields);
     $packages = array_shift($fields);
     $extras = ints($fields);
-    $expected = ['redis' => 2, 'outbound_http' => 4][$kind] ?? 1;
+    $expected = ['redis' => 2, 'outbound_http' => 5][$kind] ?? 1;
     if (!$calls || $packages === null || count($extras) !== $expected) {
         throw new \RuntimeException('Malformed boundary evidence');
     }
@@ -532,13 +533,13 @@ function boundaryLead(string $kind, int $calls, int $inclusive, int $wall, array
         }
         $lead['flush_or_keys_ops'] = $sweeps;
     } elseif ($kind === 'outbound_http') {
-        // Multi-cURL waits and retry back-off happen between transport calls, never inside them.
-        [$wait, $retries, $backoff] = array_pad($extras, 3, 0);
+        // Waits for a response and retry back-off happen between transport calls, never inside them.
+        [$wait, $streamWait, $retries, $backoff] = array_pad($extras, 4, 0);
         if ($backoff < $retries * RETRY_SLEEP_NS || ($retries === 0) !== ($backoff === 0)) {
             throw new \RuntimeException('Unbalanced retry measurements');
         }
-        $lead += ['multi_wait_ns' => $wait, 'retry_sleeps' => $retries, 'retry_sleep_ns' => $backoff];
-        $inclusive += $wait + $backoff;
+        $lead += ['multi_wait_ns' => $wait, 'stream_wait_ns' => $streamWait, 'retry_sleeps' => $retries, 'retry_sleep_ns' => $backoff];
+        $inclusive += $wait + $streamWait + $backoff;
     }
     if ($inclusive > $wall) {
         throw new \RuntimeException('Unbalanced boundary timing');
@@ -571,7 +572,7 @@ function ranked(array $entries, string $by, int $limit = MAX_LISTED): array
  */
 function readTrace($fp, ?bool &$complete = null, bool $allowEmpty = false, ?FixtureSeries $fixtures = null, ?DatasetSeries $datasets = null): array
 {
-    $files = $groups = $scans = $slowest = $excluded = $reasons = $leads = $hooks = $drivers = [];
+    $files = $groups = $scans = $slowest = $excluded = $reasons = $leads = $hooks = $requestedGc = $drivers = [];
     $total = ['symfony_profiler_cases' => 0];
     $findings = new Findings();
     $aborted = false;
@@ -618,7 +619,7 @@ function readTrace($fp, ?bool &$complete = null, bool $allowEmpty = false, ?Fixt
                         [$file, $class, $method] = array_slice($row, 7, 3);
                         $sleepSite = location($row[10], $row[11]);
                         $case = compact('wall', 'clipped', 'sql', 'duplicate', 'peak', 'setup', 'http', 'file', 'class', 'method', 'sleepSite');
-                        $groups = $scans = $leads = $classes = $hooks = [];
+                        $groups = $scans = $leads = $classes = $hooks = $requestedGc = [];
                         $factory = null;
                         ++$index;
                         continue 2;
@@ -677,6 +678,13 @@ function readTrace($fp, ?bool &$complete = null, bool $allowEmpty = false, ?Fixt
                         continue 2;
                     }
                     break;
+                case 'Q':
+                    if ($context !== null && $n === 4) {
+                        [$calls, $time] = ints(array_slice($row, 0, 2));
+                        $requestedGc[] = location($row[2], $row[3]) + ['calls' => $calls, 'exposed_ns' => $time];
+                        continue 2;
+                    }
+                    break;
                 case 'F':
                     if ($context !== null && $factory === null && $n === 6) {
                         [$top, $nested, $depth, $time, $cascade, $cascadeScan] = ints($row);
@@ -716,7 +724,7 @@ function readTrace($fp, ?bool &$complete = null, bool $allowEmpty = false, ?Fixt
                             break;
                         }
                         [$calls, $exclusive, $inclusive] = ints(array_slice($row, 1, 3));
-                        if (isset(BOUNDARIES[$layer])) {
+                        if (in_array($row[0], BOUNDARIES[$layer] ?? [], true)) {
                             $leads[$layer] = boundaryLead($layer, $calls, $inclusive, $case['wall'], array_slice($row, 4));
                         } elseif ($n !== 4) {
                             break;
@@ -774,6 +782,7 @@ function readTrace($fp, ?bool &$complete = null, bool $allowEmpty = false, ?Fixt
                 diagnostics($m, $leads, $factory, $classes);
             }
             $context['hooks'] = lifecycleHooks($m, $hooks);
+            $context['requestedGc'] = $requestedGc;
             $file = $paths[$case['file']] ??= relative($case['file']);
             $identity = ['file' => $file, 'method' => $case['method'], 'case_index' => $index];
             $slowest[] = $identity + ['wall_ns' => $case['wall']];

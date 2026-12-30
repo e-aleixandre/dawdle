@@ -35,7 +35,7 @@ const FINDING_LAYERS = [
     'heavy_identity_map' => ['managed', 'scan_other'],
     'repeated_fixture_world' => ['setup', 'factory', 'foundry', 'eloquent', 'orm', 'pdo'],
     'over_booted_test' => ['laravel_app', 'kernel', 'database_reset'], 'kernel_reboot_churn' => ['laravel_app', 'kernel'],
-    'profiler_in_test' => ['profiler'], 'gc_thrashing' => ['gc'], 'memory_retention' => ['gc'],
+    'profiler_in_test' => ['profiler'], 'gc_thrashing' => ['gc'], 'explicit_gc' => ['gc'], 'memory_retention' => ['gc'],
 ];
 
 const FACTORY_HASH_HINT = ' Check password_hashing first: its time can overlap these builds.';
@@ -195,7 +195,10 @@ function advice(array $f, array $events, ?string $project = null, int $tests = 0
             'generic' => 'The application boots several times per test. Reuse it within the test where requests allow.',
         ], $fw),
         'profiler_in_test' => profilerAdvice($f['collectors'] ?? [], $profilerCases !== null && 2 * $profilerCases < $tests),
-        'gc_thrashing' => 'The cycle collector runs often for little gain. Look for large object graphs that stay alive '
+        'explicit_gc' => explicitGcAdvice($f),
+        'gc_thrashing' => 2 * ($f['explicit_gc_ns'] ?? 0) >= $f['exposed_ns']
+            ? 'Mostly collections that code asks for with gc_collect_cycles(): see the explicit_gc finding.'
+            : 'The cycle collector runs often for little gain. Look for large object graphs that stay alive '
             . 'between cases (static caches, registries); do not disable GC.',
         'memory_retention' => 'The file retains memory across cases. Check static caches and references that survive tearDown() '
             . 'before suspecting a leak.',
@@ -418,6 +421,23 @@ function resetCost(array $f): string
     return $cost;
 }
 
+/**
+ * A collection that code asks for says nothing about memory: it runs whether there is garbage or not.
+ * @param array<string, mixed> $f
+ */
+function explicitGcAdvice(array $f): string
+{
+    $cost = sprintf('Code asks PHP to collect garbage here with gc_collect_cycles(): %s, %.1f ms on average. That is not a sign of leaked memory. ',
+        quantity($f['calls'], 'call'), $f['exposed_ns'] / $f['calls'] / 1e6);
+    return $cost . match (true) {
+        ($f['packages'] ?? []) === ['symfony/framework-bundle'] => 'Symfony does it on purpose each time a test shuts its kernel down, so that services '
+            . 'in reference cycles are destroyed then. Symfony 8.2 and later only do it when enough garbage may have piled up. In any version, tests '
+            . 'that need no container can extend PHPUnit\Framework\TestCase instead of KernelTestCase.',
+        isset($f['packages']) => "{$f['packages'][0]} decides when: check whether a newer version or one of its options does it less often.",
+        default => 'If a test checks what gets destroyed, keep it. If it runs for every test, check which ones need it.',
+    };
+}
+
 /** @param array<string, mixed> $f */
 function sleepAdvice(array $f): string
 {
@@ -483,15 +503,16 @@ function readsAdvice(array $f): string
         ], $f['framework']);
     }
     $where = $f['scope'] === 'request' ? 'one request' : 'one test body';
-    $peak = "Up to {$f['peak_select_count']} identical SELECTs in $where. ";
+    // Statements match by their text: a prepared one is the same whatever values it binds.
+    $peak = "The same SELECT is prepared or sent up to {$f['peak_select_count']} times in $where, maybe with different values. ";
     if ($f['scope'] === 'body' && !empty($f['polling_cases'])) {
         return $peak . 'Polling sleeps also occur in the affected tests. Check whether the reads wait for a state change '
             . 'before batching them; a readiness signal may replace the loop.';
     }
-    return $peak . pick([
-        'laravel' => 'Eager load the relation with with() or load(); Model::preventLazyLoading() in tests finds lazy loads.',
-        'doctrine' => 'Fetch the association with a join (JOIN FETCH, addSelect) instead of one query per item.',
-        'generic' => 'Load the items in one query instead of one per item.',
+    return $peak . 'If the values change, load the rows in one query; if they repeat, reuse the first result.' . pick([
+        'laravel' => ' If it loads a relation, eager load it with with() or load(); Model::preventLazyLoading() in tests finds lazy loads.',
+        'doctrine' => ' If it loads an association, fetch it with a join (JOIN FETCH, addSelect).',
+        'generic' => '',
     ], $f['framework']) . ($f['scope'] === 'body' ? ' A loop in the test itself can repeat them on purpose.' : '');
 }
 
@@ -644,9 +665,13 @@ function hotspotAdvice(array $f, array $events, ?string $project = null, bool $i
         'filesystem_scan' => isset($f['site'])
             ? 'Directories are scanned here. Build the file list once per suite instead of per test.'
             : 'No application caller was found. Check for repeated framework boots, cache invalidation or bundle discovery on each request.',
-        'process' => in_array('laravel/framework', $f['packages'] ?? [], true)
-            ? 'The case starts or waits for a command. If the command is not under test, use Process::fake().'
-            : 'The case starts or waits for a child process. Reuse a long-lived process, or replace the command in tests.',
+        'process' => match (true) {
+            !array_sum(array_column($f['examples'] ?? [], 'spawns')) => 'The case waits here without starting a child process: for one started '
+                . 'earlier, a socket or another stream. Check what the wait is for.',
+            in_array('laravel/framework', $f['packages'] ?? [], true) => 'The case starts or waits for a command. If the command is not under '
+                . 'test, use Process::fake().',
+            default => 'The case starts or waits for a child process. Reuse a long-lived process, or replace the command in tests.',
+        },
         default => 'Start with the site and the slowest example.',
     };
 }

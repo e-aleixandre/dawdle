@@ -21,7 +21,7 @@ typedef int64_t ns;
     X(Hydrate) X(Metadata) X(DBAL) X(Prepare) X(Execute) X(Direct) \
     X(Connect) X(Fetch) X(Transaction) X(Kernel) X(InitContainer) X(Container) \
     X(Compile) X(BuildContainer) X(Request) X(Foundry) X(Alice) X(DataFixtures) X(FixtureConvention) \
-    X(Sleep) X(Poll) X(Spawn) X(Wait) X(GC) X(AppRefresh) \
+    X(Sleep) X(Poll) X(HttpWait) X(Spawn) X(Wait) X(GC) X(AppRefresh) \
     X(AppBootstrap) X(AppBoot) X(ConfigReload) X(RouteReload) X(LazyRefresh) X(RefreshDatabase) \
     X(DatabaseMigrations) X(DatabaseTransactions) \
     X(MigrateFresh) X(Migrate) X(Rollback) X(SchemaLoad) X(SchemaTool) X(OrmPurge) X(DoctrineMigrate) X(FoundryReset) \
@@ -97,8 +97,8 @@ struct case_frame {
     int factory;     /* Factory/Foundry: slot in probe_factories, -1 when not a logical build. */
     int destructive; /* A schema reset statement, charged to reset_pdo. */
     int slot;        /* PDO statement frames: the SQL template slot, -1 when unknown. */
-    int site;        /* Sleep and outermost lazy-load frames: their caller's timed row, -1 when untracked. */
-    ns start, self;  /* self: exclusive time, kept for PDO frames. */
+    int site;        /* Sleep, outermost lazy-load and requested GC frames: their caller's timed row, -1 when untracked. */
+    ns start, self;  /* self: exclusive time, kept for PDO and GC frames. */
 };
 
 /* The bounded tables a case can overflow. Counts that depend on a full table
@@ -263,8 +263,7 @@ struct evidence {
     ns boundary_sleep[BOUNDARIES];
     unsigned redis_sweeps;
     struct {
-        int multi;
-        ns multi_wait;
+        ns multi_wait, stream_wait;
         unsigned retry_sleeps, pending_sleeps;
         ns retry_sleep, pending_sleep;
     } http;
@@ -358,6 +357,8 @@ int evidence_boot_work(zend_execute_data *e);
 const struct site *evidence_boundary_site(int group);
 const struct site *evidence_sleep_site(void);
 const struct site *evidence_lazy_site(void);
+/* Calls and time of each caller that asked for garbage collection, by row; NULL past the last one. */
+const struct site *evidence_gc_caller(unsigned row, unsigned *calls, ns *time);
 void first_site(zend_execute_data *e, struct site *site);
 /* A mysqli statement was prepared, created or initialized (see evidence.c). */
 void evidence_statement(zend_execute_data *e, zval *value);

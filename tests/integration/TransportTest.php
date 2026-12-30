@@ -26,9 +26,9 @@ final class TransportTest extends TestCase
     /** @var resource|null */
     private $server;
 
-    private function loopback(string $protocol = 'http'): string
+    private function loopback(string $protocol = 'http', bool $slowBody = false): string
     {
-        $this->server = proc_open([PHP_BINARY, '-n', __DIR__ . '/../fixtures/loopback.php', $protocol],
+        $this->server = proc_open([PHP_BINARY, '-n', __DIR__ . '/../fixtures/loopback.php', $protocol, ...($slowBody ? ['slow'] : [])],
             [1 => ['pipe', 'w']], $pipes);
         $address = trim(fgets($pipes[1]));
         self::assertMatchesRegularExpression('/^127\.0\.0\.1:\d+$/', $address);
@@ -78,6 +78,23 @@ final class TransportTest extends TestCase
     {
         $client = new NativeHttpClient(['no_proxy' => '*']);
         self::assertSame('ok', $client->request('GET', $this->loopback())->getContent());
+    }
+
+    /** Once the headers arrive, the native client waits for the body in stream_select(). */
+    public function testSymfonyNativeSlowBody(): void
+    {
+        $client = new NativeHttpClient(['no_proxy' => '*']);
+        self::assertSame('ok', $client->request('GET', $this->loopback(slowBody: true))->getContent());
+    }
+
+    /** The same function on a child's pipe is a process wait. */
+    public function testChildOutput(): void
+    {
+        $child = proc_open([PHP_BINARY, '-n', '-r', 'usleep(30000); echo "ok";'], [1 => ['pipe', 'w']], $pipes);
+        $read = [$pipes[1]];
+        $write = $except = null;
+        self::assertSame(1, stream_select($read, $write, $except, 5)); // site: child output
+        proc_close($child);
     }
 
     /** Back-off stays the larger share of the sleep even if a loaded scheduler

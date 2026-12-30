@@ -228,20 +228,20 @@ A finding has one `kind` and a location. Cases that share both are one finding, 
     "exposed_ns": 410000000, "calls": 4, "max_sleep_ns": 400000000, "spawns_in_case": 0 }] }
 ```
 
-- **Identity:** `kind` plus the location fields present: `layer`, `pattern`, `scope`, `site`, `packages`, `file`, `factory` and `collectors`. [`diff`](diff.md) and [`merge`](merge.md) match findings by exactly these.
+- **Identity:** `kind` plus the location fields present: `layer`, `pattern`, `scope`, `site`, `packages`, `file`, `factory` and `collectors`. [`merge`](merge.md) matches findings by exactly these; [`diff`](diff.md) also follows a `site` whose line moved.
 - **`exposed_ns`:** the time at stake, **summed over every case that contributed**, with no per-case threshold. Fifty cases that each lose 5 ms are a 250 ms finding. Each kind defines what it counts (see [the table](#kinds)).
 - **`cases`, `files`:** how many cases and distinct files contributed. Use them to tell one slow test from a cause spread across the suite. Hotspots on a whole layer have `files` but no `cases`.
-- **`examples`:** up to three contributing cases, by exposure, descending. Each has `file`, `method`, `case_index` (1-based, in trace order including exclusions), its own `exposed_ns` and the kind's extra evidence for that case, and its `site` when the finding has none of its own (`password_hashing` through a framework's hasher). Dataset values are never recorded.
+- **`examples`:** up to three contributing cases, by exposure, descending. Each has `file`, `method`, `case_index` (1-based, in trace order including exclusions), its own `exposed_ns` and the kind's extra evidence for that case, and its `site` when the finding has none of its own (`password_hashing` through a framework's hasher, `explicit_gc` from a library). Dataset values are never recorded.
 - **`framework`:** `laravel`, `symfony`, `doctrine`, `foundry` or `generic`: the one the finding's own cases use, not just the one the suite has. It picks the wording of `advice`.
 - **`advice`:** a next step, concrete for that framework. See [Advice](#advice).
-- Findings are ranked by the time each adds to the others, then by `cases`. For most findings that is `exposed_ns`. A layer [hotspot](#hotspot) weighs only the part of its layer that the other findings do not explain, so it ranks among the located findings instead of burying them or being buried. A finding with `nested_sleep_ns` weighs `exposed_ns` minus that sleep, which the `sleep` finding already reports, so a job or a setup that mostly sleeps ranks after the sleep. Likewise, a `factory_cascade` weighs without its `nested_scan_ns`, the Doctrine flush scans inside its builds, which `growing_managed_set`, `heavy_identity_map` or the `managed` and `scan_other` layers report, and a `shared_lifecycle` hook without its `nested_hash_ns` and `nested_reset_ns`, which `password_hashing` and `destructive_db_reset` report. `exposed_ns` itself is never reduced. Findings overlap: **never add them up as savings**.
-- Counters that add up across cases are also on the finding itself: `calls`, `retry_sleep_ns`, `nested_sleep_ns`, `nested_scan_ns`, `nested_hash_ns`, `nested_reset_ns`, `stalled_ops` and `processes` are sums; `peak_select_count`, `max_sql_op_ns`, `max_sleep_ns`, `spawns_in_case`, `max_cost` and `max_time_cost` are maxima; `has_subprocesses` is true if any case had one. All other per-case evidence (such as `scans` or `ddl_ops`) is in `examples`.
+- Findings are ranked by the time each adds to the others, then by `cases`. For most findings that is `exposed_ns`. A layer [hotspot](#hotspot) weighs only the part of its layer that the other findings do not explain, so it ranks among the located findings instead of burying them or being buried. A finding with `nested_sleep_ns` weighs `exposed_ns` minus that sleep, which the `sleep` finding already reports, so a job or a setup that mostly sleeps ranks after the sleep. Likewise, a `factory_cascade` weighs without its `nested_scan_ns`, the Doctrine flush scans inside its builds, which `growing_managed_set`, `heavy_identity_map` or the `managed` and `scan_other` layers report, and a `shared_lifecycle` hook without its `nested_hash_ns` and `nested_reset_ns`, which `password_hashing` and `destructive_db_reset` report, and `gc_thrashing` without its `explicit_gc_ns`, which `explicit_gc` reports. `exposed_ns` itself is never reduced. Findings overlap: **never add them up as savings**.
+- Counters that add up across cases are also on the finding itself: `calls`, `retry_sleep_ns`, `nested_sleep_ns`, `nested_scan_ns`, `nested_hash_ns`, `nested_reset_ns`, `explicit_gc_ns`, `stalled_ops` and `processes` are sums; `peak_select_count`, `max_sql_op_ns`, `max_sleep_ns`, `spawns_in_case`, `max_cost` and `max_time_cost` are maxima; `has_subprocesses` is true if any case had one. All other per-case evidence (such as `scans` or `ddl_ops`) is in `examples`.
 
 ### `--min-ms`
 
 `--min-ms` is the minimum **suite-wide** exposure of a finding, not of a case. Default 10 ms; zero keeps any positive exposure. It changes which findings are listed, never what is collected, `totals` or `files`.
 
-One exception: **`repeated_reads` is always reported when one identical SELECT ran at least 10 times in one scope** (`peak_select_count >= 10`), whatever its time. N+1 queries are cheap on a local database and costly on a real one. Between 5 and 9 repeats it is reported only if its exposure reaches `--min-ms`; below 5 it is not tracked.
+One exception: **`repeated_reads` is always reported when the same SELECT text was prepared or sent at least 10 times in one scope** (`peak_select_count >= 10`), whatever its time. N+1 queries are cheap on a local database and costly on a real one. Between 5 and 9 repeats it is reported only if its exposure reaches `--min-ms`; below 5 it is not tracked.
 
 ### Location
 
@@ -259,7 +259,7 @@ Layer time is already in [Level 1](#two-levels). A finding exists only for a dia
 | Kind | Location | Exposed time | Evidence |
 | --- | --- | --- | --- |
 | `sleep` | `pattern` (`fixed`, `polling` or `http_retry`; more may be added), `site`, `packages` | sleep layer | `calls`, `max_sleep_ns`, `spawns_in_case` (child processes started in a case) |
-| `outbound_http` | `site`, `packages` | observed transport, including multi-cURL waits and retry back-off | `calls`, `nested_sleep_ns`, `retry_sleep_ns`; example: `multi_wait_ns`, `retry_sleeps` |
+| `outbound_http` | `site`, `packages` | observed transport, including waits for a response and retry back-off | `calls`, `nested_sleep_ns`, `retry_sleep_ns`; example: `multi_wait_ns`, `stream_wait_ns`, `retry_sleeps` |
 | `slow_sql` | `site`, `packages` | PDO or `mysqli` operations of at least 250 ms | `max_sql_op_ns`, `stalled_ops`; example: `total_sql_ops` |
 | `repeated_reads` | `scope` (`request`, `body` or `factory`), `site`, `packages` | `request`, `body`: SQL (`pdo` layer) time of the SELECTs that repeat 5+ times in that scope, all their calls included; `factory`: all PDO time inside factories | `peak_select_count`, `polling_cases` (body only, when present); example: `sql_ops` |
 | `lazy_loading` | `site`, `packages` | inclusive time resolving Eloquent relations and initializing Doctrine collections or proxies | `calls` |
@@ -274,7 +274,8 @@ Layer time is already in [Level 1](#two-levels). A finding exists only for a dia
 | `over_booted_test` | none: one per suite | kernel, Laravel app and database reset layers | `database_reset_ns`; example: `boots`, `database_reset_ns`, `requests`, `sql_ops` |
 | `kernel_reboot_churn` | none: one per suite | kernel and Laravel app layers | `container_builds`, `container_build_ns` (Symfony's `buildContainer` calls, and the inclusive time of building, compiling and dumping the container: `BuildContainer` plus `Compile`); example: `kernel_inits`, `app_refreshes`, `requests`, `container_builds`, `container_build_ns` |
 | `profiler_in_test` | `collectors` | profiler layer | example: `calls` |
-| `gc_thrashing` | none: one per suite | GC layer | example: `gc_calls`, `gc_collected`, `collected_per_call`, `peak_mem_bytes` |
+| `explicit_gc` | `packages` (the library that calls `gc_collect_cycles()`), or `site` when the application calls it | time of those collections, without the destructors' own observed calls | `calls`; example: `site`, the costliest line that led to the library |
+| `gc_thrashing` | none: one per suite | GC layer | `explicit_gc_ns` (the part that code asked for); example: `gc_calls`, `gc_collected`, `collected_per_call`, `peak_mem_bytes` |
 | `memory_retention` | `file` | cycle collector (`gc` layer) time in the file's eligible cases | example: `retained_over` (`case` or `file`), `retained_bytes` (net, whole file), `case_retained_bytes` (the example case), `peak_mem_bytes` |
 | `shared_lifecycle` | `scope` (`setup` or `teardown`), `site` (the hook's declaration) | net time of a setUp or tearDown hook that cases of 2+ files run | `phase_ns` (its own code, in the `setup` or `teardown` layer), `nested_sleep_ns`, `nested_hash_ns`, `nested_reset_ns`, `unused_db_cases` (`setup`); example: `sql_ops` |
 | `dataset_churn` | `site` (`<file>::<method>`) | the rows' time in the app boot, database reset, setUp and tearDown layers (`laravel_app`, `kernel`, `database_reset`, `setup`, `teardown`) | `wall_ns` (all rows), `body_sql_ops`, `body_requests`, `body_other_cases`, `database_reset_ns` (the part of `exposed_ns` in `database_reset`); one example: the first row's `case_index` with the method's totals |
@@ -295,7 +296,7 @@ Notes by kind:
 A `hotspot` names where time went when no diagnosis explains it. Two forms:
 
 - **A located call.** Boundary calls (`redis`, `crypto_kdf`, `mailer`, `blade`, `bus`, `filesystem_scan`) and child process waits and spawns (`process`) are grouped by `layer`, `site` and `packages`. Exposure is the inclusive time of the calls, so it can include time that also appears under `sleep` or `outbound_http` (`nested_sleep_ns`; see [Infrastructure boundaries](#infrastructure-boundaries)). Evidence: `calls` and `nested_sleep_ns` on the finding; `flush_or_keys_ops` (`redis`) or `spawns` (`process`) in the examples. Like any finding, they appear only when their suite-wide total passes `--min-ms`; the `site` is absent when no application frame was found.
-- **A layer.** A layer (`layer`, no `site`) becomes a hotspot when all hold: it takes at least **10% of case time**; it reaches `--min-ms`; and the findings that belong to that layer explain **less than half** of it. A finding explains its own time (without its `nested_sleep_ns` and `nested_scan_ns`), shared among the layers it can explain by their time in the finding's `file`, or in the suite, and no layer is explained beyond its own time, since findings overlap. A kind can explain these layers, whatever the framework: `sleep` (`sleep`), `outbound_http` (`outbound_http`), `slow_sql`, `repeated_reads` and `destructive_db_reset` (`pdo`), `lazy_loading` (`eloquent`, `orm`), `factory_cascade` and `factory_loop` (`factory`, `foundry`), `password_hashing` (`hasher`), `growing_managed_set` and `heavy_identity_map` (`managed`, `scan_other`), `over_booted_test` (`laravel_app`, `kernel`, `database_reset`), `kernel_reboot_churn` (`laravel_app`, `kernel`), `profiler_in_test` (`profiler`), and `gc_thrashing` and `memory_retention` (`gc`). A Foundry cascade, a growing managed set or a Laravel reboot churn therefore leaves no "no cause found" hotspot beside it. `exposed_ns` is the layer's total, `files` the files with time in it, and `top_files` the three with most (`file`, `layer_ns`, `tests`). `advice` starts with **"No specific cause found."** followed by where to start for that layer, from what the run shows: for `laravel_app`, the `WithCachedConfig` or `WithCachedRoutes` trait only for what `ConfigReload` or `RouteReload` saw loading again, and first only when those reloads take at least 15% of the layer and 100 ms (otherwise the service providers come first; a trait the project's installed Laravel lacks is not named); for `database_reset`, after `DatabaseMigrations`, `DatabaseTruncation` when it ran (it resets before each test that uses it: the advice names it, with what a transaction-based reset would require: no data committed for other connections or processes, and no ids restarting after `TRUNCATE`), with Laravel `php artisan schema:dump` unless `SchemaLoad` shows a dump already loads, and otherwise what rebuilt the database (Foundry's `ResetDatabase` without `dama/doctrine-test-bundle`, Doctrine Migrations, `SchemaTool` or the fixtures purger) and how to build it once, and from 5 s a check of the database server's write durability (`fsync`); for `gc`, kernel shutdowns between tests when Symfony starts a kernel at least once for every two collections; for `kernel`, `cache:warmup` only when the kernel built its container once (a cold cache), and what invalidates the cache when it built it more often (`BuildContainer`); for `autoload`, `opcache.file_cache` first when the cases ran in about one process each (more than one test process, with at most two cases each on average, as with process isolation or a worker per case): each process compiles again what OPcache only kept in its memory. The layer hotspot is recomputed when [reports are merged](merge.md).
+- **A layer.** A layer (`layer`, no `site`) becomes a hotspot when all hold: it takes at least **10% of case time**; it reaches `--min-ms`; and the findings that belong to that layer explain **less than half** of it. A finding explains its own time (without its `nested_sleep_ns` and `nested_scan_ns`), shared among the layers it can explain by their time in the finding's `file`, or in the suite, and no layer is explained beyond its own time, since findings overlap. A kind can explain these layers, whatever the framework: `sleep` (`sleep`), `outbound_http` (`outbound_http`), `slow_sql`, `repeated_reads` and `destructive_db_reset` (`pdo`), `lazy_loading` (`eloquent`, `orm`), `factory_cascade` and `factory_loop` (`factory`, `foundry`), `password_hashing` (`hasher`), `growing_managed_set` and `heavy_identity_map` (`managed`, `scan_other`), `over_booted_test` (`laravel_app`, `kernel`, `database_reset`), `kernel_reboot_churn` (`laravel_app`, `kernel`), `profiler_in_test` (`profiler`), and `gc_thrashing`, `explicit_gc` and `memory_retention` (`gc`). A Foundry cascade, a growing managed set or a Laravel reboot churn therefore leaves no "no cause found" hotspot beside it. `exposed_ns` is the layer's total, `files` the files with time in it, and `top_files` the three with most (`file`, `layer_ns`, `tests`). `advice` starts with **"No specific cause found."** followed by where to start for that layer, from what the run shows: for `laravel_app`, the `WithCachedConfig` or `WithCachedRoutes` trait only for what `ConfigReload` or `RouteReload` saw loading again, and first only when those reloads take at least 15% of the layer and 100 ms (otherwise the service providers come first; a trait the project's installed Laravel lacks is not named); for `database_reset`, after `DatabaseMigrations`, `DatabaseTruncation` when it ran (it resets before each test that uses it: the advice names it, with what a transaction-based reset would require: no data committed for other connections or processes, and no ids restarting after `TRUNCATE`), with Laravel `php artisan schema:dump` unless `SchemaLoad` shows a dump already loads, and otherwise what rebuilt the database (Foundry's `ResetDatabase` without `dama/doctrine-test-bundle`, Doctrine Migrations, `SchemaTool` or the fixtures purger) and how to build it once, and from 5 s a check of the database server's write durability (`fsync`); for `gc`, kernel shutdowns between tests when Symfony starts a kernel at least once for every two collections; for `kernel`, `cache:warmup` only when the kernel built its container once (a cold cache), and what invalidates the cache when it built it more often (`BuildContainer`); for `autoload`, `opcache.file_cache` first when the cases ran in about one process each (more than one test process, with at most two cases each on average, as with process isolation or a worker per case): each process compiles again what OPcache only kept in its memory. The layer hotspot is recomputed when [reports are merged](merge.md).
 
 A located hotspot counts as an explanation for its layer, so a heavy `redis` site does not also produce a layer hotspot of the same size.
 
@@ -306,7 +307,8 @@ A located hotspot counts as an explanation for its layer, so a heavy `redis` sit
 | Finding | Laravel | Symfony / Doctrine / Foundry | Generic |
 | --- | --- | --- | --- |
 | `password_hashing` | `BCRYPT_ROUNDS=4` in `phpunit.xml`, and if it is already set, a check that `config/hashing.php` reads it (factory scope: hash once with `static::$password ??=`) | `when@test` in `security.yaml`, `algorithm: auto`, `cost: 4`, `time_cost: 3`, `memory_cost: 10`, and if it already is, the number of hashes or hashers outside `security.yaml` | lowest cost in the test environment |
-| `repeated_reads`, `lazy_loading` | eager loading with `with()` / `load()`; `Model::preventLazyLoading()` | `JOIN FETCH` or `addSelect` | load items in one query |
+| `repeated_reads` | one query for all rows, or reuse the result; if it loads a relation, `with()` / `load()` and `Model::preventLazyLoading()` | the same; if it loads an association, `JOIN FETCH` or `addSelect` | one query for all rows, or reuse the result |
+| `lazy_loading` | eager loading with `with()` / `load()`; `Model::preventLazyLoading()` | `JOIN FETCH` or `addSelect` | load items in one query |
 | `factory_loop` | bulk insert plain rows when model events are not needed | batch flushes; `flush_after()` for Foundry-managed persistence | build fewer records or insert together |
 | `factory_cascade` | `for()` or `recycle()` | pass created objects, or build once in a Foundry Story; when flush scans are half of it or more, flush once with Foundry's `flush_after()` | create shared rows once; mostly flush scans: flush once after the builds |
 | `repeated_fixture_world` | `$seed = true` with `RefreshDatabase` | build once so `dama/doctrine-test-bundle` keeps it (Foundry Story in `global_state`, or the test bootstrap), never `setUpBeforeClass()` under DAMA (Doctrine alone: `setUpBeforeClass()`) | `setUpBeforeClass()` |
@@ -381,7 +383,7 @@ measures the longest observed call, not the requested delay.
 
 `http_retry` takes precedence when retry back-off (see `outbound_http`)
 accounts for at least half of the sleep layer and the case shows no child
-process: no spawn, no process wait and no poll beyond multi-cURL waits. A
+process: no spawn, no process wait and no poll other than waiting for an HTTP response. A
 client library is retrying a failing request, for example an unreachable host
 or a credentials or metadata lookup; find that request before changing delays.
 A sleep called from the test or application between two requests stays
@@ -392,6 +394,18 @@ implicit runs. A case counts for `gc_thrashing` with at least ten collections,
 or at least three with fewer than 100 collected per call on average. Collection
 time that does not qualify is only in the `gc` layer. High frequency or low yield
 is a reason to check live references, not to disable GC.
+
+`explicit_gc` is the part of those collections that PHP code asked for by
+calling `gc_collect_cycles()`; the rest are the engine's own. `gc_calls`, the
+`GC` event and `gc_thrashing` count both. A library that calls it is named by
+its package and is one finding for the suite, whatever line of the tests led
+to it. Up to 32 application callers per case are told apart; calls past them are not attributed.
+A requested collection takes its time whether there is garbage or not, so it says
+nothing about retained memory. When at least half of a `gc_thrashing`
+finding was asked for, its advice points here. Symfony is the common case:
+since October 2026 (7.4.22 in the 7.4 branch), `KernelTestCase` and `KernelBrowser` collect after every
+kernel shutdown, on purpose, so that services in reference cycles are destroyed
+then; from 8.2 they do it only when enough possible garbage has built up.
 
 `mem_retained_bytes` sums **end minus start** Zend memory usage across valid
 cases, including teardown. A release can make this negative. It is not RSS
@@ -542,8 +556,13 @@ inputs, scanned paths or search patterns are recorded.
 - **`outbound_http`** (`OutboundHttp`): `curl_exec`, `curl_multi_exec`,
   Guzzle's stream handler and Symfony NativeResponse's open step. Multi-cURL
   calls are **pump iterations, not request counts**. After `curl_multi_exec`,
-  `curl_multi_select` time outside those calls also contributes to exposure;
-  it stays in `process` (`Poll`) for exclusive accounting (`multi_wait_ns`).
+  `curl_multi_select` time outside those calls also contributes to exposure
+  (`multi_wait_ns`), and so does `stream_select` when every stream it waits on
+  is an HTTP response opened by PHP's `http` or `https` wrapper, as Symfony's
+  native client does (`stream_wait_ns`). Both are the `HttpWait` event, in this
+  same layer; until 0.9.0 they were in `process` (`Poll`), where any other
+  `stream_select` stays: child pipes, raw sockets and event loops, whose use
+  Dawdle cannot tell.
   **Retry back-off** also contributes: a sleep of at least 1 ms (measured, not
   requested) with Guzzle, Symfony HttpClient, the AWS SDK or Laravel's HTTP
   client on the stack, after one transport call and before the next one
@@ -595,8 +614,10 @@ never the request itself. Neither includes observed setup, teardown, factories,
 fixtures or database resets. Repetitions across separate requests do not count
 together. `site` is the first application caller found when the leading
 template crosses the threshold or takes the lead; `peak_select_count` is the highest repeat count over the contributing cases. Check loops on that endpoint or
-in the test action and compare eager loading (`with()` or `JOIN FETCH`). Repeated
-reads are evidence, not proof: intentional polling can look the same.
+in the test action and compare eager loading (`with()` or `JOIN FETCH`) if they load a relation. Repeated
+reads are evidence, not proof: intentional polling can look the same. Statements
+match by their exact text, so a prepared one is the same SELECT whatever values
+it binds, and Dawdle does not know whether they differ or map to an association.
 For `body`, `polling_cases` counts contributing cases with a `polling`
 sleep pattern, even if the sleep is below `--min-ms`. It does not prove
 that the reads and sleeps are in the same loop. Check for a readiness wait
@@ -662,10 +683,10 @@ The CLI prints one problem to start with, then the rest in less detail. It is pl
 The repository's Laravel integration test (`tests/integration/LaravelSuiteTest.php`, 7 tests, PHP 8.4.29), run with `--min-ms 0` from `tests/projects/modern`, which is why paths start with `../../`. After the PHPUnit lines:
 
 ```text
-Dawdle: 7 tests, 741 ms in tests, 916 ms in total, runner exit 0
+Dawdle: 7 tests, 672 ms in tests, 953 ms in total, runner exit 0
 
 START HERE
-  Similar setup repeated in 4 tests: 533 ms, 71.9% of test time
+  Similar setup repeated in 4 tests: 420 ms, 62.5% of test time
   4 tests in 1 file
 
   Open     ../../integration/LaravelSuiteTest.php
@@ -675,25 +696,24 @@ START HERE
            the one-time migration.
 
 THEN
-  26.3%  Class loading (195 ms)
-         ../../integration/LaravelSuiteTest.php
-   1.5%  App boots in tests that may not need them (11 ms)
+   2.3%  App boots in tests that may not need them (16 ms)
          ../../integration/LaravelSuiteTest.php::testBootOnly
   <0.1%  Tables created, changed or emptied around tests (<1 ms)
          ../../integration/LaravelSuiteTest.php:54
 
 SLOWEST TESTS
-  201 ms  ../../integration/LaravelSuiteTest.php::testFixtureCount
-  149 ms  ../../integration/LaravelSuiteTest.php::testBootOnly
-  145 ms  ../../integration/LaravelSuiteTest.php::testFixtureFirstCase
+  190 ms  ../../integration/LaravelSuiteTest.php::testBootOnly
+  146 ms  ../../integration/LaravelSuiteTest.php::testFixtureCount
+  102 ms  ../../integration/LaravelSuiteTest.php::testFixtureFirstCase
 
 WHERE TEST TIME WENT
-  Eloquent 31.4%, class loading 26.3%, Laravel factories 20.4%, SQL 9.6%,
-  Laravel app boots 5.4%
+  class loading 35.6%, Eloquent 27.2%, Laravel factories 17.4%, SQL 7.9%,
+  Laravel app boots 5.7%
+  No specific cause found for class loading.
   Database drivers: sqlite
 
-Times can overlap. They show where to look, not how much you will save. Advice
-for every finding is in the JSON report (--out FILE).
+Times can overlap. They show where to look, not how much you will save. 1 more
+finding in the JSON report (--out FILE).
 ```
 
 In this order:
@@ -704,10 +724,10 @@ In this order:
    - `Open` is the first of these that the finding has: its `site`, its `file`, the heaviest of its `top_files`, or its first example's `site` or test.
    - `Seen in` is the first example, the one with most time, unless `Open` already names it.
    - A layer that no finding explains (it has `top_files`) says `Cause    No specific cause found.` and how much of the time its heaviest file holds. Its advice is under `Check` instead of `Try`.
-4. **`THEN`:** the next three findings, without their advice. The heaviest `repeated_reads` with ten or more identical SELECTs after those is added too, because those matter even when they are fast. `overlaps other findings` explains why a larger share can come after a smaller one.
+4. **`THEN`:** the next five findings with a known cause, in the JSON's order and without their advice. If `START HERE` has no known cause, it says that these follow. The first `repeated_reads` with ten or more repeats after those is added too, with the reason: a slower database makes it cost more. `overlaps other findings` explains why a larger share can come after a smaller one.
 5. **`SLOWEST TESTS`:** the three slowest. The rows of a parametrized test look the same here; `case_index` tells them apart in the JSON.
-6. **`WHERE TEST TIME WENT`:** the five layers with most time, which count time once, and the database drivers.
-7. How many findings are only in the JSON report.
+6. **`WHERE TEST TIME WENT`:** the five layers with most time, which count time once; the layer hotspots without a known cause, other than the one in `START HERE`; and the database drivers.
+7. How many findings are only in the JSON report, and the time of the largest one with a known cause.
 
 Without findings, `Nothing above N ms stands out.` takes the place of `START HERE` and `THEN`. If every test was left out, the summary ends after the warnings.
 
@@ -728,6 +748,7 @@ The terminal uses plain names. A `factory_cascade` adds its factory's class, wit
 | `dataset_churn` | Setup repeated for every data set |
 | `destructive_db_reset` (`setup`) | Tables created, changed or emptied around tests |
 | `destructive_db_reset` (`body`) | Tables created, changed or emptied inside tests |
+| `explicit_gc` | Garbage collection requested N times by PACKAGE |
 | `factory_cascade` | Factories building related records |
 | `factory_loop` | Many separate factory builds in one test |
 | `gc_thrashing` | Frequent garbage collection |
@@ -742,9 +763,9 @@ The terminal uses plain names. A `factory_cascade` adds its factory's class, wit
 | `password_hashing` | Password hashing |
 | `profiler_in_test` | Debug data collected during tests |
 | `repeated_fixture_world` | Similar setup repeated in N tests |
-| `repeated_reads` (`body`) | Up to N identical SELECTs in one test |
-| `repeated_reads` (`request`) | Up to N identical SELECTs in one request |
-| `repeated_reads` (`factory`) | Up to N identical SELECTs in one test, from factories |
+| `repeated_reads` (`body`) | Same SELECT repeated up to N times in one test |
+| `repeated_reads` (`request`) | Same SELECT repeated up to N times in one request |
+| `repeated_reads` (`factory`) | Same SELECT repeated up to N times in one test, from factories |
 | `shared_lifecycle` (`setup`) | Shared setUp() code |
 | `shared_lifecycle` (`teardown`) | Shared tearDown() code |
 | `sleep` | Tests sleeping |

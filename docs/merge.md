@@ -94,4 +94,4 @@ report.
   when you merge.
 - The terminal summary prints the shard warnings and the warnings of a single run, then the split between
   shards, and ends with the same blocks as a [single run](report.md#terminal-summary), from `START HERE` on. A
-  `repeated_reads` with ten or more identical SELECTs keeps its always-reported rule.
+  `repeated_reads` with ten or more repeats of one SELECT keeps its always-reported rule.

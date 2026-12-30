@@ -98,10 +98,10 @@ expect(str_contains(summary([$called]), "Open     app/Toggle.php:51\n  Seen in  
     && str_contains(section(summary([$hashing, $called]), 'THEN'), "\n         app/Toggle.php:51"), "the example's call site before its test");
 expect(!str_contains($opened(['site' => 'tests/ShopTest.php::testBuy']), 'Seen in'), 'a test located by its own name is not repeated');
 
-// The JSON order decides, and at most three more findings follow in short.
+// The JSON order decides, and at most five more known causes follow in short.
 $reads = static fn(int $peak): array => finding('repeated_reads', 2, ['scope' => 'body', 'site' => "src/Repo.php:$peak", 'peak_select_count' => $peak]);
-$sleeps = array_map(static fn(int $i): array => finding('sleep', 1000 - $i, ['site' => "src/S$i.php:1"]), range(1, 5));
-$shown = summary([layerHotspot('body', 900), ...$sleeps, $reads(9), $reads(104), $reads(105)]);
+$sleeps = array_map(static fn(int $i): array => finding('sleep', 1000 - $i, ['site' => "src/S$i.php:1"]), range(1, 7));
+$shown = summary([layerHotspot('body', 900), layerHotspot('pdo', 800), ...$sleeps, layerHotspot('gc', 700), $reads(9), $reads(104), $reads(105)]);
 expect(str_contains(section($shown, 'START HERE'), 'Code in the test methods: 900 ms, 9.0% of test time'), 'the first finding is never reordered');
 expect(section($shown, 'THEN') === <<<'TXT'
       10.0%  Tests sleeping (999 ms)
@@ -110,15 +110,26 @@ expect(section($shown, 'THEN') === <<<'TXT'
              src/S2.php:1
       10.0%  Tests sleeping (997 ms)
              src/S3.php:1
-      <0.1%  Up to 104 identical SELECTs in one test (2 ms)
+      10.0%  Tests sleeping (996 ms)
+             src/S4.php:1
+       9.9%  Tests sleeping (995 ms)
+             src/S5.php:1
+      <0.1%  Same SELECT repeated up to 104 times in one test (2 ms, listed for its
+             count: a slower database makes it cost more)
              src/Repo.php:104
-    TXT, 'next findings, and the first of ten or more identical SELECTs');
-expect(!str_contains($shown, 'every finding is') && str_contains($shown, "save. 4 more\nfindings in the JSON report (--out FILE)."), 'the rest is counted');
-expect(str_contains(summary(array_slice($sleeps, 0, 5)), "1 more\nfinding in the JSON"), 'one more finding');
+    TXT, 'next known causes, and the first SELECT repeated ten times or more, with the reason to list it');
+expect(str_contains($shown, "Start with the top file.\n\n  Known causes, each with a place to open, are listed next.\n\nTHEN\n")
+    && !str_contains(summary($sleeps), 'Known causes') && !str_contains(summary([layerHotspot('body', 900)]), 'Known causes'),
+    'a first finding without a cause points to the known ones');
+expect(str_contains($shown, "\n  No specific cause found for SQL, garbage collection.\n") && !str_contains(summary($sleeps), 'No specific cause'),
+    'other layers without a cause are named, not listed as causes');
+expect(!str_contains($shown, 'every finding is') && str_contains($shown, "save. 6 more\nfindings in the JSON report (--out FILE), the largest of 994 ms."),
+    'the rest is counted, with the largest one left out');
+expect(str_contains(summary($sleeps), "1 more\nfinding in the JSON"), 'one more finding');
 expect(str_contains(summary([$reads(104), $sleeps[0]]), 'every finding is in the JSON')
-    && substr_count(summary([$reads(104), $sleeps[0]]), 'identical SELECTs') === 1, 'short findings point to their advice');
+    && substr_count(summary([$reads(104), $sleeps[0]]), 'Same SELECT') === 1, 'short findings point to their advice');
 
-expect(str_contains(summary([...$sleeps, $reads(10)]), 'Up to 10 identical SELECTs'), 'ten identical SELECTs are enough');
+expect(str_contains(summary([...$sleeps, $reads(10)]), 'Same SELECT repeated up to 10 times'), 'ten times are enough');
 
 // A finding that ranks on at most 80% of its time says so, first or not.
 $job = static fn(int $sleep): array => finding('hotspot', 1000, ['layer' => 'bus', 'site' => 'app/Observer.php:30', 'nested_sleep_ns' => $sleep]);
@@ -144,13 +155,14 @@ $doc = (string) file_get_contents(dirname(__DIR__) . '/docs/report.md');
 foreach (Dawdle\LAYER_NAMES as $layer => $name) {
     expect(isset(Dawdle\LAYERS[$layer]) && str_contains($doc, "| `$layer` | $name |"), "documented layer name: $layer");
 }
-$titles = [['dataset_churn'], ['destructive_db_reset', 'setup'], ['destructive_db_reset', 'body'], ['factory_cascade'], ['factory_loop'], ['gc_thrashing'],
+$titles = [['dataset_churn'], ['destructive_db_reset', 'setup'], ['destructive_db_reset', 'body'], ['explicit_gc'], ['factory_cascade'], ['factory_loop'], ['gc_thrashing'],
     ['growing_managed_set'], ['heavy_identity_map'], ['kernel_reboot_churn'], ['lazy_loading'], ['memory_retention'], ['outbound_http'],
     ['over_booted_test'], ['password_hashing'], ['profiler_in_test'], ['repeated_fixture_world'], ['repeated_reads', 'body'],
     ['repeated_reads', 'request'], ['repeated_reads', 'factory'], ['shared_lifecycle', 'setup'], ['shared_lifecycle', 'teardown'], ['sleep'], ['slow_sql']];
 foreach ($titles as $names) {
     [$kind, $scope] = $names + [1 => null];
-    $title = Dawdle\findingTitle(['kind' => $kind, 'scope' => $scope ?? '', 'cases' => 7777, 'peak_select_count' => 7777]);
+    $title = Dawdle\findingTitle(['kind' => $kind, 'scope' => $scope ?? '', 'cases' => 7777, 'peak_select_count' => 7777, 'calls' => 7777,
+        'packages' => ['PACKAGE']]);
     $row = "| `$kind`" . ($scope !== null ? " (`$scope`)" : '') . ' | ' . str_replace('7,777', 'N', $title) . ' |';
     expect(str_contains($doc, $row), "documented title: $row");
 }
