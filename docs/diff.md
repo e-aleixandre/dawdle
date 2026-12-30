@@ -53,7 +53,7 @@ repeated runs of the same suite **without profiling**.
 ## Slower, or on a busier machine?
 
 Case time also grows when other programs keep the machine busy. With [CPU time](report.md#cpu-time) in both reports,
-the comparison shows both, and says how to read them when they disagree. Here a change halved the sorting
+the comparison shows both, and adds a note when they change in different ways. Here a change halved the sorting
 that a small suite does, and the second run had to share its processor with two other programs:
 
 ```text
@@ -61,19 +61,18 @@ Dawdle diff | base -> head | 80 -> 80 cases
   Cases         12741.820 ms ->  17520.156 ms  +4778.336 ms (+37.5%)
   PHP CPU        6243.081 ms ->   3115.266 ms  -3127.815 ms (-50.1%)
 ...
-Tests took 37.5% longer and used 50.1% less CPU: the code does less work, and they waited more. A busier machine does that, and so does a slower database, network or lock. Repeat both runs on an equally idle machine before you call it a regression.
+Tests took 37.5% more time and used 50.1% less CPU (PHP + children). Besides the code, machine load, external waits and changes in parallelism can move time and CPU apart, so time alone does not prove that the code is slower or faster. Look at the layers and counts, and repeat both runs with the same tests and machine load.
 Regression thresholds exceeded: wall_ns (they do not look at CPU)
 ```
 
-The difference between the two changes is time not spent computing. The note appears when it is more than half of the
-larger change and at least one of them is 15% or more, and 100 ms. A CPU change below 15% reads as about the same
-work, because runs of the same code differ by nearly that much on a busy server. The note adds up PHP and its child
-processes, and so does the `CPU` beside each file.
+The note gives the two changes as measured, with PHP and its child processes added up, as in the CPU beside each file. It
+appears when time or CPU changed by at least 15% and 100 ms, and the two changes differ by more than half of the larger one.
 
-**It cannot tell a busier machine from a real wait**, such as a slower query, a lock or a new sleep: PHP does not
-compute in any of them, and the CPU of a database server is not visible. Look at the layers and the counts, and
-repeat both runs on an equally idle machine. The opposite is also possible: tests that take the same time while the
-code uses more CPU, on a machine that was calmer.
+**It does not say why.** Dawdle cannot tell a busier machine from a slower query, a lock or a new sleep, and the CPU of a
+database server is not visible. Nor is time minus CPU the time spent waiting: threads and child processes can compute
+while the test waits. CPU is not a count of work either: the same code used 14% more in one run than in
+another on a busy server. So look at the layers and counts of the comparison (did `sleep`, SQL or garbage
+collection change?), and repeat both runs with the same tests on an equally busy machine.
 
 When only one report has CPU time, a warning says so and it is not compared.
 
@@ -93,7 +92,6 @@ minimum despite a 60% increase. 500 → 600 ms meets both conditions.
 Runner startup, individual files, layers and findings are diagnostic only.
 These thresholds filter small changes; they are not a statistical test. They do not look at
 CPU time either: on a busier machine `wall_ns` can go over its limit when the code did not change.
-Read `cpu_note` before you call it a regression.
 
 - **0:** valid comparison, unless the opt-in gate below fired.
 - **1:** `--fail-on-regression` and at least one threshold pair triggered.
@@ -119,7 +117,7 @@ zero for the calculation.
 - `warnings`: list of strings. `thresholds`: effective `max_wall_pct`,
   `min_wall_delta_ms`, `max_sql_pct`, `min_sql_delta`. `regressions`: list of
   triggered metric names, populated even without `--fail-on-regression`.
-- `cpu_note`: string, only when [case time and CPU disagree](#slower-or-on-a-busier-machine).
+- `cpu_note`: string, only when [case time and CPU change in different ways](#slower-or-on-a-busier-machine).
 - `totals`: metrics for `wall_ns`, `cpu_ns` and `child_cpu_ns` (when both reports measured CPU), `runner_ns` (whole command, or longest shard for a [merged report](merge.md)), `sql_ops`,
   `factory_sql_ops`, `sleeps`, `gc_calls` and `kernel_inits`, plus
   `outside_ns` (`outside.wall_ns`) when both reports have an `outside` block.

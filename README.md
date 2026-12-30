@@ -49,7 +49,7 @@ THEN
 
 Open the file, confirm the cause, then make one change and time the suite again without Dawdle. The times show where to look, not how much you will save. Here the merged fix kept the hashing cost and reused the migrated database instead.
 
-Beside the time of the suite and its slowest tests, Dawdle shows the CPU that PHP used, so you can tell a test that computes from one that waits, and [a slower change from a busier machine](docs/diff.md#slower-or-on-a-busier-machine). It cannot see the CPU of your database server.
+Beside the time of the suite and its slowest tests, Dawdle shows the CPU that PHP used, which helps to tell a test that computes from one that waits. When you compare two runs, it says when [time and CPU change in different ways](docs/diff.md#slower-or-on-a-busier-machine), as on a busier machine. It cannot see the CPU of your database server.
 
 When time stands out but Dawdle finds no specific cause, it says so, points to the heaviest file and lists the known causes next. When nothing reaches the threshold (10 ms by default), it says `Nothing above 10 ms stands out.` and lists the slowest tests.
 

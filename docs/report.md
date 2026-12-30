@@ -114,14 +114,16 @@ The run's outcome, `totals`, `outside` (when present), `excluded` and `findings`
 
 ### CPU time
 
-`wall_ns` is elapsed time: it grows when the test computes, when it waits and when other programs keep the processor busy. `cpu_ns` is only the time a processor spent running PHP, so it tells computing from waiting, and changes much less with the load of the machine. Both are in `totals`, in each file and in each `slowest` case.
+`wall_ns` is elapsed time: it grows when the test computes, when it waits and when other programs keep the processor busy. `cpu_ns` is only the time a processor spent running PHP, so it helps to tell computing from waiting, and changes much less with the load of the machine. Both are in `totals`, in each file and in each `slowest` case.
 
 - **`cpu_ns`:** the PHP process inside the test cases, user and system time, **with all its threads** (some image and compression libraries start them). With threads it can be more than `wall_ns`.
 - **`child_cpu_ns`:** the child processes that ended and that PHP waited for during the case, with the children they waited for in turn. It is never part of `cpu_ns`. A child counts whole in the case where PHP collects it (`proc_close()`, `exec()`, `pcntl_wait()`, Symfony's `Process` when it sees the end), so one started in a test and stopped in `tearDownAfterClass` counts in none. Nor does one that PHP never collects or that detaches.
 - **Not included:** the CPU of a database, Redis or browser server, which is never visible from PHP: a heavy query looks like waiting. SQLite is the exception, because it runs inside PHP. Work [outside the tests](#outside-cases) and excluded cases have no CPU time.
+- **Do not add the two up as the CPU of the whole run when a test starts another profiled suite.** With [`--children`](#parallel-runners), the inner suite's CPU is in `cpu_ns` of its own cases and again in `child_cpu_ns` of the test that started it. PHPUnit's process isolation and ParaTest do not have this overlap.
+- **When the system refuses a reading,** that case has no CPU time. The totals and files leave it out too, since a partial sum would pass for the whole one; the other `slowest` cases keep theirs.
 - **Dawdle's own work** inside a case counts in `cpu_ns`, as it does in `wall_ns`: compare profiled runs only with profiled runs. Writing the trace and the report is in neither. See [what Dawdle costs](https://github.com/e-aleixandre/dawdle/blob/main/bench/README.md).
 - **Not by layer or finding.** Reading CPU time takes a system call, about ten times a clock read (250 ns against 26 ns on Linux x86-64). Once at each end of a case that is below a microsecond per test. Once per observed call it added 7% to 10% of CPU to two small suites of short calls, and would count its own cost in the fastest ones, such as row fetches.
-- **It is not exact.** The same code used between 4.95 and 5.66 s in twelve runs on a busy shared server: processors that share caches and power slow each other down. Do not read differences of a few percent.
+- **It is not exact.** The same code used between 4.95 and 5.66 s in twelve runs on a busy shared server: processors that share caches and power slow each other down. Do not read much into differences of a few percent.
 
 Reports up to 0.9.0 do not have these fields. Absent means not measured, never zero.
 
@@ -731,14 +733,14 @@ THEN
          ../../integration/LaravelSuiteTest.php:54
 
 SLOWEST TESTS
-  125 ms  ../../integration/LaravelSuiteTest.php::testFixtureCount (CPU 121 ms)
-  100 ms  ../../integration/LaravelSuiteTest.php::testFixtureFirstCase (CPU 99 ms)
-  100 ms  ../../integration/LaravelSuiteTest.php::testFixtureSecondCase (CPU 98 ms)
+  125 ms  ../../integration/LaravelSuiteTest.php::testFixtureCount (PHP CPU 121 ms)
+  100 ms  ../../integration/LaravelSuiteTest.php::testFixtureFirstCase (PHP CPU 99 ms)
+  100 ms  ../../integration/LaravelSuiteTest.php::testFixtureSecondCase (PHP CPU 98 ms)
 
 WHERE TEST TIME WENT
   Eloquent 33.6%, Laravel factories 21.7%, class loading 21.3%, SQL 10.1%,
   Laravel database layer 5.8%
-  PHP used 518 ms of CPU, 96.3% of test time.
+  PHP used 518 ms of CPU in 538 ms of test time.
   No specific cause found for class loading.
   Database drivers: sqlite
 
@@ -755,7 +757,7 @@ In this order:
    - `Seen in` is the first example, the one with most time, unless `Open` already names it.
    - A layer that no finding explains (it has `top_files`) says `Cause    No specific cause found.` and how much of the time its heaviest file holds. Its advice is under `Check` instead of `Try`.
 4. **`THEN`:** the next five findings with a known cause, in the JSON's order and without their advice. If `START HERE` has no known cause, it says that these follow. The first `repeated_reads` with ten or more repeats after those is added too, with the reason: a slower database makes it cost more. `overlaps other findings` explains why a larger share can come after a smaller one.
-5. **`SLOWEST TESTS`:** the three slowest, with the [CPU](#cpu-time) each used: much less than its time means that it mostly waits. The rows of a parametrized test look the same here; `case_index` tells them apart in the JSON.
+5. **`SLOWEST TESTS`:** the three slowest, with the [CPU](#cpu-time) that PHP used in each: much less than its time means that PHP mostly waits. The rows of a parametrized test look the same here; `case_index` tells them apart in the JSON.
 6. **`WHERE TEST TIME WENT`:** the five layers with most time, which count time once; the layer hotspots without a known cause, other than the one in `START HERE`; the suite's [CPU time](#cpu-time), saying when a database server's is missing from it; and the database drivers.
 7. How many findings are only in the JSON report, and the time of the largest of them. Layers named under `WHERE TEST TIME WENT` are not counted.
 
