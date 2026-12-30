@@ -11,8 +11,8 @@ const DIFF_THRESHOLDS = [
     'max_sql_pct' => 10, 'min_sql_delta' => 20,
 ];
 
-/** A time change counts for the CPU note from this size: docs/diff.md. */
-const CPU_NOTE_MIN_PCT = 5;
+/** Runs of the same code on a shared machine differ by up to this much CPU: see docs/diff.md. */
+const CPU_NOTE_MIN_PCT = 15;
 const CPU_NOTE_MIN_NS = 100_000_000;
 
 /** @return array{base:int, head:int, delta:int, pct:?float} */
@@ -49,8 +49,8 @@ function cpuNote(array $wall, array $cpu): ?string
     };
     return sprintf('Tests took %s and used %s CPU: %s, and they waited %s.', $size($wall, 'longer', 'less time', 'the same time'),
         $size($cpu, 'more', 'less', 'the same'),
-        ['the code does less work', 'the work is about the same', 'the code does more work'][$work + 1], $waiting > 0 ? 'more' : 'less')
-        . ($waiting > 0 ? ' A busier machine does that, and so does a slower database, network, lock or sleep. Repeat both runs on an equally idle machine before you call it a regression.'
+        ['the code does less work', 'about the same work', 'the code does more work'][$work + 1], $waiting > 0 ? 'more' : 'less')
+        . ($waiting > 0 ? ' A busier machine does that, and so does a slower database, network or lock. Repeat both runs on an equally idle machine before you call it a regression.'
             : ' A less busy machine does that too. Repeat both runs on an equally idle machine before you call it an improvement.');
 }
 

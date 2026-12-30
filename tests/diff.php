@@ -372,11 +372,12 @@ try {
     foreach ([
         'same' => [[100, 50], [103, 51], null], 'both slower' => [[100, 50], [120, 65], null], 'both faster' => [[100, 50], [60, 20], null],
         'less CPU in a slower run' => [[1000, 600], [1030, 420], '~^Tests took 3\.0% longer and used 30\.0% less CPU: the code does less work, and they waited more\..* a regression\.$~'],
-        'busier machine' => [[100, 80], [140, 82], '~^Tests took 40\.0% longer and used 2\.5% more CPU: the work is about the same, and they waited more\.~'],
-        'mostly waiting' => [[100, 80], [160, 90], '~the code does more work, and they waited more\.~'],
+        'busier machine' => [[100, 80], [140, 82], '~^Tests took 40\.0% longer and used 2\.5% more CPU: about the same work, and they waited more\.~'],
+        'mostly waiting' => [[100, 80], [200, 100], '~the code does more work, and they waited more\.~'],
         'calmer machine' => [[140, 80], [100, 80], '~^Tests took 28\.6% less time and used the same CPU: .* waited less\..* an improvement\.$~'],
         'more CPU, same time' => [[100, 50], [100, 70], '~took the same time and used 40\.0% more CPU: the code does more work, and they waited less\.~'],
         'less CPU, all of it in the time' => [[300, 20], [290, 10], null],
+        'noise' => [[1175, 552], [1176, 515], null],
         'from no CPU' => [[10, 0], [10, 5], '~used 100\.0% more CPU~'],
     ] as $name => [$was, $is, $note]) {
         [$j, $c] = jdiff(cpuReport($was[0] * $s, $was[1] * $s), cpuReport($is[0] * $s, $is[1] * $s), ['--fail-on-regression']);
@@ -390,7 +391,7 @@ try {
     [$j] = jdiff(cpuReport(100_000_000, 10_000_000), cpuReport(199_000_000, 10_000_000));
     check(!isset($j['cpu_note']), 'too short to read');
     [, $o] = dawdle([write('b.json', cpuReport(100 * $s, 80 * $s)), write('h.json', cpuReport(140 * $s, 60 * $s))]);
-    check(preg_match('~  PHP CPU +80000\.000 ms -> +60000\.000 ms  -20000\.000 ms \(-25\.0%\)\n.*^Tests took 40\.0% longer .*\nRegression thresholds exceeded: wall_ns\n~ms', $o) === 1
+    check(preg_match('~  PHP CPU +80000\.000 ms -> +60000\.000 ms  -20000\.000 ms \(-25\.0%\)\n.*^Tests took 40\.0% longer .*\nRegression thresholds exceeded: wall_ns \(they do not look at CPU\)\n~ms', $o) === 1
         && str_contains($o, "tests/A.php  CPU -20000.000 ms (-25.0%)\n") && !str_contains($o, 'Child CPU'), "human CPU: $o");
     // A report without CPU says nothing about it: absent is not zero.
     foreach ([[report(), cpuReport($s, $s), ['CPU time is only in the head report, so it is not compared.']],

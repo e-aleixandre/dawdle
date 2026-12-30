@@ -112,7 +112,7 @@ function humanDiff(array $diff): void
         echo $diff['cpu_note'], "\n";
     }
     if ($diff['regressions']) {
-        echo 'Regression thresholds exceeded: ', implode(', ', $diff['regressions']), "\n";
+        echo 'Regression thresholds exceeded: ', implode(', ', $diff['regressions']), isset($diff['cpu_note']) && in_array('wall_ns', $diff['regressions'], true) ? ' (they do not look at CPU)' : '', "\n";
     }
     $layers = array_filter((array) $diff['layers_ns'], static fn(array $c): bool => $c['delta'] !== 0);
     uasort($layers, static fn(array $a, array $b): int => abs($b['delta']) <=> abs($a['delta']));
