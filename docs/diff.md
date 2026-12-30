@@ -70,8 +70,8 @@ appears when time or CPU changed by at least 15% and 100 ms, and the two changes
 
 **It does not say why.** Dawdle cannot tell a busier machine from a slower query, a lock or a new sleep, and the CPU of a
 database server is not visible. Nor is time minus CPU the time spent waiting: threads and child processes can compute
-while the test waits. CPU is not a count of work either: the same code used 14% more in one run than in
-another on a busy server. So look at the layers and counts of the comparison (did `sleep`, SQL or garbage
+while the test waits. CPU is not a count of work either: the same code used up to 20% more in one run
+than in another on a busy server. So look at the layers and counts of the comparison (did `sleep`, SQL or garbage
 collection change?), and repeat both runs with the same tests on an equally busy machine.
 
 When only one report has CPU time, a warning says so and it is not compared.

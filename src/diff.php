@@ -11,7 +11,7 @@ const DIFF_THRESHOLDS = [
     'max_sql_pct' => 10, 'min_sql_delta' => 20,
 ];
 
-/** Smaller changes of time or CPU get no note: runs of the same code differ by nearly that much. */
+/** Smaller changes of time or CPU get no note. A larger one can still be noise: see docs/diff.md. */
 const CPU_NOTE_MIN_PCT = 15;
 const CPU_NOTE_MIN_NS = 100_000_000;
 

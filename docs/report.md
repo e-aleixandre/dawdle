@@ -123,7 +123,7 @@ The run's outcome, `totals`, `outside` (when present), `excluded` and `findings`
 - **When the system refuses a reading,** that case has no CPU time. The totals and files leave it out too, since a partial sum would pass for the whole one; the other `slowest` cases keep theirs.
 - **Dawdle's own work** inside a case counts in `cpu_ns`, as it does in `wall_ns`: compare profiled runs only with profiled runs. Writing the trace and the report is in neither. See [what Dawdle costs](https://github.com/e-aleixandre/dawdle/blob/main/bench/README.md).
 - **Not by layer or finding.** Reading CPU time takes a system call, about ten times a clock read (250 ns against 26 ns on Linux x86-64). Once at each end of a case that is below a microsecond per test. Once per observed call it added 7% to 10% of CPU to two small suites of short calls, and would count its own cost in the fastest ones, such as row fetches.
-- **It is not exact.** The same code used between 4.95 and 5.66 s in twelve runs on a busy shared server: processors that share caches and power slow each other down. Do not read much into differences of a few percent.
+- **It is not exact.** The same code used up to 20% more CPU in one run than in another on a busy shared server: processors that share caches and power slow each other down. Repeat a run before you trust a difference of that size.
 
 Reports up to 0.9.0 do not have these fields. Absent means not measured, never zero.
 
