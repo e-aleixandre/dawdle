@@ -182,6 +182,10 @@ expect(!isset($http['hotspot']) && count($http['outbound_http']) === 1 && $http[
 $bySite = array_column($waited('Test.php:9')['outbound_http'], null, 'site');
 expect($bySite['Test.php:4']['exposed_ns'] === 3_000_000 && !isset($bySite['Test.php:4']['examples'][0]['stream_wait_ns'])
     && $bySite['Test.php:9']['exposed_ns'] === 1_000_000, 'a stream wait keeps its own caller');
+// The same place, known or not, is one finding: a case never counts twice in it.
+$unknown = $waited('', '')['outbound_http'];
+expect(count($unknown) === 1 && $unknown[0]['cases'] === 1 && count($unknown[0]['examples']) === 1 && $unknown[0]['exposed_ns'] === 4_000_000,
+    'a wait and a request without a caller');
 
 $autoload = sample(['Autoload' => [50, 5_000_000]], runtimeRow(5 << 20));
 expect(!findings(sample() . $autoload), 'cold autoload control');

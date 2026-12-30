@@ -92,10 +92,10 @@ function caseFindings(Findings $findings, array $identity, array $m, array $grou
             ['exposed_ns' => $layers['process'], 'spawns' => $m['spawns']]);
     }
     if (isset($leads['http_wait'])) {
-        // PHP's HTTP streams can belong to any client: only a request from the same place is known to be the one waited for.
+        // PHP's HTTP streams can belong to any client, so a wait keeps its own place. In the same place, known or not, it is one finding.
         [$where, $wait] = located($leads['http_wait']);
         $request = $leads['outbound_http'] ?? null;
-        if ($where && $request !== null && located($request)[0] === $where) {
+        if ($request !== null && located($request)[0] === $where) {
             $leads['outbound_http'] = ['exposed_ns' => $request['exposed_ns'] + $wait['stream_wait_ns']] + $request + $wait;
         } else {
             $emit('outbound_http', $where, 'generic', $wait + ['exposed_ns' => $wait['stream_wait_ns']]);
