@@ -59,7 +59,7 @@ echo 'OK: compiler, reusable private cache, phpize, spool validation'
 # Run one family's integration cases in its project and check every report.
 integration() {
     case $1 in
-        orm) tests='PrepareTest RuntimeTest RetentionTest RecoveryTest FiberTest FiberResetTest DepthTest ObservationTest AdapterTest ToolsTest KernelTest ComponentsTest DoctrineSuiteTest DoctrineDiagnosticsTest DoctrineReadsTest FoundryCascadeTest FoundryFactoryLoopTest FlushCascadeTest CallSiteTest SqlFloodTest RepeatedReadTimeTest DoctrineResetTest DriverTest' ;;
+        orm) tests='PrepareTest RuntimeTest RetentionTest RecoveryTest FiberTest FiberResetTest DepthTest ObservationTest AdapterTest ToolsTest KernelTest ComponentsTest DoctrineSuiteTest DoctrineDiagnosticsTest DoctrineReadsTest FoundryCascadeTest FoundryFactoryLoopTest FlushCascadeTest CallSiteTest SqlFloodTest RepeatedReadTimeTest DoctrineResetTest DriverTest CpuTest' ;;
         modern) tests='HookTest IsolationTest EcosystemTest LazyDatabaseTest MigrationsTest SchemaDumpTest TruncationTest LaravelSuiteTest LaravelBootTest LaravelCachedConfigTest LaravelCachedBootTest LaravelDiagnosticsTest CakeOrmTest PestFileTest LaravelReadsTest LazyFiberTest LaravelCascadeTest LaravelFactoryLoopTest InfrastructureTest TransportTest VendorPathTest SideEffectsTest IsolatedFixtureTest Lifecycle SharedReset HookTable PestLifecycle SharedChild DatasetChurn PestDatasetChurn' ;;
     esac
     # mysqli needs a MySQL or MariaDB server; CI provides one.

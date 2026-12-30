@@ -60,7 +60,7 @@ function runtimeRow(int $growth, int $collected = 0): string
     $start = max(0, -$growth);
     $end = max(0, $growth);
     $peak = max($start, $end);
-    return "M\t$start\t$end\t$start\t$peak\t$collected\t0\t0\t0\t\t\n";
+    return "M\t$start\t$end\t$start\t$peak\t$collected\t0\t0\t0\t\t\t0\t0\n";
 }
 
 $gc = ['GC' => [3, 5_000_000]];
@@ -596,7 +596,7 @@ expect($waiting['totals']['layers_ns']['setup'] === 6_000_000 && !in_array('setu
 echo "OK: finding order\n";
 
 // Recipes check what the run already shows before suggesting a change.
-$fixtureTrace = static fn(int $cases): string => "W\t4\n" . str_repeat($fixture(7_000_000, 'Isolated'), $cases) . "END\n";
+$fixtureTrace = static fn(int $cases): string => "W\t5\n" . str_repeat($fixture(7_000_000, 'Isolated'), $cases) . "END\n";
 $isolatedSpool = sys_get_temp_dir() . '/dawdle-isolated-' . getmypid();
 mkdir($isolatedSpool, 0700);
 try {
@@ -930,8 +930,8 @@ $workerSpool = sys_get_temp_dir() . '/dawdle-workers-' . getmypid();
 mkdir($workerSpool, 0700);
 try {
     $one = sample(['Sleep' => [1, 5_000_000]], site: 'tests/Wait.php:3');
-    file_put_contents("$workerSpool/1-0.trace", "W\t4\n" . $one . "END\n");
-    file_put_contents("$workerSpool/2-0.trace", "W\t4\n" . $one . "END\n");
+    file_put_contents("$workerSpool/1-0.trace", "W\t5\n" . $one . "END\n");
+    file_put_contents("$workerSpool/2-0.trace", "W\t5\n" . $one . "END\n");
     $merged = Dawdle\readSpool($workerSpool, 0.0, serial: false);
     $s = found($merged, 'sleep')[0];
     expect($merged['totals']['tests'] === 2 && $s['cases'] === 2 && $s['files'] === 1 && $s['exposed_ns'] === 10_000_000,
@@ -1015,7 +1015,7 @@ $dataSpool = sys_get_temp_dir() . '/dawdle-dataset-' . getmypid();
 mkdir($dataSpool, 0700);
 try {
     foreach ([1, 2] as $worker) {
-        file_put_contents("$dataSpool/$worker-0.trace", "W\t4\n" . $rows(6) . "END\n");
+        file_put_contents("$dataSpool/$worker-0.trace", "W\t5\n" . $rows(6) . "END\n");
     }
     $split = Dawdle\readSpool($dataSpool, 0.0, serial: false);
     $joined = found($split, 'dataset_churn')[0];
@@ -1079,31 +1079,31 @@ $processSpool = sys_get_temp_dir() . '/dawdle-processes-' . getmypid();
 mkdir($processSpool, 0700);
 try {
     foreach ([1, 2, 3] as $worker) {
-        file_put_contents("$processSpool/$worker-0.trace", "W\t4\n" . sample(['Autoload' => [500, 8_000_000]]) . "END\n");
+        file_put_contents("$processSpool/$worker-0.trace", "W\t5\n" . sample(['Autoload' => [500, 8_000_000]]) . "END\n");
     }
     $isolated = found(Dawdle\readSpool($processSpool, 0.0, serial: false), 'hotspot');
     expect($isolated[0]['layer'] === 'autoload' && str_contains($isolated[0]['advice'], 'only one or two cases on average'), 'one process per case');
     // Each worker builds its cold container once: that is no invalidation.
     array_map('unlink', glob("$processSpool/*") ?: []);
     foreach ([1, 2] as $worker) {
-        file_put_contents("$processSpool/$worker-0.trace", "W\t4\n" . sample(['InitContainer' => [5, 5_000_000],
+        file_put_contents("$processSpool/$worker-0.trace", "W\t5\n" . sample(['InitContainer' => [5, 5_000_000],
             'BuildContainer' => [1, 2_000_000]]) . sample(['InitContainer' => [5, 5_000_000]]) . "END\n");
     }
     $cold = found(Dawdle\readSpool($processSpool, 0.0, serial: false), 'kernel_reboot_churn')[0];
     expect($cold['container_builds'] === 2 && str_contains($cold['advice'], 'disableReboot()'), 'cold builds across workers');
     // Eight workers, one of them running the only case: its six builds are no cold cache in eight processes.
     array_map('unlink', glob("$processSpool/*") ?: []);
-    file_put_contents("$processSpool/1-0.trace", "W\t4\n" . sample(['InitContainer' => [5, 5_000_000], 'BuildContainer' => [6, 2_000_000]]) . "END\n");
+    file_put_contents("$processSpool/1-0.trace", "W\t5\n" . sample(['InitContainer' => [5, 5_000_000], 'BuildContainer' => [6, 2_000_000]]) . "END\n");
     foreach (range(2, 8) as $worker) {
-        file_put_contents("$processSpool/$worker-0.trace", "W\t4\n" . sample() . "END\n");
+        file_put_contents("$processSpool/$worker-0.trace", "W\t5\n" . sample() . "END\n");
     }
     $lone = found(Dawdle\readSpool($processSpool, 0.0, serial: false), 'kernel_reboot_churn')[0];
     expect($lone['cases'] === 1 && str_contains($lone['advice'], 'built the kernel container 6 times') && !str_contains($lone['advice'], 'disableReboot'),
         'builds are compared with the processes that ran the cases');
     array_map('unlink', glob("$processSpool/*") ?: []);
-    file_put_contents("$processSpool/1-0.trace", "W\t4\n" . str_repeat(sample(['InitContainer' => [5, 5_000_000],
+    file_put_contents("$processSpool/1-0.trace", "W\t5\n" . str_repeat(sample(['InitContainer' => [5, 5_000_000],
         'BuildContainer' => [1, 2_000_000]]), 4) . "END\n");
-    file_put_contents("$processSpool/2-0.trace", "W\t4\n" . sample() . "END\n");
+    file_put_contents("$processSpool/2-0.trace", "W\t5\n" . sample() . "END\n");
     expect(!str_contains(found(Dawdle\readSpool($processSpool, 0.0, serial: false), 'kernel_reboot_churn')[0]['advice'], 'disableReboot'),
         'one worker rebuilding its container');
 } finally {

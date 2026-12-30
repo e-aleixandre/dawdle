@@ -81,6 +81,13 @@ function report(array $totals = [], array $top = [], ?array $files = null, ?arra
     ];
 }
 
+/** A report of one file that measured CPU. */
+function cpuReport(int $wall, int $cpu, int $children = 0): array
+{
+    $used = ['cpu_ns' => $cpu, 'child_cpu_ns' => $children];
+    return report(['wall_ns' => $wall] + $used, [], ['tests/A.php' => fileMetrics($wall, 100, 4) + $used + ['layers_ns' => ['body' => $wall]]]);
+}
+
 function with(array $r, array $path, mixed $v): array
 {
     $ref = &$r;

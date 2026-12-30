@@ -59,7 +59,7 @@ function criticalPath(array $units): array
 function mergeReports(array $paths, int $buckets): array
 {
     $aggregate = new Aggregate();
-    $units = $warnings = [];
+    $units = $warnings = $cpu = [];
     $exit = $incomplete = 0;
     // Bound each summand so sums remain integers, including on malformed input.
     $limit = intdiv(PHP_INT_MAX, count($paths));
@@ -75,6 +75,9 @@ function mergeReports(array $paths, int $buckets): array
         $aggregate->append(shardData($doc, $limit));
         $unit = runInfo($doc) + ['name' => basename($path), 'runner_ns' => $doc->runner_ns, 'wall_ns' => $doc->totals->wall_ns];
         $units[] = $unit;
+        if ($doc->totals->tests) {
+            $cpu[isset($doc->totals->cpu_ns) ? 'measured' : 'missing'][] = $id;
+        }
         $exit = $exit ?: $doc->runner_exit;
         $incomplete += $doc->incomplete_processes;
         foreach (['runner_exit', 'incomplete_processes', 'invalid_tests', 'clipped_tests'] as $key) {
@@ -91,6 +94,9 @@ function mergeReports(array $paths, int $buckets): array
     if (versionsDiffer($dawdle)) {
         $warnings[] = 'Dawdle versions differ across shards (' . implode(', ', array_unique($dawdle)) . '): the same time can be in another layer or finding.';
         $dawdle = ['mixed'];
+    }
+    if (isset($cpu['measured'], $cpu['missing'])) {
+        $warnings[] = 'CPU time left out: not measured in shard ' . implode(', ', $cpu['missing']) . '.';
     }
     $thresholds = array_map(static fn(array $unit): float => $unit['min_ms'], $units);
     $min = max($thresholds);

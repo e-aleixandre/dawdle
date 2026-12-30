@@ -28,6 +28,8 @@ final class Aggregate
     /** Every report counted its excluded cases by reason; shards from older versions did not. */
     private bool $reasons = true;
     private bool $profilerCoverage = true;
+    /** Every report with cases measured CPU: a partial sum would pass for the whole one. */
+    private bool $cpuCoverage = true;
 
     public function __construct()
     {
@@ -43,6 +45,7 @@ final class Aggregate
         if ($totals['tests'] && !isset($totals['symfony_profiler_cases'])) {
             $this->profilerCoverage = false;
         }
+        $this->cpuCoverage = $this->cpuCoverage && (!$totals['tests'] || isset($totals['cpu_ns']));
         $this->drivers += array_fill_keys($report['database_drivers'] ?? [], true);
         $this->processes += $report['processes'] ?? 1;
         foreach ($report['files'] as $path => $metrics) {
@@ -116,6 +119,11 @@ final class Aggregate
         // Old shards may have omitted findings below their threshold. Never infer coverage from them.
         if (!$this->profilerCoverage) {
             unset($totals['symfony_profiler_cases']);
+        }
+        if (!$this->cpuCoverage) {
+            $cpu = array_flip(CPU_METRICS);
+            $totals = array_diff_key($totals, $cpu);
+            $this->files = array_map(static fn(array $file): array => array_diff_key($file, $cpu), $this->files);
         }
         $drivers = array_keys($this->drivers);
         sort($drivers);

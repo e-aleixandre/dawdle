@@ -47,6 +47,8 @@ static void measurement_rows(void)
     trace_number(ev->sleep.sql_between);
     trace_number(ev->process.commands);
     site_fields(&ev->process.site.site);
+    trace_number((uint64_t)probe_case.cpu.process);
+    trace_number((uint64_t)probe_case.cpu.children);
     trace_end_line();
     if (ev->setup.ops || ev->setup.flushes || ev->setup.builds || ev->setup.loads) {
         trace_tag('A');

@@ -120,6 +120,13 @@ try {
     file_put_contents($f, $case . "END\nT\n");
     check(fails(fn() => analyze($f)), 'data after footer');
 
+    // CPU is in the suite, the file and the slowest cases, never in an excluded case or the layers.
+    $ok(str_replace(RUNTIME_ROW, str_replace("\t0\t0\n", "\t7\t3\n", RUNTIME_ROW), $case) . "I\tfiber\tTest.php\tbad\n" . $case);
+    $r = analyze($f);
+    foreach ([$r['totals'], $r['files']['Test.php'], $r['slowest'][0]] as $m) {
+        check($m['cpu_ns'] === 7 && $m['child_cpu_ns'] === 3, 'CPU time');
+    }
+
     $ok($case . $case);
     $r = analyze($f);
     $sleep = found($r, 'sleep')[0];
@@ -166,7 +173,7 @@ try {
 $spool = sys_get_temp_dir() . '/dawdle-spool-' . getmypid();
 mkdir($spool, 0700);
 try {
-    file_put_contents("$spool/1-0.trace", "W\t4\n" . $case . "END\n");
+    file_put_contents("$spool/1-0.trace", "W\t5\n" . $case . "END\n");
     file_put_contents("$spool/2-0.trace", '');
     $r = Dawdle\readSpool($spool, 10.0, serial: false);
     check($r['partial'] === true && $r['incomplete_processes'] === 1 && $r['totals']['tests'] === 1, 'empty trace is an incomplete process');

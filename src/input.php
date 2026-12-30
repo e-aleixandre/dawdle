@@ -55,6 +55,11 @@ function validateCaseLists(stdClass $doc, string $error): void
             if (!isset($doc->files->{$entry->file}) || count($seen) > $doc->totals->tests || !counter($entry->$metric ?? null)) {
                 throw new RuntimeException("$error valid case files and timings.");
             }
+            foreach ($list === 'slowest' ? CPU_METRICS : [] as $key) {
+                if (property_exists($entry, $key) && !counter($entry->$key)) {
+                    throw new RuntimeException("$error valid case CPU times.");
+                }
+            }
         }
     }
 }
@@ -146,7 +151,12 @@ function readReport(string $path, string $side): stdClass
         throw new RuntimeException("$error with a positive workers count.");
     }
     $t = $doc->totals;
-    foreach (['tests', 'invalid_tests', 'clipped_tests', 'wall_ns', ...ACTIVITY_COUNTERS] as $key) {
+    // Reports up to 0.9.0 measure no CPU: absent is not zero.
+    $cpu = array_values(array_filter(CPU_METRICS, static fn(string $key): bool => property_exists($t, $key)));
+    if ($cpu && $cpu !== CPU_METRICS) {
+        throw new RuntimeException("$error totals with cpu_ns and child_cpu_ns, or neither.");
+    }
+    foreach (['tests', 'invalid_tests', 'clipped_tests', 'wall_ns', ...$cpu, ...ACTIVITY_COUNTERS] as $key) {
         // With every case excluded, the producer omits the activity counters.
         if (in_array($key, ACTIVITY_COUNTERS, true) && $t->tests === 0 && !property_exists($t, $key)) {
             $t->$key = 0;
@@ -173,7 +183,7 @@ function readReport(string $path, string $side): stdClass
         throw new RuntimeException("$error totals.excluded_by_reason.");
     }
     validateLayers($t, $error);
-    foreach (['tests', 'wall_ns', 'sql_ops'] as $key) {
+    foreach (['tests', 'wall_ns', 'sql_ops', ...$cpu] as $key) {
         $sum = 0;
         foreach ((array) $doc->files as $file) {
             if (!counter($file->$key ?? null) || ($key === 'tests' && !$file->tests)) {

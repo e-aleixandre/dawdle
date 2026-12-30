@@ -166,10 +166,20 @@ try {
     $many = merged(array_fill(0, 5, $paths[0]));
     check(count($many['slowest']) === 10 && $many['findings'][0]['cases'] === 15
         && array_column($many['findings'][0]['examples'], 'case_index') === [1, 4, 7], 'bounded, stable ties');
+    // CPU adds up like case time, in the suite and in each file. A shard that did not measure it leaves no partial sum.
+    $measured = [write('cpu-a.json', cpuReport(3_000_000_000, 2_000_000_000, 5)), write('cpu-b.json', cpuReport(1_000_000_000, 500_000_000, 7))];
+    $cpu = merged([...$measured, '--out', 'cpu.json']);
+    foreach ([$cpu['totals'], $cpu['files']['tests/A.php']] as $sum) {
+        check($sum['cpu_ns'] === 2_500_000_000 && $sum['child_cpu_ns'] === 12 && $cpu['warnings'] === [], 'CPU summed');
+    }
+    $mixed = merged([$paths[1], ...$measured]);
+    check(!isset($mixed['totals']['cpu_ns']) && !isset($mixed['totals']['child_cpu_ns']) && !str_contains(json_encode($mixed['files']), 'cpu_ns')
+        && $mixed['warnings'] === ['CPU time left out: not measured in shard 1.'], 'no partial CPU');
     $empty = report(['tests' => 0, 'invalid_tests' => 1, 'wall_ns' => 0, 'sql_ops' => 0, 'layers_ns' => new stdClass()],
         ['files' => new stdClass(), 'runner_ns' => 0, 'slowest' => [], 'findings' => []]);
     $zero = write('zero.json', $empty);
     $emptyDoc = merged([$zero, $zero, '--out', 'empty.json']);
+    check(merged([$zero, $measured[0]])['totals']['cpu_ns'] === 2_000_000_000, 'a shard without valid cases has no CPU to miss');
     check($emptyDoc['pipeline']['imbalance_ratio'] === null && $emptyDoc['totals']['invalid_tests'] === 2
         && offline('diff', ['empty.json', 'empty.json'])[0] === 0, 'all excluded, no division by zero');
 

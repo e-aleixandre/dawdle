@@ -78,6 +78,9 @@ function validate(string $name, string $raw, int $tests): array
     ensure($t['invalid_tests'] === (in_array($name, ['RecoveryTest', 'IsolationTest', 'DepthTest'], true) ? 1 : 0), "$name: invalid cases");
     ensure($t['clipped_tests'] === (in_array($name, ['SqlFloodTest', 'HookTable', 'RuntimeTest'], true) ? 1 : 0), "$name: clipped cases");
     ensure(array_sum(array_column($r['files'], 'tests')) === $t['tests'], "$name: file inventory");
+    foreach (['cpu_ns', 'child_cpu_ns'] as $cpu) {
+        ensure(array_sum(array_column($r['files'], $cpu)) === $t[$cpu], "$name: $cpu of the files does not add up");
+    }
     foreach ([$t, ...array_values($r['files'])] as $v) {
         ensure(array_sum($v['layers_ns']) === $v['wall_ns'], "$name: layers do not add up to wall time");
         ensure(
@@ -578,6 +581,23 @@ $checks = [
         ensure($r['excluded'][0]['reason'] === 'depth', 'depth overflow reported');
         ensure($r['slowest'][0]['method'] === 'testRecovered', 'case after overflow preserved');
         exact($r['totals'], ['Setup' => 1, 'Sleep' => 1], $name);
+    },
+
+    'CpuTest' => static function (string $raw, string $name): void {
+        $r = validate($name, $raw, 4);
+        $ms = static fn(int $ns): float => $ns / 1e6;
+        foreach ($r['slowest'] as $case) {
+            [$wall, $cpu, $children] = array_map($ms, [$case['wall_ns'], $case['cpu_ns'], $case['child_cpu_ns']]);
+            // Each case uses 200 ms of CPU, waits 300 ms, or both. The kernel's two CPU accounts differ by a few ms.
+            [$computes, $waits, $child] = ['testComputes' => [true, false, false], 'testWaits' => [false, true, false],
+                'testChildComputes' => [false, false, true], 'testComputesAndWaits' => [true, true, false]][$case['method']];
+            ensure($computes ? $cpu > 180 : $cpu < 100, "$name: {$case['method']} used $cpu ms of CPU");
+            ensure($child ? $children > 180 : $children === 0.0, "$name: {$case['method']} has $children ms of CPU in child processes");
+            ensure($cpu < $wall + 1 && (!$waits || $wall - $cpu > 290), "$name: {$case['method']} used $cpu ms of CPU in $wall ms");
+        }
+        foreach (['cpu_ns', 'child_cpu_ns'] as $cpu) {
+            ensure(array_sum(array_column($r['slowest'], $cpu)) === $r['totals'][$cpu], "$name: $cpu of the cases does not add up");
+        }
     },
 
     'IsolationTest' => static function (string $raw, string $name): void {

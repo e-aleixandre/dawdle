@@ -22,4 +22,4 @@ function found(array $report, string $kind): array
     return array_values(array_filter($report['findings'], static fn(array $f): bool => $f['kind'] === $kind));
 }
 
-const RUNTIME_ROW = "M\t0\t0\t0\t0\t0\t0\t0\t0\t\t\n";
+const RUNTIME_ROW = "M\t0\t0\t0\t0\t0\t0\t0\t0\t\t\t0\t0\n";

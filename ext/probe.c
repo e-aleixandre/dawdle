@@ -12,6 +12,7 @@
 #include "Zend/zend_exceptions.h"
 #include "Zend/zend_fibers.h"
 #include "Zend/zend_gc.h"
+#include <sys/resource.h>
 #include <time.h>
 
 #define GROUP_NAME(x) #x,
@@ -53,6 +54,23 @@ static inline ns now(void)
     struct timespec v;
     clock_gettime(CLOCK_MONOTONIC, &v);
     return (ns)v.tv_sec * 1000000000 + v.tv_nsec;
+}
+
+static inline ns timeval_ns(struct timeval v)
+{
+    return (ns)v.tv_sec * 1000000000 + (ns)v.tv_usec * 1000;
+}
+
+/* Reading CPU time is a system call, about ten times the cost of now(): read
+ * it at both ends of a case, never at every frame. */
+static struct cpu_time cpu_now(void)
+{
+    struct timespec v;
+    struct rusage children;
+    clock_gettime(CLOCK_PROCESS_CPUTIME_ID, &v);
+    getrusage(RUSAGE_CHILDREN, &children);
+    return (struct cpu_time){(ns)v.tv_sec * 1000000000 + v.tv_nsec,
+                             timeval_ns(children.ru_utime) + timeval_ns(children.ru_stime)};
 }
 
 int probe_observing(void)
@@ -190,6 +208,7 @@ static void name_case(zend_execute_data *e)
 static void begin_case(zend_execute_data *e, ns t)
 {
     struct test_case *c = &probe_case;
+    c->cpu = cpu_now();
     outside_pause(t);
     probe_outside.seen_case = 1;
     memset(&c->time, 0, sizeof c->time);
@@ -223,6 +242,9 @@ static void end_case(ns t)
         exclude_case();
         return;
     }
+    struct cpu_time cpu = cpu_now();
+    c->cpu.process = cpu.process - c->cpu.process;
+    c->cpu.children = cpu.children - c->cpu.children;
     record_case(t - c->start);
     c->running = 0;
     /* Leave the trace write out of both accounts. */

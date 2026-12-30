@@ -111,6 +111,12 @@ enum clip {
     CLIP_GC = 16        /* MAX_TIMED_SITES callers of gc_collect_cycles() */
 };
 
+/* CPU time of this process, all its threads included, and of the children it
+ * waited for, with theirs. */
+struct cpu_time {
+    ns process, children;
+};
+
 /* The TestCase::run invocation being timed. */
 struct test_case {
     int running;
@@ -120,6 +126,7 @@ struct test_case {
     struct case_frame stack[MAX_DEPTH];
     struct accounts time;
     ns start, prior, in_setup, in_http;
+    struct cpu_time cpu; /* As the case began; once it ends, what it used. */
     ns lazy_opened; /* When the current stretch of lazy loading began, read only while one is active. */
     char file[1024], label[512], method[256];
 };

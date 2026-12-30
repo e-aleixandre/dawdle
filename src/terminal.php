@@ -155,7 +155,7 @@ function humanFindings(array $doc): void
 
     echo "\nSLOWEST TESTS\n";
     foreach (array_slice($doc['slowest'], 0, 3) as $test) {
-        printf(" %7s  %s\n", duration($test['wall_ns']), testName($test));
+        printf(" %7s  %s%s\n", duration($test['wall_ns']), testName($test), testCpu($test));
     }
 
     $layers = array_filter($totals['layers_ns']);
@@ -166,6 +166,9 @@ function humanFindings(array $doc): void
     }
     echo "\nWHERE TEST TIME WENT\n";
     printParagraph(implode(', ', $shares), 2);
+    if (isset($totals['cpu_ns'])) {
+        printParagraph(suiteCpu($totals, $doc['database_drivers'] ?? []), 2);
+    }
     $unexplained = array_filter(array_slice($findings, 1, null, true), unexplained(...));
     if ($unexplained) {
         printParagraph('No specific cause found for ' . implode(', ', array_map(layerName(...), array_column($unexplained, 'layer'))) . '.', 2);
@@ -352,6 +355,30 @@ function layerTitle(string $layer): string
 function testName(array $test): string
 {
     return reportLabel("{$test['file']}::{$test['method']}");
+}
+
+/** Computing or waiting: the CPU beside a slow test's time.
+ * @param array<string, mixed> $test
+ */
+function testCpu(array $test): string
+{
+    if (!isset($test['cpu_ns'])) {
+        return '';
+    }
+    $children = $test['child_cpu_ns'] ?? 0;
+    return ' (CPU ' . duration($test['cpu_ns']) . ($children ? ', child processes ' . duration($children) : '') . ')';
+}
+
+/** @param array<string, mixed> $totals
+ * @param list<string> $drivers
+ */
+function suiteCpu(array $totals, array $drivers): string
+{
+    $children = $totals['child_cpu_ns'];
+    // SQLite runs inside PHP; any other database computes where Dawdle cannot see it.
+    return sprintf('PHP used %s of CPU, %s of test time%s%s.', duration($totals['cpu_ns']), share($totals['cpu_ns'], $totals['wall_ns']),
+        $children ? ', and its child processes ' . duration($children) : '',
+        array_diff($drivers, ['sqlite']) ? '; the database server\'s CPU is not visible' : '');
 }
 
 function duration(int $ns): string

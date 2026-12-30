@@ -73,6 +73,9 @@ const LAYERS = [
 const PEAK_METRICS = ['peak_template_count' => 1, 'factory_peak_template_count' => 1, 'factory_peak_select_count' => 1, 'max_depth' => 1,
     'max_sleep_ns' => 1, 'max_sql_op_ns' => 1, 'max_wait_ns' => 1, 'peak_mem_bytes' => 1, 'peak_increase_bytes' => 1];
 
+/** CPU time of PHP and of the child processes it waited for: both are there, or neither was measured. */
+const CPU_METRICS = ['cpu_ns', 'child_cpu_ns'];
+
 /** Slowest and excluded cases listed in the report. */
 const MAX_LISTED = 10;
 
@@ -344,7 +347,7 @@ function metrics(array $case, array $groups, array $scans, array $context): arra
     $noPdo = !isset($groups['Prepare']) && !isset($groups['Execute']) && !isset($groups['Direct']);
     return [
         'db_without_pdo_tests' => (int) ($hasDriver && $noPdo),
-        'tests' => 1, 'wall_ns' => (int) $case['wall'], 'layers_ns' => $layers, 'setup_ns' => (int) $case['setup'], 'http_ns' => (int) $case['http'],
+        'tests' => 1, 'wall_ns' => (int) $case['wall'], 'cpu_ns' => $context['cpu'], 'child_cpu_ns' => $context['childCpu'], 'layers_ns' => $layers, 'setup_ns' => (int) $case['setup'], 'http_ns' => (int) $case['http'],
         'setup_sql_ops' => $context['setupOps'] ?? 0, 'setup_flushes' => $context['setupFlushes'] ?? 0,
         'scans' => count($scans), 'flushes' => $groups['Flush']['calls'] ?? 0, 'visits' => $visits,
         'revisited' => array_sum(array_column($scans, 'revisited')), 'growth_ns' => $growth, 'growth_cases' => (int) ($growth > 0),
@@ -638,10 +641,11 @@ function readTrace($fp, ?bool &$complete = null, bool $allowEmpty = false, ?Fixt
                     }
                     break;
                 case 'M':
-                    if ($context !== null && $n === 10 && !isset($context['memoryStart']) && in_array($row[6], ['0', '1'], true)) {
+                    if ($context !== null && $n === 12 && !isset($context['memoryStart']) && in_array($row[6], ['0', '1'], true)) {
                         [$memoryStart, $memoryEnd, $peakStart, $peakEnd, $collected, $maxSleep, $interleaved, $commands] = ints(array_slice($row, 0, 8));
                         $context += compact('memoryStart', 'memoryEnd', 'peakStart', 'peakEnd', 'collected', 'maxSleep', 'interleaved', 'commands');
                         $context['processSite'] = location($row[8], $row[9]);
+                        [$context['cpu'], $context['childCpu']] = ints(array_slice($row, 10));
                         continue 2;
                     }
                     break;
@@ -795,7 +799,7 @@ function readTrace($fp, ?bool &$complete = null, bool $allowEmpty = false, ?Fixt
             $context['requestedGc'] = $requestedGc;
             $file = $paths[$case['file']] ??= relative($case['file']);
             $identity = ['file' => $file, 'method' => $case['method'], 'case_index' => $index];
-            $slowest[] = $identity + ['wall_ns' => $case['wall']];
+            $slowest[] = $identity + ['wall_ns' => $case['wall'], 'cpu_ns' => $m['cpu_ns'], 'child_cpu_ns' => $m['child_cpu_ns']];
             if (count($slowest) >= 2 * MAX_LISTED) {
                 $slowest = ranked($slowest, 'wall_ns');
             }
