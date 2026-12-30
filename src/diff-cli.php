@@ -98,8 +98,8 @@ function humanDiff(array $diff): void
     foreach ($diff['warnings'] as $warning) {
         echo 'WARNING: ', reportLabel($warning), "\n";
     }
-    foreach (['wall_ns' => 'Cases', 'cpu_ns' => 'PHP CPU', 'child_cpu_ns' => 'Child CPU', 'runner_ns' => 'Runner', 'sql_ops' => 'SQL ops', 'factory_sql_ops' => 'Factory SQL',
-        'sleeps' => 'Sleeps', 'gc_calls' => 'GC calls', 'kernel_inits' => 'Kernel inits', 'outside_ns' => 'Outside'] as $key => $label) {
+    foreach (['wall_ns' => 'Cases', 'cpu_ns' => 'PHP CPU', 'child_cpu_ns' => 'Child CPU', 'runner_ns' => 'Runner',
+        'sql_ops' => 'SQL ops', 'factory_sql_ops' => 'Factory SQL', 'sleeps' => 'Sleeps', 'gc_calls' => 'GC calls', 'kernel_inits' => 'Kernel inits', 'outside_ns' => 'Outside'] as $key => $label) {
         $c = $diff['totals'][$key] ?? null;
         // Most suites start no child process.
         if ($c === null || ($key === 'child_cpu_ns' && !$c['base'] && !$c['head'])) {
@@ -112,7 +112,8 @@ function humanDiff(array $diff): void
         echo $diff['cpu_note'], "\n";
     }
     if ($diff['regressions']) {
-        echo 'Regression thresholds exceeded: ', implode(', ', $diff['regressions']), isset($diff['cpu_note']) && in_array('wall_ns', $diff['regressions'], true) ? ' (they do not look at CPU)' : '', "\n";
+        $blind = isset($diff['cpu_note']) && in_array('wall_ns', $diff['regressions'], true) ? ' (they do not look at CPU)' : '';
+        echo 'Regression thresholds exceeded: ', implode(', ', $diff['regressions']), "$blind\n";
     }
     $layers = array_filter((array) $diff['layers_ns'], static fn(array $c): bool => $c['delta'] !== 0);
     uasort($layers, static fn(array $a, array $b): int => abs($b['delta']) <=> abs($a['delta']));

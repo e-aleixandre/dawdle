@@ -50,8 +50,13 @@ function cpuNote(array $wall, array $cpu): ?string
     return sprintf('Tests took %s and used %s CPU: %s, and they waited %s.', $size($wall, 'longer', 'less time', 'the same time'),
         $size($cpu, 'more', 'less', 'the same'),
         ['the code does less work', 'about the same work', 'the code does more work'][$work + 1], $waiting > 0 ? 'more' : 'less')
-        . ($waiting > 0 ? ' A busier machine does that, and so does a slower database, network or lock. Repeat both runs on an equally idle machine before you call it a regression.'
-            : ' A less busy machine does that too. Repeat both runs on an equally idle machine before you call it an improvement.');
+        . ($waiting > 0 ? ' A busier machine does that, and so does a slower database, network or lock.' : ' A less busy machine does that too.')
+        . ' Repeat both runs on an equally idle machine ' . match (true) {
+            // The work moved the time in the same direction: only its size is in doubt.
+            ($waiting <=> 0) === $work => 'to know how much of the time is real.',
+            $waiting > 0 => 'before you call it a regression.',
+            default => 'before you call it an improvement.',
+        };
 }
 
 /** @return list<string> */

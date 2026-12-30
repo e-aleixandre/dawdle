@@ -712,10 +712,10 @@ The CLI prints one problem to start with, then the rest in less detail. It is pl
 The repository's Laravel integration test (`tests/integration/LaravelSuiteTest.php`, 7 tests, PHP 8.4.29), run with `--min-ms 0` from `tests/projects/modern`, which is why paths start with `../../`. After the PHPUnit lines:
 
 ```text
-Dawdle: 7 tests, 672 ms in tests, 953 ms in total, runner exit 0
+Dawdle: 7 tests, 538 ms in tests, 674 ms in total, runner exit 0
 
 START HERE
-  Similar setup repeated in 4 tests: 420 ms, 62.5% of test time
+  Similar setup repeated in 4 tests: 404 ms, 75.1% of test time
   4 tests in 1 file
 
   Open     ../../integration/LaravelSuiteTest.php
@@ -725,24 +725,25 @@ START HERE
            the one-time migration.
 
 THEN
-   2.3%  App boots in tests that may not need them (16 ms)
+   1.3%  App boots in tests that may not need them (7 ms)
          ../../integration/LaravelSuiteTest.php::testBootOnly
   <0.1%  Tables created, changed or emptied around tests (<1 ms)
          ../../integration/LaravelSuiteTest.php:54
 
 SLOWEST TESTS
-  190 ms  ../../integration/LaravelSuiteTest.php::testBootOnly
-  146 ms  ../../integration/LaravelSuiteTest.php::testFixtureCount
-  102 ms  ../../integration/LaravelSuiteTest.php::testFixtureFirstCase
+  125 ms  ../../integration/LaravelSuiteTest.php::testFixtureCount (CPU 121 ms)
+  100 ms  ../../integration/LaravelSuiteTest.php::testFixtureFirstCase (CPU 99 ms)
+  100 ms  ../../integration/LaravelSuiteTest.php::testFixtureSecondCase (CPU 98 ms)
 
 WHERE TEST TIME WENT
-  class loading 35.6%, Eloquent 27.2%, Laravel factories 17.4%, SQL 7.9%,
-  Laravel app boots 5.7%
+  Eloquent 33.6%, Laravel factories 21.7%, class loading 21.3%, SQL 10.1%,
+  Laravel database layer 5.8%
+  PHP used 518 ms of CPU, 96.3% of test time.
   No specific cause found for class loading.
   Database drivers: sqlite
 
-Times can overlap. They show where to look, not how much you will save. 1 more
-finding in the JSON report (--out FILE).
+Times can overlap. They show where to look, not how much you will save. Advice
+for every finding is in the JSON report (--out FILE).
 ```
 
 In this order:

@@ -347,7 +347,8 @@ function metrics(array $case, array $groups, array $scans, array $context): arra
     $noPdo = !isset($groups['Prepare']) && !isset($groups['Execute']) && !isset($groups['Direct']);
     return [
         'db_without_pdo_tests' => (int) ($hasDriver && $noPdo),
-        'tests' => 1, 'wall_ns' => (int) $case['wall'], 'cpu_ns' => $context['cpu'], 'child_cpu_ns' => $context['childCpu'], 'layers_ns' => $layers, 'setup_ns' => (int) $case['setup'], 'http_ns' => (int) $case['http'],
+        'tests' => 1, 'wall_ns' => (int) $case['wall'], 'cpu_ns' => $context['cpu'], 'child_cpu_ns' => $context['childCpu'],
+        'layers_ns' => $layers, 'setup_ns' => (int) $case['setup'], 'http_ns' => (int) $case['http'],
         'setup_sql_ops' => $context['setupOps'] ?? 0, 'setup_flushes' => $context['setupFlushes'] ?? 0,
         'scans' => count($scans), 'flushes' => $groups['Flush']['calls'] ?? 0, 'visits' => $visits,
         'revisited' => array_sum(array_column($scans, 'revisited')), 'growth_ns' => $growth, 'growth_cases' => (int) ($growth > 0),
