@@ -84,6 +84,7 @@ static void gc_rows(void)
     trace_tag('Q');
     trace_number(probe_evidence.requested_gc.calls);
     trace_number((uint64_t)probe_evidence.requested_gc.time);
+    trace_number(probe_evidence.requested_gc.collected);
     trace_end_line();
     for (unsigned i = 0; (caller = evidence_gc_caller(i, &calls, &time)); ++i) {
         trace_tag('Q');

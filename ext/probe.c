@@ -534,8 +534,11 @@ static int collect(void)
     zend_execute_data *e = requested_gc();
     probe_enter(GC, e);
     int n = previous_gc();
-    if (probe_timing() && n > 0)
+    if (probe_timing() && n > 0) {
         probe_evidence.memory.collected += (unsigned)n;
+        if (e)
+            probe_evidence.requested_gc.collected += (unsigned)n;
+    }
     probe_leave(e, NULL);
     return n;
 }

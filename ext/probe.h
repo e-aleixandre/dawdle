@@ -271,6 +271,7 @@ struct evidence {
     struct {
         unsigned calls;
         ns time;
+        uint64_t collected;
     } requested_gc; /* Every gc_collect_cycles() call, also past the table of callers. */
 };
 

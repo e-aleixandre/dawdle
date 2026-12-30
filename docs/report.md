@@ -236,8 +236,8 @@ A finding has one `kind` and a location. Cases that share both are one finding, 
 - **`examples`:** up to three contributing cases, by exposure, descending. Each has `file`, `method`, `case_index` (1-based, in trace order including exclusions), its own `exposed_ns` and the kind's extra evidence for that case, and its `site` when the finding has none of its own (`password_hashing` through a framework's hasher, `explicit_gc` from a library). Dataset values are never recorded.
 - **`framework`:** `laravel`, `symfony`, `doctrine`, `foundry` or `generic`: the one the finding's own cases use, not just the one the suite has. It picks the wording of `advice`.
 - **`advice`:** a next step, concrete for that framework. See [Advice](#advice).
-- Findings are ranked by the time each adds to the others, then by `cases`. For most findings that is `exposed_ns`. A layer [hotspot](#hotspot) weighs only the part of its layer that the other findings do not explain, so it ranks among the located findings instead of burying them or being buried. A finding with `nested_sleep_ns` weighs `exposed_ns` minus that sleep, which the `sleep` finding already reports, so a job or a setup that mostly sleeps ranks after the sleep. Likewise, a `factory_cascade` weighs without its `nested_scan_ns`, the Doctrine flush scans inside its builds, which `growing_managed_set`, `heavy_identity_map` or the `managed` and `scan_other` layers report, and a `shared_lifecycle` hook without its `nested_hash_ns` and `nested_reset_ns`, which `password_hashing` and `destructive_db_reset` report, and `gc_thrashing` without its `nested_explicit_gc_ns`, the part that `explicit_gc` findings in the same report list. `exposed_ns` itself is never reduced. Findings overlap: **never add them up as savings**.
-- Counters that add up across cases are also on the finding itself: `calls`, `retry_sleep_ns`, `nested_sleep_ns`, `nested_scan_ns`, `nested_hash_ns`, `nested_reset_ns`, `explicit_gc_ns`, `stalled_ops` and `processes` are sums; `peak_select_count`, `max_sql_op_ns`, `max_sleep_ns`, `spawns_in_case`, `max_cost` and `max_time_cost` are maxima; `has_subprocesses` is true if any case had one. All other per-case evidence (such as `scans` or `ddl_ops`) is in `examples`.
+- Findings are ranked by the time each adds to the others, then by `cases`. For most findings that is `exposed_ns`. A layer [hotspot](#hotspot) weighs only the part of its layer that the other findings do not explain, so it ranks among the located findings instead of burying them or being buried. A finding with `nested_sleep_ns` weighs `exposed_ns` minus that sleep, which the `sleep` finding already reports, so a job or a setup that mostly sleeps ranks after the sleep. Likewise, a `factory_cascade` weighs without its `nested_scan_ns`, the Doctrine flush scans inside its builds, which `growing_managed_set`, `heavy_identity_map` or the `managed` and `scan_other` layers report, and a `shared_lifecycle` hook without its `nested_hash_ns` and `nested_reset_ns`, which `password_hashing` and `destructive_db_reset` report. `exposed_ns` itself is never reduced. Findings overlap: **never add them up as savings**.
+- Counters that add up across cases are also on the finding itself: `calls`, `retry_sleep_ns`, `nested_sleep_ns`, `nested_scan_ns`, `nested_hash_ns`, `nested_reset_ns`, `stalled_ops` and `processes` are sums; `peak_select_count`, `max_sql_op_ns`, `max_sleep_ns`, `spawns_in_case`, `max_cost` and `max_time_cost` are maxima; `has_subprocesses` is true if any case had one. All other per-case evidence (such as `scans` or `ddl_ops`) is in `examples`.
 
 ### `--min-ms`
 
@@ -261,7 +261,7 @@ Layer time is already in [Level 1](#two-levels). A finding exists only for a dia
 | Kind | Location | Exposed time | Evidence |
 | --- | --- | --- | --- |
 | `sleep` | `pattern` (`fixed`, `polling` or `http_retry`; more may be added), `site`, `packages` | sleep layer | `calls`, `max_sleep_ns`, `spawns_in_case` (child processes started in a case) |
-| `outbound_http` | `site`, `packages` | observed transport, including waits for a response and retry back-off | `calls`, `nested_sleep_ns`, `retry_sleep_ns`; example: `multi_wait_ns`, `retry_sleeps`, `stream_wait_ns` |
+| `outbound_http` | `site`, `packages` | observed transport, including waits for a response and retry back-off | `calls`, `nested_sleep_ns`, `retry_sleep_ns`; example: `multi_wait_ns`, `retry_sleeps`, `stream_wait_ns`. A stream wait with no observed request at its site has only `stream_wait_ns`, in the example |
 | `slow_sql` | `site`, `packages` | PDO or `mysqli` operations of at least 250 ms | `max_sql_op_ns`, `stalled_ops`; example: `total_sql_ops` |
 | `repeated_reads` | `scope` (`request`, `body` or `factory`), `site`, `packages` | `request`, `body`: SQL (`pdo` layer) time of the SELECTs that repeat 5+ times in that scope, all their calls included; `factory`: all PDO time inside factories | `peak_select_count`, `polling_cases` (body only, when present); example: `sql_ops` |
 | `lazy_loading` | `site`, `packages` | inclusive time resolving Eloquent relations and initializing Doctrine collections or proxies | `calls` |
@@ -277,7 +277,7 @@ Layer time is already in [Level 1](#two-levels). A finding exists only for a dia
 | `kernel_reboot_churn` | none: one per suite | kernel and Laravel app layers | `container_builds`, `container_build_ns` (Symfony's `buildContainer` calls, and the inclusive time of building, compiling and dumping the container: `BuildContainer` plus `Compile`); example: `kernel_inits`, `app_refreshes`, `requests`, `container_builds`, `container_build_ns` |
 | `profiler_in_test` | `collectors` | profiler layer | example: `calls` |
 | `explicit_gc` | `packages` (the library that calls `gc_collect_cycles()`), or `site` when the application calls it | time of those collections, without the destructors' own observed calls | `calls`; example: `site`, the costliest line that led to the library |
-| `gc_thrashing` | none: one per suite | GC layer | `explicit_gc_ns` (the part that code asked for), `nested_explicit_gc_ns` (at least this much of it is in `explicit_gc` findings); example: `gc_calls`, `gc_collected`, `collected_per_call`, `peak_mem_bytes` |
+| `gc_thrashing` | none: one per suite | GC layer, without the collections that code asked for | example: `gc_calls`, `gc_collected`, `collected_per_call`, `peak_mem_bytes` |
 | `memory_retention` | `file` | cycle collector (`gc` layer) time in the file's eligible cases | example: `retained_over` (`case` or `file`), `retained_bytes` (net, whole file), `case_retained_bytes` (the example case), `peak_mem_bytes` |
 | `shared_lifecycle` | `scope` (`setup` or `teardown`), `site` (the hook's declaration) | net time of a setUp or tearDown hook that cases of 2+ files run | `phase_ns` (its own code, in the `setup` or `teardown` layer), `nested_sleep_ns`, `nested_hash_ns`, `nested_reset_ns`, `unused_db_cases` (`setup`); example: `sql_ops` |
 | `dataset_churn` | `site` (`<file>::<method>`) | the rows' time in the app boot, database reset, setUp and tearDown layers (`laravel_app`, `kernel`, `database_reset`, `setup`, `teardown`) | `wall_ns` (all rows), `body_sql_ops`, `body_requests`, `body_other_cases`, `database_reset_ns` (the part of `exposed_ns` in `database_reset`); one example: the first row's `case_index` with the method's totals |
@@ -394,26 +394,26 @@ A sleep called from the test or application between two requests stays
 `fixed` or `polling`.
 
 `gc_collected` sums positive returns from Zend's cycle collector, including
-implicit runs. A case counts for `gc_thrashing` with at least ten collections,
-or at least three with fewer than 100 collected per call on average. Collection
+implicit runs. A case counts for `gc_thrashing` with at least ten collections
+that PHP started on its own, or at least three with fewer than 100 collected per
+call on average. Its time, `gc_calls` and `gc_collected` are only those of these
+collections; up to 0.9.0 they included the ones that code asked for. Collection
 time that does not qualify is only in the `gc` layer. High frequency or low yield
 is a reason to check live references, not to disable GC.
 
-`explicit_gc` is the part of those collections that PHP code asked for by
-calling `gc_collect_cycles()`; the rest are the engine's own. `gc_calls`, the
-`GC` event and `gc_thrashing` count both. A library that calls it is named by
+`explicit_gc` is the collections that PHP code asked for by calling
+`gc_collect_cycles()`; no collection is in both kinds. `totals.gc_calls`, the
+`GC` event and the `gc` layer count all of them. A library that calls it is named by
 its package and is one finding for the suite, whatever line of the tests led
 to it. Up to 32 callers
 per case are told apart; past them who asked is lost, never how much, and
 `clipped_limits` says so (`gc_callers`).
 A requested collection takes its time whether there is garbage or not, so it says
 nothing about retained memory. `totals.explicit_gc_calls` and
-`totals.explicit_gc_ns` count every requested collection, whoever asked. When at
-least half of a `gc_thrashing` finding or of a `gc` layer hotspot was asked for
-(`explicit_gc_ns`), its title and advice say so. The advice points to the
-`explicit_gc` findings if they hold most of it; otherwise it says that the calls
-come from many places, each below `min_ms` or past the callers told apart, and
-those calls keep their weight in the ranking. Symfony is the common case:
+`totals.explicit_gc_ns` count every requested collection, whoever asked. Those without
+a finding stay in the `gc` layer: when it is a hotspot it carries
+`explicit_gc_ns` too, and if code asked for at least half of it, its advice gives
+that share instead of "No specific cause found.". Symfony is the common case:
 since October 2026 (7.4.22 in the 7.4 branch), `KernelTestCase` and `KernelBrowser` collect after every
 kernel shutdown, on purpose, so that services in reference cycles are destroyed
 then; from 8.2 they do it only when enough possible garbage has built up.
@@ -566,13 +566,15 @@ inputs, scanned paths or search patterns are recorded.
 
 - **`outbound_http`** (`OutboundHttp`): `curl_exec`, `curl_multi_exec`,
   Guzzle's stream handler and Symfony NativeResponse's open step. Multi-cURL
-  calls are **pump iterations, not request counts**. After `curl_multi_exec`,
+  calls are **pump iterations, not request counts**, and two cURL clients in one
+  test are not told apart: their time is one finding, at one site. After `curl_multi_exec`,
   `curl_multi_select` time outside those calls also contributes to exposure
   (`multi_wait_ns`), and so does `stream_select` when every stream it waits on
   is an HTTP response opened by PHP's `http` or `https` wrapper, as Symfony's
   native client does (`stream_wait_ns`). Any client can own such a stream, so
   its wait is located where `stream_select` was called: it joins the requests
-  made at that same site, or is a finding of its own. Both are the `HttpWait` event, in this
+  made at that same site (also when neither has a known one), or is a finding
+  of its own. Both are the `HttpWait` event, in this
   same layer; until 0.9.0 they were in `process` (`Poll`), where any other
   `stream_select` stays: child pipes, raw sockets and event loops, whose use
   Dawdle cannot tell.

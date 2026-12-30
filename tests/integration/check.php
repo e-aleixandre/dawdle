@@ -348,9 +348,9 @@ $checks = [
             && in_array($library['site'], [markedSite($name, 'library collects'), markedSite($name, 'library collects last')], true), 'the library that asks');
         ensure(array_sum(array_column(found($r, 'explicit_gc'), 'exposed_ns')) < $t['layers_ns']['gc'], 'requested time is part of the layer');
         $thrashing = examples(found($r, 'gc_thrashing'));
-        ensure(isset($thrashing['testLowYield']) && $thrashing['testLowYield']['explicit_gc_ns'] === $thrashing['testLowYield']['exposed_ns']
-            && $thrashing['testManyCallersCollect']['explicit_gc_ns'] === $thrashing['testManyCallersCollect']['exposed_ns']
-            && !($thrashing['testAutomaticCollections']['explicit_gc_ns'] ?? 0), 'GC yield control');
+        $thrashed = $thrashing ? array_sum(array_column($thrashing, 'exposed_ns')) : 0;
+        ensure(!array_intersect_key($thrashing, ['testLowYield' => 1, 'testLibraryCollects' => 1, 'testManyCallersCollect' => 1])
+            && $thrashed + $t['explicit_gc_ns'] <= $t['layers_ns']['gc'], 'requested collections are never frequent ones too');
         // The next case releases the block one case retained: the file keeps nothing.
         ensure(!found($r, 'memory_retention') && $t['mem_retained_bytes'] < (4 << 20) && $t['peak_mem_bytes'] > (5 << 20),
             'a later release cancels retention');

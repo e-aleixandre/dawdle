@@ -196,9 +196,7 @@ function advice(array $f, array $events, ?string $project = null, int $tests = 0
         ], $fw),
         'profiler_in_test' => profilerAdvice($f['collectors'] ?? [], $profilerCases !== null && 2 * $profilerCases < $tests),
         'explicit_gc' => explicitGcAdvice($f),
-        'gc_thrashing' => mostlyRequestedGc($f)
-            ? requestedGcAdvice($f)
-            : 'The cycle collector runs often for little gain. Look for large object graphs that stay alive '
+        'gc_thrashing' => 'The cycle collector runs often for little gain. Look for large object graphs that stay alive '
             . 'between cases (static caches, registries); do not disable GC.',
         'memory_retention' => 'The file retains memory across cases. Check static caches and references that survive tearDown() '
             . 'before suspecting a leak.',
@@ -421,23 +419,6 @@ function resetCost(array $f): string
     return $cost;
 }
 
-/** Whether code asked for at least half of a finding's garbage collection.
- * @param array<string, mixed> $f
- */
-function mostlyRequestedGc(array $f): bool
-{
-    return $f['kind'] !== 'explicit_gc' && 2 * ($f['explicit_gc_ns'] ?? 0) >= $f['exposed_ns'];
-}
-
-/** @param array<string, mixed> $f */
-function requestedGcAdvice(array $f): string
-{
-    return 'Code asks for most of these collections with gc_collect_cycles()' . (2 * ($f['nested_explicit_gc_ns'] ?? 0) >= $f['explicit_gc_ns']
-        ? ': see the explicit_gc findings.'
-        : ', from many places: each one takes too little to be listed, or a test has more than Dawdle tells apart. '
-            . 'Search the tests and their packages for gc_collect_cycles().');
-}
-
 /**
  * A collection that code asks for says nothing about memory: it runs whether there is garbage or not.
  * @param array<string, mixed> $f
@@ -626,10 +607,11 @@ function laravelBootHint(array $events, int $bootNs, ?string $project): string
 function hotspotAdvice(array $f, array $events, ?string $project = null, bool $isolated = false): string
 {
     $layer = $f['layer'];
-    if (mostlyRequestedGc($f)) {
-        return requestedGcAdvice($f);
-    }
     if (isset($f['top_files'])) {
+        if (2 * ($f['explicit_gc_ns'] ?? 0) >= $f['exposed_ns']) {
+            return sprintf('Code asks for %s%% of this time with gc_collect_cycles(). Search the tests and their packages for it.',
+                round(100 * $f['explicit_gc_ns'] / $f['exposed_ns']));
+        }
         $migrating = $events['DatabaseMigrations']['calls'] ?? 0;
         $truncating = $events['DatabaseTruncation']['calls'] ?? 0;
         $fresh = $events['MigrateFresh']['calls'] ?? 0;

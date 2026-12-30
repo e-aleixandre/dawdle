@@ -28,14 +28,16 @@ function sleepPattern(array $m, array $groups, array $context, ?array $http): st
  * gc_collect_cycles(): a library, or a line of the application.
  * @param array<string, mixed> $m
  * @param list<array<string, mixed>> $rows One per application caller.
+ * @param int $collected What all of them released.
  * @return array<string, array<string, mixed>>
  */
-function requestedCollections(array $m, array $rows): array
+function requestedCollections(array $m, array $rows, int $collected): array
 {
     $time = array_sum(array_column($rows, 'exposed_ns'));
     $calls = array_sum(array_column($rows, 'calls'));
     // A full table of callers loses who asked, never how much.
-    if ($m['explicit_gc_ns'] > $m['layers_ns']['gc'] || $m['explicit_gc_calls'] > $m['gc_calls'] || $time > $m['explicit_gc_ns']
+    if ($m['explicit_gc_ns'] > $m['layers_ns']['gc'] || $m['explicit_gc_calls'] > $m['gc_calls'] || $collected > $m['gc_collected']
+        || $time > $m['explicit_gc_ns']
         || (!clipped($m, CLIP_GC) && ($time !== $m['explicit_gc_ns'] || $calls !== $m['explicit_gc_calls']))) {
         throw new \RuntimeException('Unbalanced garbage collection');
     }
@@ -116,18 +118,16 @@ function caseFindings(Findings $findings, array $identity, array $m, array $grou
         [$where, $costs] = located($lead);
         $emit('password_hashing', ['scope' => $scope] + $where, $hasher, ['exposed_ns' => $ns] + $costs);
     }
-    foreach (requestedCollections($m, $context['requestedGc'] ?? []) as $caller) {
+    foreach (requestedCollections($m, $context['requestedGc'] ?? [], $context['gcCollected'] ?? 0) as $caller) {
         [$where, $evidence] = located($caller);
         $emit('explicit_gc', $where, $app, $evidence);
     }
-    if ($m['gc_calls']) {
-        $calls = $m['gc_calls'];
-        $collected = $m['gc_collected'];
-        if ($calls >= 10 || ($calls >= 3 && $collected < 100 * $calls)) {
-            $emit('gc_thrashing', [], 'generic', ['exposed_ns' => $layers['gc'], 'gc_calls' => $calls, 'gc_collected' => $collected,
-                'collected_per_call' => round($collected / $calls, 2), 'peak_mem_bytes' => $m['peak_mem_bytes'],
-                'explicit_gc_ns' => $m['explicit_gc_ns']]);
-        }
+    // Collections that PHP starts on its own: the ones that code asks for are explicit_gc, never both.
+    $calls = $m['gc_calls'] - $m['explicit_gc_calls'];
+    $collected = $m['gc_collected'] - ($context['gcCollected'] ?? 0);
+    if ($calls >= 10 || ($calls >= 3 && $collected < 100 * $calls)) {
+        $emit('gc_thrashing', [], 'generic', ['exposed_ns' => $layers['gc'] - $m['explicit_gc_ns'], 'gc_calls' => $calls, 'gc_collected' => $collected,
+            'collected_per_call' => round($collected / $calls, 2), 'peak_mem_bytes' => $m['peak_mem_bytes']]);
     }
     $orm = stack('orm', $events);
     foreach (['request_reads' => 'request', 'body_reads' => 'body'] as $lead => $scope) {

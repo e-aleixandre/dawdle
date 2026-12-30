@@ -230,7 +230,7 @@ function humanFirst(array $f, int $testTime, array $explained, array $factories)
  */
 function unexplained(array $f): bool
 {
-    return isset($f['top_files']) && !mostlyRequestedGc($f);
+    return isset($f['top_files']) && str_starts_with($f['advice'], NO_CAUSE);
 }
 
 /** The next known causes in rank order, plus the first N+1 candidate after them: repeated reads matter even when they are fast.
@@ -303,10 +303,10 @@ function findingTitle(array $f): string
         'explicit_gc' => 'Garbage collection requested ' . quantity($f['calls'], 'time') . (isset($f['packages']) ? " by {$f['packages'][0]}" : ''),
         'factory_cascade' => 'Factories building related records',
         'factory_loop' => 'Many separate factory builds in one test',
-        'gc_thrashing' => 'Frequent garbage collection' . (mostlyRequestedGc($f) ? ', mostly requested by code' : ''),
+        'gc_thrashing' => 'Frequent garbage collection',
         'growing_managed_set' => 'Doctrine flushes scanning more and more entities',
         'heavy_identity_map' => 'Doctrine flushes rescanning many entities',
-        'hotspot' => layerTitle($f['layer']) . (mostlyRequestedGc($f) ? ', mostly requested by code' : ''),
+        'hotspot' => layerTitle($f['layer']),
         'kernel_reboot_churn' => 'App booted several times in one test',
         'lazy_loading' => 'Related records loaded one at a time',
         'memory_retention' => 'Memory kept between tests',

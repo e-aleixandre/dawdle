@@ -10,7 +10,7 @@ require_once __DIR__ . '/advice.php';
 const LOCATION = ['layer', 'pattern', 'scope', 'site', 'packages', 'file', 'factory', 'collectors'];
 
 /** Example evidence summed or maximized into the finding itself. */
-const FINDING_SUMS = ['calls', 'retry_sleep_ns', 'nested_sleep_ns', 'nested_scan_ns', 'nested_hash_ns', 'nested_reset_ns', 'explicit_gc_ns', 'stalled_ops', 'processes',
+const FINDING_SUMS = ['calls', 'retry_sleep_ns', 'nested_sleep_ns', 'nested_scan_ns', 'nested_hash_ns', 'nested_reset_ns', 'stalled_ops', 'processes',
     'ddl_ops', 'truncate_ops', 'phase_ns', 'unused_db_cases', 'wall_ns', 'body_sql_ops', 'body_requests', 'body_other_cases',
     'database_reset_ns', 'container_builds', 'container_build_ns', 'polling_cases'];
 const FINDING_PEAKS = ['peak_select_count', 'max_sql_op_ns', 'max_sleep_ns', 'spawns_in_case', 'max_cost', 'max_time_cost', 'max_builds'];
@@ -144,15 +144,6 @@ final class Findings
                 }
             }
         }
-        // Collections whose callers are below the threshold or unknown have no finding of their own to explain them.
-        $callers = array_filter($found, static fn(array $f): bool => $f['kind'] === 'explicit_gc');
-        $unexplained = max(0, ($totals['explicit_gc_ns'] ?? 0) - array_sum(array_column($callers, 'exposed_ns')));
-        foreach ($found as &$f) {
-            if (isset($f['explicit_gc_ns'])) {
-                $f['nested_explicit_gc_ns'] = max(0, $f['explicit_gc_ns'] - $unexplained);
-            }
-        }
-        unset($f);
         $explained = explained($found, $totals['layers_ns'], $files);
         $found = [...$found, ...hotspots($totals, $files, $explained, $minNs)];
         usort($found, static fn(array $a, array $b): int
@@ -294,15 +285,14 @@ function explained(array $found, array $layers, array $files = []): array
 
 /**
  * A located finding's time without the sleep, Doctrine flush scans, password
- * hashing, manual schema resets and requested garbage collections inside it,
- * which the sleep, managed-set, hashing, destructive_db_reset and explicit_gc
- * findings or layers report.
+ * hashing and manual schema resets inside it, which the sleep, managed-set,
+ * hashing and destructive_db_reset findings or layers report.
  * @param array<string, mixed> $f
  */
 function ownTime(array $f): int
 {
     return $f['exposed_ns'] - ($f['nested_sleep_ns'] ?? 0) - ($f['nested_scan_ns'] ?? 0) - ($f['nested_hash_ns'] ?? 0)
-        - ($f['nested_reset_ns'] ?? 0) - ($f['nested_explicit_gc_ns'] ?? 0);
+        - ($f['nested_reset_ns'] ?? 0);
 }
 
 /**

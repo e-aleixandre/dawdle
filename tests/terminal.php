@@ -127,9 +127,9 @@ expect(!str_contains($shown, 'every finding is') && str_contains($shown, "save. 
     'the rest is counted, with the largest one left out');
 expect(str_contains(summary([layerHotspot('body', 3000), layerHotspot('pdo', 2000), ...$sleeps]), "save. 2 more\nfindings in the JSON report (--out FILE), the largest of 994 ms."),
     'layers named above are neither counted nor the largest');
-$requested = ['explicit_gc_ns' => 800_000_000, 'advice' => 'Code asks for most of these collections.'] + layerHotspot('gc', 900);
-expect(str_contains($gc = summary([$requested]), "Garbage collection, mostly requested by code: 900 ms") && str_contains($gc, 'Cause    Code asks for most')
-    && !str_contains($gc, 'No specific cause') && !str_contains($gc, '  Check '), 'requested collections are a cause');
+$requested = ['advice' => 'Code asks for 89% of this time.'] + layerHotspot('gc', 900);
+expect(str_contains($gc = summary([$requested]), "Garbage collection: 900 ms") && str_contains($gc, 'Cause    Code asks for 89%')
+    && !str_contains($gc, 'No specific cause') && !str_contains($gc, '  Check '), 'a layer whose advice has a cause');
 expect(str_contains(summary($sleeps), "1 more\nfinding in the JSON"), 'one more finding');
 expect(str_contains(summary([$reads(104), $sleeps[0]]), 'every finding is in the JSON')
     && substr_count(summary([$reads(104), $sleeps[0]]), 'Same SELECT') === 1, 'short findings point to their advice');
@@ -166,7 +166,7 @@ $titles = [['dataset_churn'], ['destructive_db_reset', 'setup'], ['destructive_d
     ['repeated_reads', 'request'], ['repeated_reads', 'factory'], ['shared_lifecycle', 'setup'], ['shared_lifecycle', 'teardown'], ['sleep'], ['slow_sql']];
 foreach ($titles as $names) {
     [$kind, $scope] = $names + [1 => null];
-    $title = Dawdle\findingTitle(['kind' => $kind, 'scope' => $scope ?? '', 'cases' => 7777, 'peak_select_count' => 7777, 'calls' => 7777, 'exposed_ns' => 7777,
+    $title = Dawdle\findingTitle(['kind' => $kind, 'scope' => $scope ?? '', 'cases' => 7777, 'peak_select_count' => 7777, 'calls' => 7777,
         'packages' => ['PACKAGE']]);
     $row = "| `$kind`" . ($scope !== null ? " (`$scope`)" : '') . ' | ' . str_replace('7,777', 'N', $title) . ' |';
     expect(str_contains($doc, $row), "documented title: $row");

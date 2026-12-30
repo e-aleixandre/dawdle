@@ -683,8 +683,8 @@ function readTrace($fp, ?bool &$complete = null, bool $allowEmpty = false, ?Fixt
                     }
                     break;
                 case 'Q':
-                    if ($context !== null && $n === 2) {
-                        [$context['gcCalls'], $context['gcTime']] = ints($row);
+                    if ($context !== null && $n === 3) {
+                        [$context['gcCalls'], $context['gcTime'], $context['gcCollected']] = ints($row);
                         continue 2;
                     }
                     if ($context !== null && $n === 4) {

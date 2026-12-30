@@ -71,7 +71,7 @@ expect(isset(findings(sample(['GC' => [10, 100]], runtimeRow(0, 5000)))['gc_thra
 
 // Collections that code asks for: by the library that calls gc_collect_cycles(), or the application's own line.
 $asked = static fn(array $rows, int $calls = 12, int $ns = 6_000_000): string => sample(['GC' => [$calls, $ns]], runtimeRow(0)
-    . ($rows ? "Q\t" . array_sum(array_column($rows, 0)) . "\t" . array_sum(array_column($rows, 1)) . "\n" : '')
+    . ($rows ? "Q\t" . array_sum(array_column($rows, 0)) . "\t" . array_sum(array_column($rows, 1)) . "\t0\n" : '')
     . implode('', array_map(static fn(array $row): string => "Q\t" . implode("\t", $row) . "\n", $rows)), wall: max(10_000_000, 2 * $ns));
 $library = 'symfony/framework-bundle phpunit/phpunit';
 $case = $asked([[4, 1_000_000, 'tests/A.php:3', 'symfony/framework-bundle'], [5, 3_000_000, 'tests/A.php:9', $library], [1, 500_000, 'tests/A.php:20', '']]);
@@ -84,12 +84,15 @@ expect(count($byCaller) === 2 && $symfony['packages'] === ['symfony/framework-bu
 expect($byCaller[2]['site'] === 'tests/A.php:20' && !isset($byCaller[2]['packages']) && !str_contains($byCaller[2]['advice'], 'Symfony'),
     'the application asks at its own line');
 expect(str_contains($symfony['advice'], '18 calls, 0.4 ms on average') && str_contains($symfony['advice'], 'on purpose'), 'how often and how much');
-// Frequent collections still count them all, but rank and advise by the ones PHP started.
-$mostly = $gc['gc_thrashing'][0];
-expect($mostly['exposed_ns'] === 12_000_000 && $mostly['explicit_gc_ns'] === 9_000_000 && Dawdle\ownTime($mostly) === 3_000_000
-    && str_contains($mostly['advice'], 'explicit_gc') && !str_contains($mostly['advice'], 'object graphs'), 'requested collections are no thrashing');
-expect(str_contains(findings($asked([[1, 1_000_000, 'tests/A.php:3', '']]))['gc_thrashing'][0]['advice'], 'object graphs')
-    && !isset(findings($asked([]))['explicit_gc']), 'automatic collections keep their advice');
+// Frequent collections are only the ones PHP starts: a case's calls, time and yield without the requested ones, before the threshold.
+$own = static fn(int $requested, int $collected, int $calls = 12): array => findings(sample(['GC' => [$calls, 6_000_000]],
+    runtimeRow(0, $collected) . "Q\t$requested\t2000000\t$collected\nQ\t$requested\t2000000\ttests/A.php:3\t\n"));
+$automatic = $own(2, 0)['gc_thrashing'][0];
+expect($automatic['exposed_ns'] === 4_000_000 && $automatic['examples'][0]['gc_calls'] === 10 && !isset($automatic['explicit_gc_ns'])
+    && str_contains($automatic['advice'], 'object graphs'), 'only automatic collections are frequent');
+expect(!isset($own(10, 0)['gc_thrashing']) && isset($own(9, 5000)['gc_thrashing']) && $own(9, 5000)['gc_thrashing'][0]['examples'][0]['gc_collected'] === 0,
+    'the threshold and the yield leave requested collections out');
+expect(!isset(findings($asked([]))['explicit_gc']), 'no caller, nothing requested');
 expect(!array_filter(report($asked([[12, 6_000_000, '', $library]]))['findings'], static fn(array $f): bool => ($f['layer'] ?? '') === 'gc'),
     'the caller explains the gc layer');
 foreach ([[13, 1, '', ''], [1, 6_000_001, '', '']] as $row) {
@@ -101,28 +104,33 @@ foreach ([[13, 1, '', ''], [1, 6_000_001, '', '']] as $row) {
     }
 }
 
-// Many callers below the threshold: nothing else reports their time, so it still ranks, and no advice names a finding that is not there.
+// Many callers below the threshold: only the layer can say that code asks for them, with no place to name.
+$gcLayer = static fn(array $report): array => array_column(found($report, 'hotspot'), null, 'layer')['gc'];
 $rows = array_map(static fn(int $line): array => [4, 4_000_000, "tests/A.php:$line", ''], [3, 9, 20]);
-$small = findings($asked($rows, 12, 13_000_000), 10);
-$frequent = $small['gc_thrashing'][0];
-expect(!isset($small['explicit_gc']) && !isset($small['hotspot']) && $frequent['explicit_gc_ns'] === 12_000_000 && Dawdle\ownTime($frequent) === 13_000_000
-    && str_contains($frequent['advice'], 'from many places') && !str_contains($frequent['advice'], 'explicit_gc'), 'callers too small to list');
-// Only what a listed caller explains is taken off.
-$mixed = findings($asked([[4, 11_000_000, 'tests/A.php:3', ''], [4, 4_000_000, 'tests/A.php:9', '']], 12, 16_000_000), 10)['gc_thrashing'][0];
-expect($mixed['nested_explicit_gc_ns'] === 11_000_000 && Dawdle\ownTime($mixed) === 5_000_000 && str_contains($mixed['advice'], 'see the explicit_gc'),
-    'listed callers explain their part');
-// A few in each test are not frequent, but the layer still says that code asks for them.
-$spread = report(implode('', array_map(static fn(int $line): string => $asked([[1, 5_000_000, "tests/A.php:$line", '']], 1, 5_000_000), [3, 9, 20])), 10);
-$layer = found($spread, 'hotspot')[0];
-expect($layer['layer'] === 'gc' && $layer['explicit_gc_ns'] === 15_000_000 && str_contains($layer['advice'], 'from many places')
-    && !str_contains($layer['advice'], 'No specific cause'), 'small callers across tests');
+foreach ([$asked($rows, 12, 12_000_000), implode('', array_map(static fn(array $row): string => $asked([$row], 4, 4_000_000), $rows))] as $cases) {
+    $small = report($cases, 10);
+    $layer = $gcLayer($small);
+    expect($layer['explicit_gc_ns'] === 12_000_000 && !found($small, 'explicit_gc') && !found($small, 'gc_thrashing')
+        && str_starts_with($layer['advice'], 'Code asks for 100% of this time with gc_collect_cycles().'), 'callers too small to list');
+}
+// Other tests' small callers change nothing of a case whose callers are all listed, in one run or after a merge.
+$busy = $asked([[6, 14_000_000, 'tests/A.php:3', ''], [6, 13_000_000, 'tests/A.php:9', '']], 12, 27_000_000);
+$others = implode('', array_map(static fn(int $line): string => $asked([[1, 5_000_000, "tests/B.php:$line", '']], 1, 5_000_000), range(1, 10)));
+$merged = new Dawdle\Aggregate();
+foreach ([$busy, $others] as $cases) {
+    $merged->append(Dawdle\shardData(json_decode(json_encode(report($cases, 10))), PHP_INT_MAX >> 1));
+}
+foreach ([report($busy . $others, 10), $merged->summary(10e6)] as $joint) {
+    expect(!found($joint, 'gc_thrashing') && array_column(found($joint, 'explicit_gc'), 'exposed_ns') === [14_000_000, 13_000_000]
+        && $joint['totals']['explicit_gc_ns'] === 77_000_000, 'requested collections are told once, whatever other tests ask for');
+}
 // A full table of callers loses who asked, not how much; anywhere else the rows must add up.
 $full = static fn(int $clip): string => str_replace("T\t10000000\t0\t", "T\t10000000\t$clip\t",
-    sample(['GC' => [40, 6_000_000]], runtimeRow(0) . "Q\t40\t6000000\nQ\t32\t1000\ttests/A.php:3\t\n"));
+    sample(['GC' => [40, 6_000_000]], runtimeRow(0) . "Q\t40\t6000000\t0\nQ\t32\t1000\ttests/A.php:3\t\n"));
 $report = report($full(16));
 expect($report['totals']['clipped_limits'] === ['gc_callers' => 1] && $report['totals']['explicit_gc_calls'] === 40
-    && $report['totals']['explicit_gc_ns'] === 6_000_000 && !str_contains(found($report, 'gc_thrashing')[0]['advice'], 'object graphs')
-    && str_contains(found($report, 'gc_thrashing')[0]['advice'], 'more than Dawdle tells apart'), 'past the table of callers');
+    && $report['totals']['explicit_gc_ns'] === 6_000_000 && !found($report, 'gc_thrashing')
+    && str_starts_with($gcLayer($report)['advice'], 'Code asks for 100%'), 'past the table of callers');
 try {
     report($full(0));
     expect(false, 'callers that do not add up');
