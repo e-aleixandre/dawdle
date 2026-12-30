@@ -75,6 +75,20 @@ function diffDelta(array $change, bool $time): string
     return diffValue((int) $change['delta'], $time, true) . ($pct === null ? ' (n/a)' : sprintf(' (%+.1f%%)', $pct));
 }
 
+/** Where code went when its lines changed: both lines, or how many when they cannot be paired.
+ * @param array{base: array<string, int>, head: array<string, int>} $sites
+ */
+function movedSites(array $sites): string
+{
+    ['base' => $base, 'head' => $head] = $sites;
+    $was = (string) array_key_first($base);
+    $is = (string) array_key_first($head);
+    if (count($base) === 1 && count($head) === 1) {
+        return "$is (was line " . substr($was, strlen(siteFile($was)) + 1) . ')';
+    }
+    return sprintf('%s (%s -> %d, lines moved)', siteFile($is), quantity(count($base), 'site'), count($head));
+}
+
 /** @param array<string, mixed> $diff */
 function humanDiff(array $diff): void
 {
@@ -126,7 +140,7 @@ function humanDiff(array $diff): void
         foreach (array_slice($diff['findings'], 0, 5) as $f) {
             $kind = $f['kind'] . (isset($f['layer']) ? " {$f['layer']}" : '') . (isset($f['pattern']) ? " ({$f['pattern']})" : '')
                 . (isset($f['scope']) ? " ({$f['scope']})" : '');
-            $where = $f['site'] ?? $f['file'] ?? $f['factory'] ?? $f['packages'][0] ?? '';
+            $where = isset($f['sites']) ? movedSites($f['sites']) : $f['site'] ?? $f['file'] ?? $f['factory'] ?? $f['packages'][0] ?? '';
             $cases = isset($f['cases']) ? sprintf(', cases %d -> %d', $f['cases']['base'], $f['cases']['head']) : '';
             printf("  %s %s  %s%s  %s\n", $f['status'], reportLabel($kind), diffDelta($f['exposed_ns'], true), $cases,
                 reportLabel($where));

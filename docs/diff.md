@@ -97,9 +97,9 @@ zero for the calculation.
 - `files`: object keyed by exact report path. Each value has `status` (`added`,
   `removed` or `matched`), plus `wall_ns` and `sql_ops` metrics. Neither paths
   nor finding sites are opened by the comparison.
-- `findings`: list of changes by descending absolute exposure delta. Each has
+- `findings`: list of changes by descending absolute exposure delta, with `moved` ones last. Each has
   the finding's `kind` and location fields (`layer`, `pattern`, `scope`, `site`,
-  `packages`, `file`, `factory`, `collectors`, when present), `status`, an
+  `packages`, `file`, `factory`, `collectors`, when present), `sites` (when its lines moved), `status`, an
   `exposed_ns` metric and a `cases` metric.
 
 Layer hotspots (findings with `top_files`) are not compared: a layer crossing the
@@ -111,16 +111,27 @@ the same `sleep` at the same `site` in both reports is one change,
 whichever cases contributed. Password hashing through a framework's hasher
 matches by `scope` alone; in a report from before 0.7.0 it was located at each
 call site, and those findings add up to one for the comparison; sites
-that were below that report's `min_ms` are missing from its sum. A different location is a different finding, so
-moving the same cost to another line shows as `resolved` plus `new`.
+that were below that report's `min_ms` are missing from its sum. A different file, package or scope is a different
+finding.
+
+**Moved lines.** Editing a file moves its lines, so findings that differ only in the line of their `site` are
+compared together. If every line of one report is also in the other, each compares with itself, and a line that is
+only in one is `new` or `resolved`. Otherwise nothing says which line became which: they are **one** change with
+`sites`, the exposure of each site in `base` and `head`. With one site on each side, `site` is the one in head and the
+terminal adds `(was line N)`; with more, `site` is left out and the terminal counts them. Check that they are the same
+code: a fixed site and a new one in the same file look like this too. When the lines differ but the time does not
+change enough to count, `status` is `moved`, which is neither a fix nor a new problem; `moved` entries come last. One
+case that lines alone cannot reveal: if a site was removed and another moved exactly onto its line, the comparison
+takes the line that both reports have as the same site.
+
 `new` and `resolved` mean present only in head or base respectively. Because
 reports keep **every** finding at or above their own `min_ms`, with no top-10
 cut, a finding missing on one side was either below that report's `min_ms` or not
 observed. It is **not** proof that a problem appeared or disappeared; compare with the same
-`--min-ms`, as the warning says. (`repeated_reads` with ten or more identical SELECTs is
+`--min-ms`, as the warning says. (`repeated_reads` with ten or more repeats of one SELECT is
 reported at any exposure.) For a match, `increased` or `decreased` requires a
 change of at least **10 ms and 20%** of the base exposure; smaller changes are
-left out. `cases` shows how many cases contributed on each side: a finding can
+left out, or `moved`. `cases` shows how many cases contributed on each side: a finding can
 grow because more cases hit it, not because each got slower. Findings can overlap;
 never add them up as savings.
 

@@ -71,15 +71,19 @@ function findingIdentity(stdClass $finding): array
 
 /**
  * Findings are suite totals, not truncated lists, so a finding missing on one
- * side was below that report's min_ms or not observed at all. Matches need a
- * change of at least 10 ms and 20% of the base to count.
+ * side was below that report's min_ms or not observed at all.
+ *
+ * Editing a file moves its lines, so findings that differ only in the line of
+ * their site are compared together. While one report has every line of the
+ * other, each line is compared with itself. Otherwise nothing tells which line
+ * became which: they are one change, with the sites of both reports.
  * @param list<stdClass> $base
  * @param list<stdClass> $head
  * @return list<array<string, mixed>>
  */
 function findingChanges(array $base, array $head): array
 {
-    $pairs = [];
+    $groups = [];
     foreach (['base' => $base, 'head' => $head] as $side => $findings) {
         foreach ($findings as $f) {
             // Layer totals already compare in layers_ns; a layer crossing the hotspot share is not a change.
@@ -87,32 +91,63 @@ function findingChanges(array $base, array $head): array
                 continue;
             }
             $identity = findingIdentity($f);
-            $key = json_encode($identity, JSON_THROW_ON_ERROR);
-            $pairs[$key] ??= $identity;
-            [$ns, $cases] = $pairs[$key][$side] ?? [0, null];
-            $pairs[$key][$side] = [$ns + $f->exposed_ns, isset($f->cases) ? ($cases ?? 0) + $f->cases : $cases];
+            $site = $identity['site'] ?? '';
+            $key = json_encode(['site' => siteFile($site)] + $identity, JSON_THROW_ON_ERROR);
+            $groups[$key] ??= ['identity' => $identity, 'base' => [], 'head' => []];
+            $groups[$key][$side][$site][] = $f;
         }
     }
     $changes = [];
-    foreach ($pairs as $pair) {
-        [$before, $beforeCases] = $pair['base'] ?? [0, null];
-        [$after, $afterCases] = $pair['head'] ?? [0, null];
-        $time = change($before, $after);
-        if (!isset($pair['base'])) {
-            $status = 'new';
-        } elseif (!isset($pair['head'])) {
-            $status = 'resolved';
-        } elseif (abs($time['delta']) < 10_000_000 || abs($time['delta']) * 5 < $time['base']) {
+    foreach ($groups as ['identity' => $identity, 'base' => $before, 'head' => $after]) {
+        if (!array_diff_key($before, $after) || !array_diff_key($after, $before)) {
+            foreach ($before + $after as $site => $_) {
+                $where = $site !== '' ? ['site' => $site] : [];
+                $changes[] = findingChange(array_replace($identity, $where), $before[$site] ?? [], $after[$site] ?? []);
+            }
             continue;
-        } else {
-            $status = $time['delta'] > 0 ? 'increased' : 'decreased';
         }
-        unset($pair['base'], $pair['head']);
-        $cases = $beforeCases === null && $afterCases === null ? [] : ['cases' => change($beforeCases ?? 0, $afterCases ?? 0)];
-        $changes[] = $pair + ['status' => $status, 'exposed_ns' => $time] + $cases;
+        $exposed = static fn(array $findings): int => array_sum(array_column($findings, 'exposed_ns'));
+        $sites = ['base' => array_map($exposed, $before), 'head' => array_map($exposed, $after)];
+        // One site on each side can be named; several only by their list.
+        $where = count($before) === 1 && count($after) === 1 ? ['site' => array_key_first($after)] : [];
+        $changes[] = findingChange(array_replace(array_diff_key($identity, ['site' => true]), $where, ['sites' => $sites]),
+            array_merge(...array_values($before)), array_merge(...array_values($after)));
     }
-    usort($changes, static fn(array $a, array $b): int => abs($b['exposed_ns']['delta']) <=> abs($a['exposed_ns']['delta']));
+    $changes = array_values(array_filter($changes));
+    usort($changes, static fn(array $a, array $b): int => [$a['status'] === 'moved', abs($b['exposed_ns']['delta'])]
+        <=> [$b['status'] === 'moved', abs($a['exposed_ns']['delta'])]);
     return $changes;
+}
+
+/** A site without its line; a data set's file::method has none. */
+function siteFile(string $site): string
+{
+    return (string) preg_replace('/:\d+$/D', '', $site);
+}
+
+/**
+ * A match needs a change of at least 10 ms and 20% of the base to count; a
+ * smaller one is only told when its lines differ, as moved.
+ * @param array<string, mixed> $where
+ * @param list<stdClass> $base
+ * @param list<stdClass> $head
+ * @return array<string, mixed>|null
+ */
+function findingChange(array $where, array $base, array $head): ?array
+{
+    $sum = static fn(array $findings, string $key): int => array_sum(array_column($findings, $key));
+    $time = change($sum($base, 'exposed_ns'), $sum($head, 'exposed_ns'));
+    $status = match (true) {
+        !$base => 'new',
+        !$head => 'resolved',
+        abs($time['delta']) >= 10_000_000 && abs($time['delta']) * 5 >= $time['base'] => $time['delta'] > 0 ? 'increased' : 'decreased',
+        isset($where['sites']) => 'moved',
+        default => null,
+    };
+    if ($status === null) {
+        return null;
+    }
+    return $where + ['status' => $status, 'exposed_ns' => $time, 'cases' => change($sum($base, 'cases'), $sum($head, 'cases'))];
 }
 
 /**

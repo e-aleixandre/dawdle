@@ -48,7 +48,7 @@ function changes(array $base, array $head): array
     [$j] = jdiff($doc($base), $doc($head));
     $r = [];
     foreach ($j['findings'] as $f) {
-        $r[$f['kind'] . '|' . ($f['layer'] ?? '') . '|' . ($f['site'] ?? '') . implode(' ', $f['packages'] ?? [])] = $f;
+        $r[$f['kind'] . '|' . ($f['layer'] ?? '') . '|' . ($f['site'] ?? json_encode(array_map(array_keys(...), $f['sites'] ?? []))) . implode(' ', $f['packages'] ?? [])] = $f;
     }
     return $r;
 }
@@ -60,7 +60,7 @@ function at(int $line, int $ns, int $cases = 1, array $where = []): array
     for ($i = 1; $i <= min($cases, 3); $i++) {
         $examples[] = ['file' => 'a.php', 'method' => "test$line", 'case_index' => $i, 'exposed_ns' => intdiv($ns, $cases)];
     }
-    return ['cases' => $cases] + finding('sleep', $ns, ['pattern' => 'fixed', 'site' => "a.php:$line"] + $where, $examples);
+    return ['cases' => $cases] + finding('sleep', $ns, array_replace(['pattern' => 'fixed', 'site' => "a.php:$line"], $where), $examples);
 }
 
 // Keep the cases and totals identical. Only the given findings are absent from
@@ -248,27 +248,54 @@ try {
 
     // Findings match by kind and location; a match changes with >=10 ms and >=20% of the base.
     $c = changes(
-        [at(1, 30 * $ms), at(2, 20 * $ms, 2), at(3, 40 * $ms), at(4, 20 * $ms), at(5, 100 * $ms), at(6, 50 * $ms),
+        [at(1, 30 * $ms, 1, ['site' => 'b.php:1']), at(2, 20 * $ms, 2), at(3, 40 * $ms), at(4, 20 * $ms), at(5, 100 * $ms), at(6, 50 * $ms),
             at(7, 20 * $ms), at(8, 100 * $ms), finding('hotspot', 20 * $ms, ['layer' => 'redis', 'site' => 'a.php:9'], at(9, 20 * $ms)['examples'])],
-        [at(10, 15 * $ms), at(2, 30 * $ms, 3), at(3, 30 * $ms), at(4, 25 * $ms), at(5, 110 * $ms), at(6, 60 * $ms),
+        [at(10, 15 * $ms, 1, ['site' => 'c.php:10']), at(2, 30 * $ms, 3), at(3, 30 * $ms), at(4, 25 * $ms), at(5, 110 * $ms), at(6, 60 * $ms),
             at(7, 30 * $ms - 1), at(8, 119_999_999), finding('hotspot', 50 * $ms, ['layer' => 'mailer', 'site' => 'a.php:9'], at(9, 50 * $ms)['examples'])],
     );
-    $want = ['sleep||a.php:1' => 'resolved', 'sleep||a.php:10' => 'new', 'sleep||a.php:2' => 'increased',
+    $want = ['sleep||b.php:1' => 'resolved', 'sleep||c.php:10' => 'new', 'sleep||a.php:2' => 'increased',
         'sleep||a.php:3' => 'decreased', 'sleep||a.php:6' => 'increased', 'hotspot|redis|a.php:9' => 'resolved',
         'hotspot|mailer|a.php:9' => 'new'];
     check(count($c) === count($want), 'finding set: ' . implode(',', array_keys($c)));
     foreach ($want as $k => $status) {
         check($c[$k]['status'] === $status, "finding $k");
     }
-    $m = $c['sleep||a.php:10']['exposed_ns'];
+    $m = $c['sleep||c.php:10']['exposed_ns'];
     check($m['base'] === 0 && $m['head'] === 15 * $ms && $m['delta'] === 15 * $ms && $m['pct'] === null, 'new finding metric');
-    $m = $c['sleep||a.php:1']['exposed_ns'];
+    $m = $c['sleep||b.php:1']['exposed_ns'];
     check($m['head'] === 0 && $m['delta'] === -30 * $ms && abs($m['pct'] + 100) < 1e-9, 'resolved finding metric');
     $m = $c['sleep||a.php:2'];
     check($m['exposed_ns']['delta'] === 10 * $ms && abs($m['exposed_ns']['pct'] - 50) < 1e-9
         && $m['cases'] === ['base' => 2, 'head' => 3, 'delta' => 1, 'pct' => 50], 'increased finding metric (10 ms inclusive)');
     check($c['sleep||a.php:3']['exposed_ns']['delta'] === -10 * $ms, 'decreased finding metric');
     check($m['kind'] === 'sleep' && $m['pattern'] === 'fixed' && !isset($m['examples'], $m['advice']), 'finding identity fields');
+    // Editing a file moves its lines: the same cost elsewhere in it is neither fixed nor new.
+    $moved = changes([at(1, 50 * $ms, 2)], [at(4, 52 * $ms, 3)]);
+    $m = $moved['sleep||a.php:4'] ?? [];
+    check(count($moved) === 1 && $m['status'] === 'moved' && $m['sites'] === ['base' => ['a.php:1' => 50 * $ms], 'head' => ['a.php:4' => 52 * $ms]]
+        && $m['exposed_ns']['delta'] === 2 * $ms && $m['cases']['delta'] === 1, 'a moved line');
+    check(changes([at(1, 50 * $ms)], [at(4, 10 * $ms)])['sleep||a.php:4']['status'] === 'decreased', 'moved and cheaper');
+    // Every line of one report in the other: each compares with itself, so a fixed or a new site beside others shows.
+    $c = changes([at(1, 50 * $ms), at(9, 50 * $ms)], [at(9, 50 * $ms)]);
+    check(array_map(static fn(array $f): string => $f['status'], $c) === ['sleep||a.php:1' => 'resolved'], 'one site fixed, the other in place');
+    $c = changes([at(9, 50 * $ms)], [at(1, 50 * $ms), at(9, 50 * $ms)]);
+    check(array_map(static fn(array $f): string => $f['status'], $c) === ['sleep||a.php:1' => 'new'], 'one site added, the other in place');
+    // Two sites shifted onto each other's lines: line 20 is not the site that was at line 20, so neither is named alone.
+    $c = changes([at(10, 90 * $ms), at(20, 30 * $ms)], [at(20, 90 * $ms), at(30, 30 * $ms)]);
+    $m = $c['sleep||{"base":["a.php:10","a.php:20"],"head":["a.php:20","a.php:30"]}'] ?? [];
+    check(count($c) === 1 && $m['status'] === 'moved' && !isset($m['site']) && $m['exposed_ns']['delta'] === 0, 'lines that cannot be paired');
+    $c = changes([at(10, 90 * $ms), at(20, 30 * $ms)], [at(25, 30 * $ms)]);
+    check(count($c) === 1 && reset($c)['status'] === 'decreased' && reset($c)['exposed_ns']['delta'] === -90 * $ms, 'a fix that moves the other site');
+    $c = changes([at(1, 50 * $ms)], [at(1, 50 * $ms, 1, ['site' => 'moved.php:1'])]);
+    check(count($c) === 2, 'another file is another place');
+    // Moves come after the changes, whatever their time.
+    $side = static fn(string $name, array $findings): string => write($name, report([], ['slowest' => []], ['a.php' => fileMetrics(1_000_000_000, 100, 4)], $findings));
+    $polling = static fn(int $line): array => at($line, 90 * $ms, 1, ['pattern' => 'polling']);
+    $sides = [$side('b.json', [at(1, 900 * $ms), $polling(10), $polling(20)]), $side('h.json', [at(4, 800 * $ms), $polling(12)])];
+    [$rc, $o] = dawdle(['--out', "$dir/moves.json", ...$sides]);
+    check($rc === 0 && array_column(json_decode(file_get_contents("$dir/moves.json"), true)['findings'], 'status') === ['decreased', 'moved']
+        && str_contains($o, "moved sleep (fixed)  -100.000 ms (-11.1%), cases 1 -> 1  a.php:4 (was line 1)\n")
+        && str_contains($o, "decreased sleep (polling)  -90.000 ms (-50.0%), cases 2 -> 1  a.php (2 sites -> 1, lines moved)\n"), 'human moves');
     // Whole suites are compared, not top lists: many unchanged sites in a new order are no change.
     $many = array_map(static fn(int $line): array => at($line, (20 + $line) * $ms), range(1, 12));
     check(changes($many, array_reverse($many)) === [], 'no truncation artefact');
