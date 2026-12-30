@@ -367,6 +367,39 @@ try {
     check($c === 1 && $j['regressions'] === ['wall_ns', 'sql_ops'], 'all-excluded base accepted');
     check(metric($j, 'totals', 'sql_ops')['base'] === 0 && metric($j, 'totals', 'wall_ns')['base'] === 0, 'all-excluded base metrics are zero');
     check(count(array_filter($j['warnings'], static fn($w) => str_contains($w, 'invalid_tests'))) >= 1, 'all-excluded warns');
+    // CPU beside case time, and how to read them when they disagree. Thresholds still look at case time only.
+    $s = 1_000_000_000;
+    foreach ([
+        'same' => [[100, 50], [103, 51], null], 'both slower' => [[100, 50], [120, 65], null], 'both faster' => [[100, 50], [60, 20], null],
+        'less CPU in a slower run' => [[1000, 600], [1030, 420], '~^Tests took 3\.0% longer and used 30\.0% less CPU: the code does less work, and they waited more\..* a regression\.$~'],
+        'busier machine' => [[100, 80], [140, 82], '~^Tests took 40\.0% longer and used 2\.5% more CPU: the work is about the same, and they waited more\.~'],
+        'mostly waiting' => [[100, 80], [160, 90], '~the code does more work, and they waited more\.~'],
+        'calmer machine' => [[140, 80], [100, 80], '~^Tests took 28\.6% less time and used the same CPU: .* waited less\..* an improvement\.$~'],
+        'more CPU, same time' => [[100, 50], [100, 70], '~took the same time and used 40\.0% more CPU: the code does more work, and they waited less\.~'],
+        'less CPU, all of it in the time' => [[300, 20], [290, 10], null],
+        'from no CPU' => [[10, 0], [10, 5], '~used 100\.0% more CPU~'],
+    ] as $name => [$was, $is, $note]) {
+        [$j, $c] = jdiff(cpuReport($was[0] * $s, $was[1] * $s), cpuReport($is[0] * $s, $is[1] * $s), ['--fail-on-regression']);
+        check($note === null ? !isset($j['cpu_note']) : preg_match($note, $j['cpu_note'] ?? '') === 1, "CPU note: $name: " . ($j['cpu_note'] ?? 'none'));
+        check($j['regressions'] === ($is[0] > 1.15 * $was[0] ? ['wall_ns'] : []) && $c === (int) ($j['regressions'] !== []), "CPU decides no regression: $name");
+        check(metric($j, 'totals', 'cpu_ns')['delta'] === ($is[1] - $was[1]) * $s
+            && metric($j, 'files', 'tests/A.php', 'cpu_ns') === metric($j, 'totals', 'cpu_ns'), "CPU compared: $name");
+    }
+    [$j] = jdiff(cpuReport(100 * $s, 10 * $s, 60 * $s), cpuReport(140 * $s, 10 * $s, 100 * $s));
+    check(!isset($j['cpu_note']) && metric($j, 'files', 'tests/A.php', 'child_cpu_ns')['delta'] === 40 * $s, 'child processes that compute more are not waiting');
+    [$j] = jdiff(cpuReport(100_000_000, 10_000_000), cpuReport(199_000_000, 10_000_000));
+    check(!isset($j['cpu_note']), 'too short to read');
+    [, $o] = dawdle([write('b.json', cpuReport(100 * $s, 80 * $s)), write('h.json', cpuReport(140 * $s, 60 * $s))]);
+    check(preg_match('~  PHP CPU +80000\.000 ms -> +60000\.000 ms  -20000\.000 ms \(-25\.0%\)\n.*^Tests took 40\.0% longer .*\nRegression thresholds exceeded: wall_ns\n~ms', $o) === 1
+        && str_contains($o, "tests/A.php  CPU -20000.000 ms (-25.0%)\n") && !str_contains($o, 'Child CPU'), "human CPU: $o");
+    // A report without CPU says nothing about it: absent is not zero.
+    foreach ([[report(), cpuReport($s, $s), ['CPU time is only in the head report, so it is not compared.']],
+        [cpuReport($s, $s), report(), ['CPU time is only in the base report, so it is not compared.']], [report(), report(), []]] as [$was, $is, $warnings]) {
+        [$j] = jdiff($was, $is);
+        check($j['warnings'] === $warnings && !isset($j['totals']['cpu_ns']) && !isset($j['files']['tests/A.php']['cpu_ns']) && !isset($j['cpu_note']),
+            'CPU not measured');
+    }
+
     [$j, $c] = jdiff(report(), $emptyJson);
     check($c === 0 && metric($j, 'totals', 'sql_ops')['head'] === 0 && $j['files']['tests/A.php']['status'] === 'removed', 'all-excluded head');
     [$j, $c] = jdiff($emptyJson, $emptyJson, ['--fail-on-regression']);
@@ -380,6 +413,14 @@ try {
         ['file' => 'tests/A.php', 'method' => 'testA', 'case_index' => $i, 'exposed_ns' => 1], [1, 2, 3, 4]));
     $bad['hotspot of an unknown file'] = with(report(), ['findings', 0], ['kind' => 'hotspot', 'layer' => 'other', 'exposed_ns' => 5,
         'files' => 1, 'framework' => 'generic', 'top_files' => [['file' => 'absent.php', 'layer_ns' => 5, 'tests' => 1]]]);
+    foreach (['totals:cpu_ns' => [null, -1, 5], 'totals:child_cpu_ns' => ['5', 5], 'files:tests/A.php:cpu_ns' => [null, 1.5, 7],
+        'slowest:0:cpu_ns' => [null, -1]] as $field => $values) {
+        foreach ($values as $i => $value) {
+            $bad["$field #$i"] = with(cpuReport(1_000_000_000, 10), explode(':', $field), $value);
+        }
+    }
+    $bad['CPU without child processes'] = cpuReport(1_000_000_000, 10);
+    unset($bad['CPU without child processes']['totals']['child_cpu_ns']);
     foreach ([
         'scope' => [false, null], 'excluded' => [42, [[]]], 'slowest' => ['bad', [[]]],
         'slowest:0:wall_ns' => [-1], 'slowest:0:case_index' => [0, 5],

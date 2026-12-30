@@ -11,11 +11,47 @@ const DIFF_THRESHOLDS = [
     'max_sql_pct' => 10, 'min_sql_delta' => 20,
 ];
 
+/** A time change counts for the CPU note from this size: docs/diff.md. */
+const CPU_NOTE_MIN_PCT = 5;
+const CPU_NOTE_MIN_NS = 100_000_000;
+
 /** @return array{base:int, head:int, delta:int, pct:?float} */
 function change(int $base, int $head): array
 {
     $delta = $head - $base;
     return ['base' => $base, 'head' => $head, 'delta' => $delta, 'pct' => $base ? 100 * $delta / $base : null];
+}
+
+/** Which way a time went, or 0 for a change that repeated runs of the same code also show.
+ * @param array{base:int, head:int, delta:int, pct:?float} $time
+ */
+function timeDirection(array $time): int
+{
+    return abs($time['delta']) >= CPU_NOTE_MIN_NS && 100 * abs($time['delta']) >= CPU_NOTE_MIN_PCT * $time['base'] ? $time['delta'] <=> 0 : 0;
+}
+
+/**
+ * How to read a case time that does not follow the CPU used, or null when they agree. The difference between
+ * them is time not spent computing. A loaded machine changes it, and so does a real wait: only a new run tells.
+ * @param array{base:int, head:int, delta:int, pct:?float} $wall
+ * @param array{base:int, head:int, delta:int, pct:?float} $cpu
+ */
+function cpuNote(array $wall, array $cpu): ?string
+{
+    $work = timeDirection($cpu);
+    $waiting = $wall['delta'] - $cpu['delta'];
+    if ((!$work && !timeDirection($wall)) || 2 * abs($waiting) <= max(abs($wall['delta']), abs($cpu['delta']))) {
+        return null;
+    }
+    $size = static fn(array $time, string $more, string $less, string $same): string => match (true) {
+        abs($time['pct'] ?? 100) < .05 => $same,
+        default => sprintf('%.1f%% %s', abs($time['pct'] ?? 100), $time['delta'] > 0 ? $more : $less),
+    };
+    return sprintf('Tests took %s and used %s CPU: %s, and they waited %s.', $size($wall, 'longer', 'less time', 'the same time'),
+        $size($cpu, 'more', 'less', 'the same'),
+        ['the code does less work', 'the work is about the same', 'the code does more work'][$work + 1], $waiting > 0 ? 'more' : 'less')
+        . ($waiting > 0 ? ' A busier machine does that, and so does a slower database, network, lock or sleep. Repeat both runs on an equally idle machine before you call it a regression.'
+            : ' A less busy machine does that too. Repeat both runs on an equally idle machine before you call it an improvement.');
 }
 
 /** @return list<string> */
@@ -49,6 +85,10 @@ function comparisonWarnings(stdClass $base, stdClass $head): array
     if (versionsDiffer([$a['dawdle_version'], $b['dawdle_version']])) {
         $warnings[] = "Dawdle version differs: $a[dawdle_version] -> $b[dawdle_version]. The same time can be in another layer or finding: "
             . 'measure both sides with one version.';
+    }
+    // Reports up to 0.9.0 measure no CPU: absent is not zero.
+    if (isset($base->totals->cpu_ns) !== isset($head->totals->cpu_ns) && $a['tests'] && $b['tests']) {
+        $warnings[] = 'CPU time is only in the ' . (isset($base->totals->cpu_ns) ? 'base' : 'head') . ' report, so it is not compared.';
     }
     if ($a['php'] !== $b['php']) {
         $warnings[] = "PHP version differs: $a[php] -> $b[php].";
@@ -185,6 +225,16 @@ function findingChange(array $where, array $base, array $head, ?string $status =
     return $where + ['status' => $status, 'exposed_ns' => $time] + $cases;
 }
 
+/** CPU of PHP and its child processes together.
+ * @param array<string, mixed> $metrics Compared metrics of the suite or of one file.
+ * @return array{base:int, head:int, delta:int, pct:?float}
+ */
+function usedCpu(array $metrics): array
+{
+    ['cpu_ns' => $php, 'child_cpu_ns' => $children] = $metrics;
+    return change($php['base'] + $children['base'], $php['head'] + $children['head']);
+}
+
 /**
  * @param array<string, int|float> $thresholds
  * @return array<string, mixed>
@@ -192,7 +242,11 @@ function findingChange(array $where, array $base, array $head, ?string $status =
 function compareReports(stdClass $base, stdClass $head, array $thresholds): array
 {
     $totals = ['runner_ns' => change($base->runner_ns, $head->runner_ns)];
+    $measured = isset($base->totals->cpu_ns, $head->totals->cpu_ns);
     foreach (['wall_ns', ...ACTIVITY_COUNTERS] as $key) {
+        $totals[$key] = change($base->totals->$key, $head->totals->$key);
+    }
+    foreach ($measured ? CPU_METRICS : [] as $key) {
         $totals[$key] = change($base->totals->$key, $head->totals->$key);
     }
     // A run without observed work outside cases carries no outside block.
@@ -222,11 +276,15 @@ function compareReports(stdClass $base, stdClass $head, array $thresholds): arra
             'wall_ns' => change($before->wall_ns ?? 0, $after->wall_ns ?? 0),
             'sql_ops' => change($before->sql_ops ?? 0, $after->sql_ops ?? 0),
         ];
+        foreach ($measured ? CPU_METRICS : [] as $key) {
+            $files[$path][$key] = change($before->$key ?? 0, $after->$key ?? 0);
+        }
     }
+    $note = $measured ? cpuNote($totals['wall_ns'], usedCpu($totals)) : null;
     return [
         'schema' => 'dawdle-diff/2', 'base' => runInfo($base), 'head' => runInfo($head),
         'warnings' => comparisonWarnings($base, $head), 'thresholds' => $thresholds, 'regressions' => $regressions,
-        'totals' => $totals, 'layers_ns' => (object) $layers,
+        'totals' => $totals] + ($note !== null ? ['cpu_note' => $note] : []) + ['layers_ns' => (object) $layers,
         'findings' => findingChanges($base->findings, $head->findings), 'files' => (object) $files,
     ];
 }

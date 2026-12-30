@@ -98,14 +98,18 @@ function humanDiff(array $diff): void
     foreach ($diff['warnings'] as $warning) {
         echo 'WARNING: ', reportLabel($warning), "\n";
     }
-    foreach (['wall_ns' => 'Cases', 'runner_ns' => 'Runner', 'sql_ops' => 'SQL ops', 'factory_sql_ops' => 'Factory SQL',
+    foreach (['wall_ns' => 'Cases', 'cpu_ns' => 'PHP CPU', 'child_cpu_ns' => 'Child CPU', 'runner_ns' => 'Runner', 'sql_ops' => 'SQL ops', 'factory_sql_ops' => 'Factory SQL',
         'sleeps' => 'Sleeps', 'gc_calls' => 'GC calls', 'kernel_inits' => 'Kernel inits', 'outside_ns' => 'Outside'] as $key => $label) {
         $c = $diff['totals'][$key] ?? null;
-        if ($c === null) {
+        // Most suites start no child process.
+        if ($c === null || ($key === 'child_cpu_ns' && !$c['base'] && !$c['head'])) {
             continue;
         }
         $time = str_ends_with($key, '_ns');
         printf("  %-12s %13s -> %13s  %s\n", $label, diffValue($c['base'], $time), diffValue($c['head'], $time), diffDelta($c, $time));
+    }
+    if (isset($diff['cpu_note'])) {
+        echo $diff['cpu_note'], "\n";
     }
     if ($diff['regressions']) {
         echo 'Regression thresholds exceeded: ', implode(', ', $diff['regressions']), "\n";
@@ -131,7 +135,8 @@ function humanDiff(array $diff): void
                 echo $title;
                 $title = '';
                 $status = $file['status'] === 'matched' ? '' : ' [' . $file['status'] . ']';
-                printf("  %-24s %s%s\n", diffDelta($file[$metric], $metric === 'wall_ns'), reportLabel((string) $path), $status);
+                $cpu = $metric === 'wall_ns' && isset($file['cpu_ns']) ? '  CPU ' . diffDelta(usedCpu($file), true) : '';
+                printf("  %-24s %s%s%s\n", diffDelta($file[$metric], $metric === 'wall_ns'), reportLabel((string) $path), $status, $cpu);
             }
         }
     }
