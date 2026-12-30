@@ -103,6 +103,7 @@ function humanClipped(array $totals): void
             'sql_templates' => 'repeated SELECTs (over 4,096 distinct SQL statements)',
             'managed_scans' => 'Doctrine flushes scanning many entities (over 32,768 scans or 262,144 object handles)',
             'factory_classes' => 'factories building related records (over 64 factory classes or a class name over 255 bytes)',
+            'gc_callers' => 'who asked for garbage collection (over 32 callers)',
             'lifecycle_hooks' => 'shared setUp() and tearDown() code (over 64 hooks)',
             default => "some findings ($limit)",
         };
@@ -143,7 +144,7 @@ function humanFindings(array $doc): void
         $explained = explained($located, $totals['layers_ns'], $doc['files']);
         $factories = factoryNames([$findings[0], ...$next]);
         humanFirst($findings[0], $totals['wall_ns'], $explained, $factories);
-        if ($next && isset($findings[0]['top_files'])) {
+        if ($next && unexplained($findings[0])) {
             echo "\n  Known causes, each with a place to open, are listed next.\n";
         }
         humanNext($next, $totals['wall_ns'], $explained, $factories);
@@ -165,7 +166,7 @@ function humanFindings(array $doc): void
     }
     echo "\nWHERE TEST TIME WENT\n";
     printParagraph(implode(', ', $shares), 2);
-    $unexplained = array_filter(array_slice($findings, 1, null, true), static fn(array $f): bool => isset($f['top_files']));
+    $unexplained = array_filter(array_slice($findings, 1, null, true), unexplained(...));
     if ($unexplained) {
         printParagraph('No specific cause found for ' . implode(', ', array_map(layerName(...), array_column($unexplained, 'layer'))) . '.', 2);
     }
@@ -174,12 +175,11 @@ function humanFindings(array $doc): void
     }
 
     if ($findings) {
-        $more = count($findings) - 1 - count($next);
-        $largest = max([0, ...array_column(array_diff_key($findings, [0 => true], $next, $unexplained), 'exposed_ns')]);
+        // Neither listed nor named above.
+        $rest = array_column(array_diff_key($findings, [0 => true], $next, $unexplained), 'exposed_ns');
         echo "\n";
         printParagraph('Times can overlap. They show where to look, not how much you will save.' . match (true) {
-            $more > 0 => ' ' . quantity($more, 'more finding') . ' in the JSON report (--out FILE)'
-                . ($largest ? ', the largest of ' . duration($largest) : '') . '.',
+            $rest !== [] => ' ' . quantity(count($rest), 'more finding') . ' in the JSON report (--out FILE), the largest of ' . duration(max($rest)) . '.',
             $next !== [] => ' Advice for every finding is in the JSON report (--out FILE).',
             default => '',
         });
@@ -206,14 +206,16 @@ function humanFirst(array $f, int $testTime, array $explained, array $factories)
 
     $top = $f['top_files'][0] ?? null;
     if ($top !== null) {
-        printRow('Cause', rtrim(NO_CAUSE));
+        printRow('Cause', unexplained($f) ? rtrim(NO_CAUSE) : $f['advice']);
     }
     $place = findingPlace($f);
     printf("  %-9s%s\n", 'Open', $place);
     if ($top !== null) {
         printRow('', sprintf('Heaviest file: %s of the %s, in %s', duration($top['layer_ns']), duration($f['exposed_ns']),
             quantity($top['tests'], 'test')));
-        printRow('Check', str_replace(NO_CAUSE, '', $f['advice']));
+        if (unexplained($f)) {
+            printRow('Check', str_replace(NO_CAUSE, '', $f['advice']));
+        }
         return;
     }
     $example = testName($f['examples'][0]);
@@ -223,6 +225,14 @@ function humanFirst(array $f, int $testTime, array $explained, array $factories)
     printRow('Try', $f['advice']);
 }
 
+/** A layer's time without a cause: only its files are known.
+ * @param array<string, mixed> $f
+ */
+function unexplained(array $f): bool
+{
+    return isset($f['top_files']) && !mostlyRequestedGc($f);
+}
+
 /** The next known causes in rank order, plus the first N+1 candidate after them: repeated reads matter even when they are fast.
  * Layers without a cause are only named beside the layer times: a list of causes to try must not end before the large ones.
  * @param list<array<string, mixed>> $findings
@@ -230,7 +240,7 @@ function humanFirst(array $f, int $testTime, array $explained, array $factories)
  */
 function nextFindings(array $findings): array
 {
-    $known = array_filter($findings, static fn(array $f, int $i): bool => $i > 0 && !isset($f['top_files']), ARRAY_FILTER_USE_BOTH);
+    $known = array_filter($findings, static fn(array $f, int $i): bool => $i > 0 && !unexplained($f), ARRAY_FILTER_USE_BOTH);
     $rest = array_filter(array_slice($known, NEXT_FINDINGS, null, true), counted(...));
     return array_slice($known, 0, NEXT_FINDINGS, true) + array_slice($rest, 0, 1, true);
 }
@@ -293,10 +303,10 @@ function findingTitle(array $f): string
         'explicit_gc' => 'Garbage collection requested ' . quantity($f['calls'], 'time') . (isset($f['packages']) ? " by {$f['packages'][0]}" : ''),
         'factory_cascade' => 'Factories building related records',
         'factory_loop' => 'Many separate factory builds in one test',
-        'gc_thrashing' => 'Frequent garbage collection',
+        'gc_thrashing' => 'Frequent garbage collection' . (mostlyRequestedGc($f) ? ', mostly requested by code' : ''),
         'growing_managed_set' => 'Doctrine flushes scanning more and more entities',
         'heavy_identity_map' => 'Doctrine flushes rescanning many entities',
-        'hotspot' => layerTitle($f['layer']),
+        'hotspot' => layerTitle($f['layer']) . (mostlyRequestedGc($f) ? ', mostly requested by code' : ''),
         'kernel_reboot_churn' => 'App booted several times in one test',
         'lazy_loading' => 'Related records loaded one at a time',
         'memory_retention' => 'Memory kept between tests',

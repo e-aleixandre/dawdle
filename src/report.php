@@ -12,6 +12,8 @@ require __DIR__ . '/findings.php';
 require __DIR__ . '/evidence.php';
 require __DIR__ . '/suite.php';
 
+const VERSION = '0.9.0';
+
 const SCHEMA = 'dawdle/2';
 
 /** Per-operation stall threshold, mirrored by STALL_NS in the native probe. */
@@ -34,8 +36,9 @@ const CLIP_SQL = 1;
 const CLIP_SCANS = 2;
 const CLIP_FACTORIES = 4;
 const CLIP_HOOKS = 8;
+const CLIP_GC = 16;
 const CLIP_LIMITS = [CLIP_SQL => 'sql_templates', CLIP_SCANS => 'managed_scans', CLIP_FACTORIES => 'factory_classes',
-    CLIP_HOOKS => 'lifecycle_hooks'];
+    CLIP_HOOKS => 'lifecycle_hooks', CLIP_GC => 'gc_callers'];
 
 /** Boundary layers whose calls are located by their caller site. */
 const BOUNDARIES = [
@@ -353,7 +356,8 @@ function metrics(array $case, array $groups, array $scans, array $context): arra
         'spawns' => ($groups['Spawn']['calls'] ?? 0) + (int) $context['commands'], 'max_sleep_ns' => $context['maxSleep'],
         'mem_retained_bytes' => (int) $context['memoryEnd'] - (int) $context['memoryStart'], 'peak_mem_bytes' => $context['peakEnd'],
         'peak_increase_bytes' => max(0, (int) $context['peakEnd'] - (int) $context['peakStart']), 'gc_collected' => $context['collected'],
-        'gc_calls' => $groups['GC']['calls'] ?? 0, 'kernel_inits' => $groups['InitContainer']['calls'] ?? 0,
+        'gc_calls' => $groups['GC']['calls'] ?? 0, 'explicit_gc_calls' => $context['gcCalls'] ?? 0,
+        'explicit_gc_ns' => $context['gcTime'] ?? 0, 'kernel_inits' => $groups['InitContainer']['calls'] ?? 0,
         'fixtures_inclusive_ns' => [
             'foundry' => $groups['Foundry']['inclusive'] ?? 0, 'alice' => $groups['Alice']['inclusive'] ?? 0,
             'data_fixtures' => $groups['DataFixtures']['inclusive'] ?? 0, 'fixture_convention' => $groups['FixtureConvention']['inclusive'] ?? 0,
@@ -517,7 +521,7 @@ function boundaryLead(string $kind, int $calls, int $inclusive, int $wall, array
     $site = array_shift($fields);
     $packages = array_shift($fields);
     $extras = ints($fields);
-    $expected = ['redis' => 2, 'outbound_http' => 5][$kind] ?? 1;
+    $expected = ['redis' => 2, 'outbound_http' => 4][$kind] ?? 1;
     if (!$calls || $packages === null || count($extras) !== $expected) {
         throw new \RuntimeException('Malformed boundary evidence');
     }
@@ -533,13 +537,13 @@ function boundaryLead(string $kind, int $calls, int $inclusive, int $wall, array
         }
         $lead['flush_or_keys_ops'] = $sweeps;
     } elseif ($kind === 'outbound_http') {
-        // Waits for a response and retry back-off happen between transport calls, never inside them.
-        [$wait, $streamWait, $retries, $backoff] = array_pad($extras, 4, 0);
+        // Multi-cURL waits and retry back-off happen between transport calls, never inside them.
+        [$wait, $retries, $backoff] = array_pad($extras, 3, 0);
         if ($backoff < $retries * RETRY_SLEEP_NS || ($retries === 0) !== ($backoff === 0)) {
             throw new \RuntimeException('Unbalanced retry measurements');
         }
-        $lead += ['multi_wait_ns' => $wait, 'stream_wait_ns' => $streamWait, 'retry_sleeps' => $retries, 'retry_sleep_ns' => $backoff];
-        $inclusive += $wait + $streamWait + $backoff;
+        $lead += ['multi_wait_ns' => $wait, 'retry_sleeps' => $retries, 'retry_sleep_ns' => $backoff];
+        $inclusive += $wait + $backoff;
     }
     if ($inclusive > $wall) {
         throw new \RuntimeException('Unbalanced boundary timing');
@@ -614,7 +618,7 @@ function readTrace($fp, ?bool &$complete = null, bool $allowEmpty = false, ?Fixt
                     }
                     break;
                 case 'T':
-                    if ($case === null && $n === 12 && preg_match('/^(?:\d|1[0-5])$/D', $row[1])) {
+                    if ($case === null && $n === 12 && preg_match('/^(?:[12]?\d|3[01])$/D', $row[1])) {
                         [$wall, $clipped, $sql, $duplicate, $peak, $setup, $http] = ints(array_slice($row, 0, 7));
                         [$file, $class, $method] = array_slice($row, 7, 3);
                         $sleepSite = location($row[10], $row[11]);
@@ -679,6 +683,10 @@ function readTrace($fp, ?bool &$complete = null, bool $allowEmpty = false, ?Fixt
                     }
                     break;
                 case 'Q':
+                    if ($context !== null && $n === 2) {
+                        [$context['gcCalls'], $context['gcTime']] = ints($row);
+                        continue 2;
+                    }
                     if ($context !== null && $n === 4) {
                         [$calls, $time] = ints(array_slice($row, 0, 2));
                         $requestedGc[] = location($row[2], $row[3]) + ['calls' => $calls, 'exposed_ns' => $time];
@@ -726,6 +734,8 @@ function readTrace($fp, ?bool &$complete = null, bool $allowEmpty = false, ?Fixt
                         [$calls, $exclusive, $inclusive] = ints(array_slice($row, 1, 3));
                         if (in_array($row[0], BOUNDARIES[$layer] ?? [], true)) {
                             $leads[$layer] = boundaryLead($layer, $calls, $inclusive, $case['wall'], array_slice($row, 4));
+                        } elseif ($row[0] === 'HttpWait' && $n === 7) {
+                            $leads['http_wait'] = location($row[4], $row[5]) + ['stream_wait_ns' => ints([$row[6]])[0]];
                         } elseif ($n !== 4) {
                             break;
                         }

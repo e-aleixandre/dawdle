@@ -196,8 +196,8 @@ function advice(array $f, array $events, ?string $project = null, int $tests = 0
         ], $fw),
         'profiler_in_test' => profilerAdvice($f['collectors'] ?? [], $profilerCases !== null && 2 * $profilerCases < $tests),
         'explicit_gc' => explicitGcAdvice($f),
-        'gc_thrashing' => 2 * ($f['explicit_gc_ns'] ?? 0) >= $f['exposed_ns']
-            ? 'Mostly collections that code asks for with gc_collect_cycles(): see the explicit_gc finding.'
+        'gc_thrashing' => mostlyRequestedGc($f)
+            ? requestedGcAdvice($f)
             : 'The cycle collector runs often for little gain. Look for large object graphs that stay alive '
             . 'between cases (static caches, registries); do not disable GC.',
         'memory_retention' => 'The file retains memory across cases. Check static caches and references that survive tearDown() '
@@ -421,6 +421,23 @@ function resetCost(array $f): string
     return $cost;
 }
 
+/** Whether code asked for at least half of a finding's garbage collection.
+ * @param array<string, mixed> $f
+ */
+function mostlyRequestedGc(array $f): bool
+{
+    return $f['kind'] !== 'explicit_gc' && 2 * ($f['explicit_gc_ns'] ?? 0) >= $f['exposed_ns'];
+}
+
+/** @param array<string, mixed> $f */
+function requestedGcAdvice(array $f): string
+{
+    return 'Code asks for most of these collections with gc_collect_cycles()' . (2 * ($f['nested_explicit_gc_ns'] ?? 0) >= $f['explicit_gc_ns']
+        ? ': see the explicit_gc findings.'
+        : ', from many places: each one takes too little to be listed, or a test has more than Dawdle tells apart. '
+            . 'Search the tests and their packages for gc_collect_cycles().');
+}
+
 /**
  * A collection that code asks for says nothing about memory: it runs whether there is garbage or not.
  * @param array<string, mixed> $f
@@ -509,7 +526,7 @@ function readsAdvice(array $f): string
         return $peak . 'Polling sleeps also occur in the affected tests. Check whether the reads wait for a state change '
             . 'before batching them; a readiness signal may replace the loop.';
     }
-    return $peak . 'If the values change, load the rows in one query; if they repeat, reuse the first result.' . pick([
+    return $peak . 'If the values change, load the rows in one query; if they repeat and nothing changes the result in between, reuse the first one.' . pick([
         'laravel' => ' If it loads a relation, eager load it with with() or load(); Model::preventLazyLoading() in tests finds lazy loads.',
         'doctrine' => ' If it loads an association, fetch it with a join (JOIN FETCH, addSelect).',
         'generic' => '',
@@ -609,6 +626,9 @@ function laravelBootHint(array $events, int $bootNs, ?string $project): string
 function hotspotAdvice(array $f, array $events, ?string $project = null, bool $isolated = false): string
 {
     $layer = $f['layer'];
+    if (mostlyRequestedGc($f)) {
+        return requestedGcAdvice($f);
+    }
     if (isset($f['top_files'])) {
         $migrating = $events['DatabaseMigrations']['calls'] ?? 0;
         $truncating = $events['DatabaseTruncation']['calls'] ?? 0;

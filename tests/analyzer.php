@@ -64,7 +64,7 @@ try {
     check(str_starts_with(analyze($f, 0.0)['findings'][1]['advice'], Dawdle\NO_CAUSE), 'the terminal recognizes advice without a cause');
 
     foreach (Dawdle\BOUNDARIES as $kind => [$event]) {
-        $row = "$event\t1\t15000000\t15000000\tTest.php:8\tvendor/lib\t0" . (['redis' => "\t0", 'outbound_http' => "\t0\t0\t0\t0"][$kind] ?? '');
+        $row = "$event\t1\t15000000\t15000000\tTest.php:8\tvendor/lib\t0" . (['redis' => "\t0", 'outbound_http' => "\t0\t0\t0"][$kind] ?? '');
         $ok(str_replace("Sleep\t1\t15000000\t15000000", $row, $case));
         // Boundaries without a diagnosis of their own are located hotspots on their layer.
         $shown = analyze($f, 15.0)['findings'][0];
@@ -73,10 +73,10 @@ try {
         $hidden = analyze($f, 15.001);
         check($hidden['findings'] === [] && $hidden['totals']['layers_ns'][$kind] === 15000000, "$kind threshold");
     }
-    foreach (["Redis\t1\t15000000\t15000000\t\t\t0\t2", "OutboundHttp\t1\t15000000\t15000000\t\t\t0\t6000000\t0\t0\t0", "OutboundHttp\t1\t15000000\t15000000\t\t\t0\t0\t6000000\t0\t0",
+    foreach (["Redis\t1\t15000000\t15000000\t\t\t0\t2", "OutboundHttp\t1\t15000000\t15000000\t\t\t0\t6000000\t0\t0",
         "Blade\t1\t15000000\t15000000", "Blade\t1\t15000000\t15000000\t\t0", "Bus\t1\t15000000\t15000000\t\t\t0\t0",
         "Mailer\t1\t15000000\t15000000\t\t\t15000001", "Mailer\t1\t15000000\t15000000\tx.php:1\tnot-a-package\t0",
-        "OutboundHttp\t1\t15000000\t15000000\t\t\t0\t0\t0\t1\t999999", "OutboundHttp\t1\t15000000\t15000000\t\t\t0\t0\t0\t0\t1000000"] as $bad) {
+        "OutboundHttp\t1\t15000000\t15000000\t\t\t0\t0\t1\t999999", "OutboundHttp\t1\t15000000\t15000000\t\t\t0\t0\t0\t1000000"] as $bad) {
         $ok(str_replace("Sleep\t1\t15000000\t15000000", $bad, $case));
         check(fails(fn() => analyze($f)), 'invalid boundary measurement');
     }

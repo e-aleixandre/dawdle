@@ -144,6 +144,15 @@ final class Findings
                 }
             }
         }
+        // Collections whose callers are below the threshold or unknown have no finding of their own to explain them.
+        $callers = array_filter($found, static fn(array $f): bool => $f['kind'] === 'explicit_gc');
+        $unexplained = max(0, ($totals['explicit_gc_ns'] ?? 0) - array_sum(array_column($callers, 'exposed_ns')));
+        foreach ($found as &$f) {
+            if (isset($f['explicit_gc_ns'])) {
+                $f['nested_explicit_gc_ns'] = max(0, $f['explicit_gc_ns'] - $unexplained);
+            }
+        }
+        unset($f);
         $explained = explained($found, $totals['layers_ns'], $files);
         $found = [...$found, ...hotspots($totals, $files, $explained, $minNs)];
         usort($found, static fn(array $a, array $b): int
@@ -293,7 +302,7 @@ function explained(array $found, array $layers, array $files = []): array
 function ownTime(array $f): int
 {
     return $f['exposed_ns'] - ($f['nested_sleep_ns'] ?? 0) - ($f['nested_scan_ns'] ?? 0) - ($f['nested_hash_ns'] ?? 0)
-        - ($f['nested_reset_ns'] ?? 0) - ($f['explicit_gc_ns'] ?? 0);
+        - ($f['nested_reset_ns'] ?? 0) - ($f['nested_explicit_gc_ns'] ?? 0);
 }
 
 /**
@@ -329,7 +338,8 @@ function hotspots(array $totals, array $files, array $explained, float $minNs): 
             }
         }
         $hotspots[] = ['kind' => 'hotspot', 'layer' => $layer, 'exposed_ns' => $ns, 'files' => count($spread),
-            'framework' => 'generic', 'top_files' => ranked($spread, 'layer_ns', FINDING_EXAMPLES)];
+            'framework' => 'generic', 'top_files' => ranked($spread, 'layer_ns', FINDING_EXAMPLES)]
+            + ($layer === 'gc' && isset($totals['explicit_gc_ns']) ? ['explicit_gc_ns' => $totals['explicit_gc_ns']] : []);
     }
     return $hotspots;
 }

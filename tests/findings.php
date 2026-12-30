@@ -70,8 +70,9 @@ expect(!isset(findings(sample($gc, runtimeRow(0, 300)))['gc_thrashing']), 'effic
 expect(isset(findings(sample(['GC' => [10, 100]], runtimeRow(0, 5000)))['gc_thrashing']), 'frequent GC');
 
 // Collections that code asks for: by the library that calls gc_collect_cycles(), or the application's own line.
-$asked = static fn(array $rows, int $calls = 12, int $ns = 6_000_000): string => sample(['GC' => [$calls, $ns]], runtimeRow(0) . implode('', array_map(
-    static fn(array $row): string => "Q\t" . implode("\t", $row) . "\n", $rows)));
+$asked = static fn(array $rows, int $calls = 12, int $ns = 6_000_000): string => sample(['GC' => [$calls, $ns]], runtimeRow(0)
+    . ($rows ? "Q\t" . array_sum(array_column($rows, 0)) . "\t" . array_sum(array_column($rows, 1)) . "\n" : '')
+    . implode('', array_map(static fn(array $row): string => "Q\t" . implode("\t", $row) . "\n", $rows)), wall: max(10_000_000, 2 * $ns));
 $library = 'symfony/framework-bundle phpunit/phpunit';
 $case = $asked([[4, 1_000_000, 'tests/A.php:3', 'symfony/framework-bundle'], [5, 3_000_000, 'tests/A.php:9', $library], [1, 500_000, 'tests/A.php:20', '']]);
 $gc = findings($case . $case);
@@ -98,6 +99,35 @@ foreach ([[13, 1, '', ''], [1, 6_000_001, '', '']] as $row) {
     } catch (RuntimeException $e) {
         expect($e->getMessage() === 'Unbalanced garbage collection', $e->getMessage());
     }
+}
+
+// Many callers below the threshold: nothing else reports their time, so it still ranks, and no advice names a finding that is not there.
+$rows = array_map(static fn(int $line): array => [4, 4_000_000, "tests/A.php:$line", ''], [3, 9, 20]);
+$small = findings($asked($rows, 12, 13_000_000), 10);
+$frequent = $small['gc_thrashing'][0];
+expect(!isset($small['explicit_gc']) && !isset($small['hotspot']) && $frequent['explicit_gc_ns'] === 12_000_000 && Dawdle\ownTime($frequent) === 13_000_000
+    && str_contains($frequent['advice'], 'from many places') && !str_contains($frequent['advice'], 'explicit_gc'), 'callers too small to list');
+// Only what a listed caller explains is taken off.
+$mixed = findings($asked([[4, 11_000_000, 'tests/A.php:3', ''], [4, 4_000_000, 'tests/A.php:9', '']], 12, 16_000_000), 10)['gc_thrashing'][0];
+expect($mixed['nested_explicit_gc_ns'] === 11_000_000 && Dawdle\ownTime($mixed) === 5_000_000 && str_contains($mixed['advice'], 'see the explicit_gc'),
+    'listed callers explain their part');
+// A few in each test are not frequent, but the layer still says that code asks for them.
+$spread = report(implode('', array_map(static fn(int $line): string => $asked([[1, 5_000_000, "tests/A.php:$line", '']], 1, 5_000_000), [3, 9, 20])), 10);
+$layer = found($spread, 'hotspot')[0];
+expect($layer['layer'] === 'gc' && $layer['explicit_gc_ns'] === 15_000_000 && str_contains($layer['advice'], 'from many places')
+    && !str_contains($layer['advice'], 'No specific cause'), 'small callers across tests');
+// A full table of callers loses who asked, not how much; anywhere else the rows must add up.
+$full = static fn(int $clip): string => str_replace("T\t10000000\t0\t", "T\t10000000\t$clip\t",
+    sample(['GC' => [40, 6_000_000]], runtimeRow(0) . "Q\t40\t6000000\nQ\t32\t1000\ttests/A.php:3\t\n"));
+$report = report($full(16));
+expect($report['totals']['clipped_limits'] === ['gc_callers' => 1] && $report['totals']['explicit_gc_calls'] === 40
+    && $report['totals']['explicit_gc_ns'] === 6_000_000 && !str_contains(found($report, 'gc_thrashing')[0]['advice'], 'object graphs')
+    && str_contains(found($report, 'gc_thrashing')[0]['advice'], 'more than Dawdle tells apart'), 'past the table of callers');
+try {
+    report($full(0));
+    expect(false, 'callers that do not add up');
+} catch (RuntimeException $e) {
+    expect($e->getMessage() === 'Unbalanced garbage collection', $e->getMessage());
 }
 
 // Memory: net retention per file once its cases are in, weighed by the cycle collector's time in them.
@@ -143,10 +173,15 @@ expect(str_contains($wait['advice'], 'without starting a child process')
     && str_contains(findings(sample(['Spawn' => [1, 1], 'Wait' => [1, 1]]))['hotspot'][0]['advice'], 'starts or waits for a child process'),
     'a wait in a case that starts no child may be for something else');
 // Waiting for a response is transport time, once, and never a child process.
-$http = findings(sample(['HttpWait' => [2, 3_000_000], 'Sleep' => [1, 1_000_000]], RUNTIME_ROW
-    . "G\tOutboundHttp\t3\t0\t1000000\tTest.php:4\t\t0\t2000000\t1000000\t0\t0\n"));
-expect(!isset($http['hotspot']) && $http['outbound_http'][0]['exposed_ns'] === 4_000_000
-    && $http['outbound_http'][0]['examples'][0]['stream_wait_ns'] === 1_000_000, 'HTTP waits are transport');
+$waited = static fn(string $streamSite, string $requestSite = 'Test.php:4'): array => findings(sample(['Sleep' => [1, 1_000_000]], RUNTIME_ROW
+    . "G\tOutboundHttp\t3\t0\t1000000\t$requestSite\t\t0\t2000000\t0\t0\nG\tHttpWait\t2\t0\t3000000\t$streamSite\t\t1000000\n"));
+$http = $waited('Test.php:4');
+expect(!isset($http['hotspot']) && count($http['outbound_http']) === 1 && $http['outbound_http'][0]['exposed_ns'] === 4_000_000
+    && $http['outbound_http'][0]['cases'] === 1 && $http['outbound_http'][0]['examples'][0]['stream_wait_ns'] === 1_000_000, 'HTTP waits are transport');
+// Another client can own the stream: its wait is never told at the other client's line.
+$bySite = array_column($waited('Test.php:9')['outbound_http'], null, 'site');
+expect($bySite['Test.php:4']['exposed_ns'] === 3_000_000 && !isset($bySite['Test.php:4']['examples'][0]['stream_wait_ns'])
+    && $bySite['Test.php:9']['exposed_ns'] === 1_000_000, 'a stream wait keeps its own caller');
 
 $autoload = sample(['Autoload' => [50, 5_000_000]], runtimeRow(5 << 20));
 expect(!findings(sample() . $autoload), 'cold autoload control');
@@ -220,7 +255,7 @@ function retryCase(string $extra = '', int $extraNs = 0, int $retryNs = 4_000_00
     $case = 10_000_000 - 1_000_000 - 4_000_000 - $extraNs;
     $retries = $retryNs ? 2 : 0;
     return "T\t10000000\t0\t0\t0\t0\t0\t0\tTest.php\tSample\ttestRun\t\t\nX\t0\t0\t0\t0\t0\t\t\t0\t0\t\t\t0\t0\n" . RUNTIME_ROW
-        . "G\tOutboundHttp\t3\t1000000\t1000000\tTest.php:4\t$packages\t0\t0\t0\t$retries\t$retryNs\nG\tSleep\t2\t4000000\t4000000\n"
+        . "G\tOutboundHttp\t3\t1000000\t1000000\tTest.php:4\t$packages\t0\t0\t$retries\t$retryNs\nG\tSleep\t2\t4000000\t4000000\n"
         . $extra . "G\tCase\t1\t$case\t10000000\n.\n";
 }
 
@@ -373,6 +408,7 @@ $doctrine = $reads('Read');
 expect($eloquent['scope'] === 'body' && $eloquent['framework'] === 'laravel' && str_contains($eloquent['advice'], 'with()')
     && !str_contains($eloquent['advice'], 'JOIN FETCH'), 'Eloquent reads recipe');
 expect($doctrine['framework'] === 'doctrine' && str_contains($doctrine['advice'], 'If it loads an association'), 'Doctrine reads recipe');
+expect(str_contains($doctrine['advice'], 'nothing changes the result in between'), 'a repeated read can wait for a write');
 expect(!str_contains($doctrine['advice'], 'identical') && str_contains($doctrine['advice'], 'maybe with different values'),
     'statements match by text, never by the values they bind');
 // Group loops by file: a batch producing many rows with one build is not a loop.
@@ -944,7 +980,7 @@ expect(str_contains($sql, 'Rows that only read') && !str_contains($sql, 'Validat
 // Outbound HTTP, a child process or a driver Dawdle does not see are body work too.
 expect(str_contains($advice(['AppRefresh' => [1, 7_000_000]]), 'The rows run no SQL or request'), 'a quiet body');
 $outboundRow = "T\t10000000\t0\t0\t0\t0\t0\t0\tTest.php\tSample\ttestRules\t\t\nX\t0\t0\t0\t0\t0\t\t\t0\t0\t\t\t0\t0\n" . RUNTIME_ROW
-    . "G\tAppRefresh\t1\t7000000\t7000000\nG\tOutboundHttp\t1\t1000000\t1000000\tTest.php:4\t\t0\t0\t0\t0\t0\nG\tCase\t1\t2000000\t10000000\n.\n";
+    . "G\tAppRefresh\t1\t7000000\t7000000\nG\tOutboundHttp\t1\t1000000\t1000000\tTest.php:4\t\t0\t0\t0\t0\nG\tCase\t1\t2000000\t10000000\n.\n";
 $outbound = found(report(str_repeat($outboundRow, 10)), 'dataset_churn')[0];
 expect($outbound['body_other_cases'] === 10 && !str_contains($outbound['advice'], 'The rows run no SQL or request'), 'a body with outbound HTTP is not quiet');
 // Time inside a request to the application is no outbound HTTP: requests count on their own.

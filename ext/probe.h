@@ -107,7 +107,8 @@ enum clip {
     CLIP_SQL = 1,      /* MAX_SQL_TEMPLATES distinct statements */
     CLIP_SCANS = 2,    /* MAX_SCANS change-set scans, or entity handles from MAX_HANDLES */
     CLIP_FACTORIES = 4, /* MAX_FACTORIES factory classes, or a class name over 255 bytes */
-    CLIP_HOOKS = 8      /* MAX_LIFECYCLE_HOOKS lifecycle hooks */
+    CLIP_HOOKS = 8,     /* MAX_LIFECYCLE_HOOKS lifecycle hooks */
+    CLIP_GC = 16        /* MAX_TIMED_SITES callers of gc_collect_cycles() */
 };
 
 /* The TestCase::run invocation being timed. */
@@ -267,6 +268,10 @@ struct evidence {
         unsigned retry_sleeps, pending_sleeps;
         ns retry_sleep, pending_sleep;
     } http;
+    struct {
+        unsigned calls;
+        ns time;
+    } requested_gc; /* Every gc_collect_cycles() call, also past the table of callers. */
 };
 
 /* Work observed in one process outside TestCase::run: bootstrap, class-level
@@ -355,6 +360,8 @@ int evidence_scan_visit(zend_execute_data *e);
 int evidence_hashing_group(zend_execute_data *e);
 int evidence_boot_work(zend_execute_data *e);
 const struct site *evidence_boundary_site(int group);
+/* The caller of the slowest stream_select() on HTTP responses. */
+const struct site *evidence_stream_site(void);
 const struct site *evidence_sleep_site(void);
 const struct site *evidence_lazy_site(void);
 /* Calls and time of each caller that asked for garbage collection, by row; NULL past the last one. */

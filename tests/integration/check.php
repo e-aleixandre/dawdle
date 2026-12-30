@@ -76,7 +76,7 @@ function validate(string $name, string $raw, int $tests): array
     $t = $r['totals'];
     ensure($t['tests'] === $tests, "$name: expected $tests cases, got {$t['tests']}");
     ensure($t['invalid_tests'] === (in_array($name, ['RecoveryTest', 'IsolationTest', 'DepthTest'], true) ? 1 : 0), "$name: invalid cases");
-    ensure($t['clipped_tests'] === (in_array($name, ['SqlFloodTest', 'HookTable'], true) ? 1 : 0), "$name: clipped cases");
+    ensure($t['clipped_tests'] === (in_array($name, ['SqlFloodTest', 'HookTable', 'RuntimeTest'], true) ? 1 : 0), "$name: clipped cases");
     ensure(array_sum(array_column($r['files'], 'tests')) === $t['tests'], "$name: file inventory");
     foreach ([$t, ...array_values($r['files'])] as $v) {
         ensure(array_sum($v['layers_ns']) === $v['wall_ns'], "$name: layers do not add up to wall time");
@@ -332,14 +332,15 @@ $checks = [
     },
 
     'RuntimeTest' => static function (string $raw, string $name): void {
-        $r = validate($name, $raw, 10);
+        $r = validate($name, $raw, 11);
         $t = $r['totals'];
         ensure($t['gc_collected'] >= 200 && $t['gc_calls'] >= 6, 'GC collection counts');
         // Who asks for a collection: a line of the application, or a library whatever line calls it. PHP's own are nobody's.
-        $asked = examples(found($r, 'explicit_gc'));
+        $asked = examples(array_filter(found($r, 'explicit_gc'), static fn(array $f): bool => $f['examples'][0]['method'] !== 'testManyCallersCollect'));
         ksort($asked);
+        ensure($t['explicit_gc_calls'] === 1 + 13 + 10 + 2032 && $t['clipped_limits'] === ['gc_callers' => 1], 'every requested collection counts');
         ensure(array_map(static fn(array $x): int => $x['calls'], $asked) === ['testCollectedCycles' => 1, 'testLibraryCollects' => 13, 'testLowYield' => 10]
-            && $t['gc_calls'] > 24, 'requested collections only');
+            && $t['gc_calls'] > $t['explicit_gc_calls'], 'requested collections only');
         ensure($asked['testLowYield']['finding']['site'] === markedSite($name, 'collect') && !isset($asked['testLowYield']['finding']['packages']),
             'the line that asks');
         $library = $asked['testLibraryCollects'];
@@ -348,6 +349,7 @@ $checks = [
         ensure(array_sum(array_column(found($r, 'explicit_gc'), 'exposed_ns')) < $t['layers_ns']['gc'], 'requested time is part of the layer');
         $thrashing = examples(found($r, 'gc_thrashing'));
         ensure(isset($thrashing['testLowYield']) && $thrashing['testLowYield']['explicit_gc_ns'] === $thrashing['testLowYield']['exposed_ns']
+            && $thrashing['testManyCallersCollect']['explicit_gc_ns'] === $thrashing['testManyCallersCollect']['exposed_ns']
             && !($thrashing['testAutomaticCollections']['explicit_gc_ns'] ?? 0), 'GC yield control');
         // The next case releases the block one case retained: the file keeps nothing.
         ensure(!found($r, 'memory_retention') && $t['mem_retained_bytes'] < (4 << 20) && $t['peak_mem_bytes'] > (5 << 20),
@@ -384,10 +386,18 @@ $checks = [
     },
 
     'TransportTest' => static function (string $raw, string $name): void {
-        $r = validate($name, $raw, 15);
+        $r = validate($name, $raw, 16);
+        // A stream has no request that Dawdle saw: its wait is a finding of its own, at the line that waited.
+        $stream = array_filter($r['findings'], static fn(array $f): bool => $f['kind'] === 'outbound_http' && !isset($f['calls']));
+        ensure(count($stream) === 1 && reset($stream)['site'] === markedSite($name, 'stream wait')
+            && reset($stream)['examples'][0]['method'] === 'testStreamAfterCurl'
+            && reset($stream)['examples'][0]['stream_wait_ns'] === reset($stream)['exposed_ns'] && reset($stream)['exposed_ns'] >= 10_000_000,
+            'a stream wait is not the other client\'s');
+        $transport = found($r, 'outbound_http');
+        $r['findings'] = array_values(array_diff_key($r['findings'], $stream));
         checkBoundary($r, 'outbound_http', 'OutboundHttp', [
             'testCurl' => 1, 'testGuzzle' => 1, 'testGuzzleStream' => 1, 'testLaravel' => 1,
-            'testSymfonyMulti' => null, 'testSymfonyNative' => 1, 'testSymfonyNativeSlowBody' => 1,
+            'testSymfonyMulti' => null, 'testSymfonyNative' => 1, 'testSymfonyNativeSlowBody' => 1, 'testStreamAfterCurl' => 1,
             'testLibraryRetries' => 3, 'testDeliberatePauseBetweenRequests' => 2, 'testRetriesWhileChildRuns' => 3,
         ], $name);
         exact($r['totals'], ['HttpClient' => 14, 'Poll' => 1], $name);
@@ -396,13 +406,12 @@ $checks = [
         foreach ($http as $method => $x) {
             $retries = isset($retried[$method]) ? 2 : 0;
             ensure($x['retry_sleeps'] === $retries && $x['retry_sleep_ns'] >= $retries * 20_000_000, "$method: retry back-off");
-            ensure($x['exposed_ns'] >= ($method === 'testDeliberatePauseBetweenRequests' ? 0 : 10_000_000), "$method: missed transport wait");
+            ensure($x['exposed_ns'] >= (in_array($method, ['testDeliberatePauseBetweenRequests', 'testStreamAfterCurl'], true) ? 0 : 10_000_000), "$method: missed transport wait");
         }
         // Waiting for a response is transport, whichever function waits, and counts once; waiting for a child is not.
-        ensure($http['testSymfonyMulti']['multi_wait_ns'] > 0 && $http['testSymfonyMulti']['stream_wait_ns'] === 0
+        ensure($http['testSymfonyMulti']['multi_wait_ns'] > 0 && !isset($http['testSymfonyMulti']['stream_wait_ns'])
             && $http['testSymfonyNativeSlowBody']['stream_wait_ns'] >= 10_000_000 && $http['testSymfonyNativeSlowBody']['multi_wait_ns'] === 0,
             'HTTP waits by function');
-        $transport = found($r, 'outbound_http');
         $events = $r['totals']['events'];
         ensure(array_sum(array_column($transport, 'exposed_ns')) - array_sum(array_column($transport, 'retry_sleep_ns'))
             === $events['OutboundHttp']['inclusive_ns'] + $events['HttpWait']['inclusive_ns']

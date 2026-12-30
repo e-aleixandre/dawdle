@@ -88,6 +88,19 @@ final class RuntimeTest extends TestCase
         self::assertSame(0, Sleeper::collect()); // site: library collects last
     }
 
+    /** More callers than the table holds, and the one past it is the expensive one. */
+    public function testManyCallersCollect(): void
+    {
+        $file = tempnam(sys_get_temp_dir(), 'dawdle');
+        file_put_contents($file, "<?php\n" . str_repeat("gc_collect_cycles();\n", 32));
+        require $file;
+        unlink($file);
+        for ($i = 0; $i < 2000; ++$i) {
+            gc_collect_cycles();
+        }
+        self::assertTrue(true);
+    }
+
     /** Enough cycles for PHP to collect on its own, inside a function call too. */
     public function testAutomaticCollections(): void
     {

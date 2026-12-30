@@ -92,7 +92,7 @@ function readSpool(string $dir, float $minMs, bool $serial, ?string $project = n
     }
     $scope = $single ? ['scope' => 'TestCase::run in the serial runner process'] : ['workers' => $workers,
         'scope' => 'Sum of TestCase::run times across workers; runner_ns is elapsed time of the outer command'];
-    return ['schema' => SCHEMA, 'php' => PHP_VERSION, 'min_ms' => $minMs] + $scope
+    return ['schema' => SCHEMA, 'dawdle_version' => VERSION, 'php' => PHP_VERSION, 'min_ms' => $minMs] + $scope
         + ['partial' => $incomplete > 0, 'incomplete_processes' => $incomplete] + $aggregate->summary($minMs * 1e6, $project);
 }
 

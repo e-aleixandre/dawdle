@@ -14,6 +14,7 @@ To aggregate CI shards into another `dawdle/2` report, use [`dawdle merge`](merg
 ```json
 {
   "schema": "dawdle/2",
+  "dawdle_version": "0.9.0",
   "php": "8.3.6",
   "runner_exit": 0,
   "runner_ns": 38000000000,
@@ -43,6 +44,7 @@ To aggregate CI shards into another `dawdle/2` report, use [`dawdle merge`](merg
 
 The run's outcome, `totals`, `outside` (when present), `excluded` and `findings` come first and `files` comes last, so a reader that only takes the beginning of a large report (`jq '.findings[:10]'`, or the first lines) still gets the summary and sees what case time leaves out. Key order is a convenience, not part of the contract.
 
+- `dawdle_version`: the version that made the report. Reports up to 0.9.0 do not have it. Versions can classify time differently, so [`diff`](diff.md) and [`merge`](merge.md) warn when they are not the same. A merged report has `mixed` when its shards differ, and `unknown` when none says.
 - `runner_exit` is the test command's status. `runner_ns` measures the entire command, including bootstrap and teardown, not the module build.
 - `min_ms`: inclusive minimum **suite-wide exposure per finding** (default 10). Zero includes any positive exposure. `findings` and `files` are lists/objects even when empty. See [Findings](#findings).
 - `frameworks`: frameworks and libraries whose hooks fired anywhere in the run, from `laravel`, `symfony`, `doctrine`, `foundry` and `cakephp`. It describes the run; it is not a version check.
@@ -64,7 +66,7 @@ The run's outcome, `totals`, `outside` (when present), `excluded` and `findings`
 - `totals` and each `files` entry share these valid-case metrics. Sums, except the
   `*peak*` and `max_*` values, which are maxima:
   - `tests`, `wall_ns`, `setup_ns`, `http_ns`, `clipped_tests`, `pest_tests`, `db_without_pdo_tests` (database-layer activity without observed PDO or `mysqli` statements)
-  - `clipped_limits`, only when some case clipped: the cases that overflowed each bounded table, by name (`sql_templates`, `managed_scans`, `factory_classes`, `lifecycle_hooks`; see [Semantics and limits](#semantics-and-limits))
+  - `clipped_limits`, only when some case clipped: the cases that overflowed each bounded table, by name (`sql_templates`, `managed_scans`, `factory_classes`, `lifecycle_hooks`, `gc_callers`; see [Semantics and limits](#semantics-and-limits))
   - `layers_ns`: exclusive ns per layer (`managed`, `orm`, `pdo`, `kernel`,
     `hasher`, `sleep`, `process`, `gc`, `profiler`, `factory`, `mockery`, `setup`, `body`, `teardown`, `request`, `other`, ...).
     Layers sum exactly to `wall_ns`. Layer time is not repeated as a finding unless something specific explains it or no finding does (see `hotspot`).
@@ -99,7 +101,7 @@ The run's outcome, `totals`, `outside` (when present), `excluded` and `findings`
     exclude observed boot and database reset work. `#[After]` hooks join
     `tearDown` in teardown. Calling an attributed helper directly from the test
     body does not start a hook phase.
-  - Runtime: `sleeps`, `max_sleep_ns`, `spawns`, `gc_calls`, `gc_collected`,
+  - Runtime: `sleeps`, `max_sleep_ns`, `spawns`, `gc_calls`, `explicit_gc_calls`, `explicit_gc_ns`, `gc_collected`,
     `mem_retained_bytes` (signed), `peak_mem_bytes`, `peak_increase_bytes`.
   - Other counters: `kernel_inits`, `fixtures_inclusive_ns`.
   - Factories: `factory_sql_ops`, `factory_peak_template_count`,
@@ -234,7 +236,7 @@ A finding has one `kind` and a location. Cases that share both are one finding, 
 - **`examples`:** up to three contributing cases, by exposure, descending. Each has `file`, `method`, `case_index` (1-based, in trace order including exclusions), its own `exposed_ns` and the kind's extra evidence for that case, and its `site` when the finding has none of its own (`password_hashing` through a framework's hasher, `explicit_gc` from a library). Dataset values are never recorded.
 - **`framework`:** `laravel`, `symfony`, `doctrine`, `foundry` or `generic`: the one the finding's own cases use, not just the one the suite has. It picks the wording of `advice`.
 - **`advice`:** a next step, concrete for that framework. See [Advice](#advice).
-- Findings are ranked by the time each adds to the others, then by `cases`. For most findings that is `exposed_ns`. A layer [hotspot](#hotspot) weighs only the part of its layer that the other findings do not explain, so it ranks among the located findings instead of burying them or being buried. A finding with `nested_sleep_ns` weighs `exposed_ns` minus that sleep, which the `sleep` finding already reports, so a job or a setup that mostly sleeps ranks after the sleep. Likewise, a `factory_cascade` weighs without its `nested_scan_ns`, the Doctrine flush scans inside its builds, which `growing_managed_set`, `heavy_identity_map` or the `managed` and `scan_other` layers report, and a `shared_lifecycle` hook without its `nested_hash_ns` and `nested_reset_ns`, which `password_hashing` and `destructive_db_reset` report, and `gc_thrashing` without its `explicit_gc_ns`, which `explicit_gc` reports. `exposed_ns` itself is never reduced. Findings overlap: **never add them up as savings**.
+- Findings are ranked by the time each adds to the others, then by `cases`. For most findings that is `exposed_ns`. A layer [hotspot](#hotspot) weighs only the part of its layer that the other findings do not explain, so it ranks among the located findings instead of burying them or being buried. A finding with `nested_sleep_ns` weighs `exposed_ns` minus that sleep, which the `sleep` finding already reports, so a job or a setup that mostly sleeps ranks after the sleep. Likewise, a `factory_cascade` weighs without its `nested_scan_ns`, the Doctrine flush scans inside its builds, which `growing_managed_set`, `heavy_identity_map` or the `managed` and `scan_other` layers report, and a `shared_lifecycle` hook without its `nested_hash_ns` and `nested_reset_ns`, which `password_hashing` and `destructive_db_reset` report, and `gc_thrashing` without its `nested_explicit_gc_ns`, the part that `explicit_gc` findings in the same report list. `exposed_ns` itself is never reduced. Findings overlap: **never add them up as savings**.
 - Counters that add up across cases are also on the finding itself: `calls`, `retry_sleep_ns`, `nested_sleep_ns`, `nested_scan_ns`, `nested_hash_ns`, `nested_reset_ns`, `explicit_gc_ns`, `stalled_ops` and `processes` are sums; `peak_select_count`, `max_sql_op_ns`, `max_sleep_ns`, `spawns_in_case`, `max_cost` and `max_time_cost` are maxima; `has_subprocesses` is true if any case had one. All other per-case evidence (such as `scans` or `ddl_ops`) is in `examples`.
 
 ### `--min-ms`
@@ -259,7 +261,7 @@ Layer time is already in [Level 1](#two-levels). A finding exists only for a dia
 | Kind | Location | Exposed time | Evidence |
 | --- | --- | --- | --- |
 | `sleep` | `pattern` (`fixed`, `polling` or `http_retry`; more may be added), `site`, `packages` | sleep layer | `calls`, `max_sleep_ns`, `spawns_in_case` (child processes started in a case) |
-| `outbound_http` | `site`, `packages` | observed transport, including waits for a response and retry back-off | `calls`, `nested_sleep_ns`, `retry_sleep_ns`; example: `multi_wait_ns`, `stream_wait_ns`, `retry_sleeps` |
+| `outbound_http` | `site`, `packages` | observed transport, including waits for a response and retry back-off | `calls`, `nested_sleep_ns`, `retry_sleep_ns`; example: `multi_wait_ns`, `retry_sleeps`, `stream_wait_ns` |
 | `slow_sql` | `site`, `packages` | PDO or `mysqli` operations of at least 250 ms | `max_sql_op_ns`, `stalled_ops`; example: `total_sql_ops` |
 | `repeated_reads` | `scope` (`request`, `body` or `factory`), `site`, `packages` | `request`, `body`: SQL (`pdo` layer) time of the SELECTs that repeat 5+ times in that scope, all their calls included; `factory`: all PDO time inside factories | `peak_select_count`, `polling_cases` (body only, when present); example: `sql_ops` |
 | `lazy_loading` | `site`, `packages` | inclusive time resolving Eloquent relations and initializing Doctrine collections or proxies | `calls` |
@@ -275,7 +277,7 @@ Layer time is already in [Level 1](#two-levels). A finding exists only for a dia
 | `kernel_reboot_churn` | none: one per suite | kernel and Laravel app layers | `container_builds`, `container_build_ns` (Symfony's `buildContainer` calls, and the inclusive time of building, compiling and dumping the container: `BuildContainer` plus `Compile`); example: `kernel_inits`, `app_refreshes`, `requests`, `container_builds`, `container_build_ns` |
 | `profiler_in_test` | `collectors` | profiler layer | example: `calls` |
 | `explicit_gc` | `packages` (the library that calls `gc_collect_cycles()`), or `site` when the application calls it | time of those collections, without the destructors' own observed calls | `calls`; example: `site`, the costliest line that led to the library |
-| `gc_thrashing` | none: one per suite | GC layer | `explicit_gc_ns` (the part that code asked for); example: `gc_calls`, `gc_collected`, `collected_per_call`, `peak_mem_bytes` |
+| `gc_thrashing` | none: one per suite | GC layer | `explicit_gc_ns` (the part that code asked for), `nested_explicit_gc_ns` (at least this much of it is in `explicit_gc` findings); example: `gc_calls`, `gc_collected`, `collected_per_call`, `peak_mem_bytes` |
 | `memory_retention` | `file` | cycle collector (`gc` layer) time in the file's eligible cases | example: `retained_over` (`case` or `file`), `retained_bytes` (net, whole file), `case_retained_bytes` (the example case), `peak_mem_bytes` |
 | `shared_lifecycle` | `scope` (`setup` or `teardown`), `site` (the hook's declaration) | net time of a setUp or tearDown hook that cases of 2+ files run | `phase_ns` (its own code, in the `setup` or `teardown` layer), `nested_sleep_ns`, `nested_hash_ns`, `nested_reset_ns`, `unused_db_cases` (`setup`); example: `sql_ops` |
 | `dataset_churn` | `site` (`<file>::<method>`) | the rows' time in the app boot, database reset, setUp and tearDown layers (`laravel_app`, `kernel`, `database_reset`, `setup`, `teardown`) | `wall_ns` (all rows), `body_sql_ops`, `body_requests`, `body_other_cases`, `database_reset_ns` (the part of `exposed_ns` in `database_reset`); one example: the first row's `case_index` with the method's totals |
@@ -361,6 +363,8 @@ Per-case thresholds are gone with the lists: a case no longer needs `min_ms` on 
   bytes (`factory_classes`): `factory_cascade`, whose root class is unknown
   (`factory_profile` keeps the counts). Past 64 distinct lifecycle hooks in
   one case (`lifecycle_hooks`): `shared_lifecycle`. Every other finding stays.
+  Past 32 callers of `gc_collect_cycles()` in one case (`gc_callers`): only the
+  `explicit_gc` of the callers past them; their calls and time stay in the totals.
 - `process` measures selected waits and spawn calls in the current case, not child execution time. In worker mode a child running cases can contribute its own trace.
 - Each finding keeps only its three heaviest examples; metrics are aggregated per file while reading, in a single pass.
 - Paths are reported relative to the working directory. Reports contain no SQL
@@ -399,10 +403,17 @@ is a reason to check live references, not to disable GC.
 calling `gc_collect_cycles()`; the rest are the engine's own. `gc_calls`, the
 `GC` event and `gc_thrashing` count both. A library that calls it is named by
 its package and is one finding for the suite, whatever line of the tests led
-to it. Up to 32 application callers per case are told apart; calls past them are not attributed.
+to it. Up to 32 callers
+per case are told apart; past them who asked is lost, never how much, and
+`clipped_limits` says so (`gc_callers`).
 A requested collection takes its time whether there is garbage or not, so it says
-nothing about retained memory. When at least half of a `gc_thrashing`
-finding was asked for, its advice points here. Symfony is the common case:
+nothing about retained memory. `totals.explicit_gc_calls` and
+`totals.explicit_gc_ns` count every requested collection, whoever asked. When at
+least half of a `gc_thrashing` finding or of a `gc` layer hotspot was asked for
+(`explicit_gc_ns`), its title and advice say so. The advice points to the
+`explicit_gc` findings if they hold most of it; otherwise it says that the calls
+come from many places, each below `min_ms` or past the callers told apart, and
+those calls keep their weight in the ranking. Symfony is the common case:
 since October 2026 (7.4.22 in the 7.4 branch), `KernelTestCase` and `KernelBrowser` collect after every
 kernel shutdown, on purpose, so that services in reference cycles are destroyed
 then; from 8.2 they do it only when enough possible garbage has built up.
@@ -559,7 +570,9 @@ inputs, scanned paths or search patterns are recorded.
   `curl_multi_select` time outside those calls also contributes to exposure
   (`multi_wait_ns`), and so does `stream_select` when every stream it waits on
   is an HTTP response opened by PHP's `http` or `https` wrapper, as Symfony's
-  native client does (`stream_wait_ns`). Both are the `HttpWait` event, in this
+  native client does (`stream_wait_ns`). Any client can own such a stream, so
+  its wait is located where `stream_select` was called: it joins the requests
+  made at that same site, or is a finding of its own. Both are the `HttpWait` event, in this
   same layer; until 0.9.0 they were in `process` (`Poll`), where any other
   `stream_select` stays: child pipes, raw sockets and event loops, whose use
   Dawdle cannot tell.
@@ -727,7 +740,7 @@ In this order:
 4. **`THEN`:** the next five findings with a known cause, in the JSON's order and without their advice. If `START HERE` has no known cause, it says that these follow. The first `repeated_reads` with ten or more repeats after those is added too, with the reason: a slower database makes it cost more. `overlaps other findings` explains why a larger share can come after a smaller one.
 5. **`SLOWEST TESTS`:** the three slowest. The rows of a parametrized test look the same here; `case_index` tells them apart in the JSON.
 6. **`WHERE TEST TIME WENT`:** the five layers with most time, which count time once; the layer hotspots without a known cause, other than the one in `START HERE`; and the database drivers.
-7. How many findings are only in the JSON report, and the time of the largest one with a known cause.
+7. How many findings are only in the JSON report, and the time of the largest of them. Layers named under `WHERE TEST TIME WENT` are not counted.
 
 Without findings, `Nothing above N ms stands out.` takes the place of `START HERE` and `THEN`. If every test was left out, the summary ends after the warnings.
 

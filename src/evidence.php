@@ -32,7 +32,11 @@ function sleepPattern(array $m, array $groups, array $context, ?array $http): st
  */
 function requestedCollections(array $m, array $rows): array
 {
-    if (array_sum(array_column($rows, 'exposed_ns')) > $m['layers_ns']['gc'] || array_sum(array_column($rows, 'calls')) > $m['gc_calls']) {
+    $time = array_sum(array_column($rows, 'exposed_ns'));
+    $calls = array_sum(array_column($rows, 'calls'));
+    // A full table of callers loses who asked, never how much.
+    if ($m['explicit_gc_ns'] > $m['layers_ns']['gc'] || $m['explicit_gc_calls'] > $m['gc_calls'] || $time > $m['explicit_gc_ns']
+        || (!clipped($m, CLIP_GC) && ($time !== $m['explicit_gc_ns'] || $calls !== $m['explicit_gc_calls']))) {
         throw new \RuntimeException('Unbalanced garbage collection');
     }
     $callers = [];
@@ -87,6 +91,16 @@ function caseFindings(Findings $findings, array $identity, array $m, array $grou
         $emit('hotspot', ['layer' => 'process'] + $context['processSite'], 'generic',
             ['exposed_ns' => $layers['process'], 'spawns' => $m['spawns']]);
     }
+    if (isset($leads['http_wait'])) {
+        // PHP's HTTP streams can belong to any client: only a request from the same place is known to be the one waited for.
+        [$where, $wait] = located($leads['http_wait']);
+        $request = $leads['outbound_http'] ?? null;
+        if ($where && $request !== null && located($request)[0] === $where) {
+            $leads['outbound_http'] = ['exposed_ns' => $request['exposed_ns'] + $wait['stream_wait_ns']] + $request + $wait;
+        } else {
+            $emit('outbound_http', $where, 'generic', $wait + ['exposed_ns' => $wait['stream_wait_ns']]);
+        }
+    }
     foreach (array_intersect_key($leads, BOUNDARIES) as $layer => $lead) {
         [$where, $evidence] = located($lead);
         if ($layer === 'outbound_http') {
@@ -102,8 +116,7 @@ function caseFindings(Findings $findings, array $identity, array $m, array $grou
         [$where, $costs] = located($lead);
         $emit('password_hashing', ['scope' => $scope] + $where, $hasher, ['exposed_ns' => $ns] + $costs);
     }
-    $requested = requestedCollections($m, $context['requestedGc'] ?? []);
-    foreach ($requested as $caller) {
+    foreach (requestedCollections($m, $context['requestedGc'] ?? []) as $caller) {
         [$where, $evidence] = located($caller);
         $emit('explicit_gc', $where, $app, $evidence);
     }
@@ -113,7 +126,7 @@ function caseFindings(Findings $findings, array $identity, array $m, array $grou
         if ($calls >= 10 || ($calls >= 3 && $collected < 100 * $calls)) {
             $emit('gc_thrashing', [], 'generic', ['exposed_ns' => $layers['gc'], 'gc_calls' => $calls, 'gc_collected' => $collected,
                 'collected_per_call' => round($collected / $calls, 2), 'peak_mem_bytes' => $m['peak_mem_bytes'],
-                'explicit_gc_ns' => array_sum(array_column($requested, 'exposed_ns'))]);
+                'explicit_gc_ns' => $m['explicit_gc_ns']]);
         }
     }
     $orm = stack('orm', $events);

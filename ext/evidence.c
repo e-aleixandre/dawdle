@@ -33,6 +33,7 @@ struct timed_sites {
     } rows[MAX_TIMED_SITES];
 };
 static struct timed_sites sleep_sites, lazy_sites, gc_sites;
+static struct slowest stream_site;
 
 #define ACTIVE(g) probe_case.time.active[g]
 
@@ -106,6 +107,7 @@ void evidence_reset(void)
     probe_scans.count = 0;
     probe_scans.epoch++;
     sleep_sites.count = lazy_sites.count = gc_sites.count = 0;
+    stream_site = (struct slowest){0};
     memset(&probe_evidence, 0, sizeof probe_evidence);
     probe_evidence.memory.start = zend_memory_usage(0);
     probe_evidence.memory.peak_start = zend_memory_peak_usage(0);
@@ -891,6 +893,11 @@ const struct site *evidence_boundary_site(int g)
     return &boundary_sites[g - FIRST_BOUNDARY].site;
 }
 
+const struct site *evidence_stream_site(void)
+{
+    return &stream_site.site;
+}
+
 /* Sleep wrappers and locks also live in vendor code, so only an HTTP client
  * on the stack makes a sleep back-off. The walk is bounded and runs only for
  * sleeps that already follow a transport call. */
@@ -1003,8 +1010,8 @@ int evidence_enter(int g, zend_execute_data *e, struct case_frame *f)
             sleep_begin();
             break;
         case GC:
-            if (e)
-                f->site = timed_site(&gc_sites, e);
+            if (e && (f->site = timed_site(&gc_sites, e)) < 0)
+                probe_case.clipped |= CLIP_GC;
             break;
     }
     return g;
@@ -1106,13 +1113,23 @@ void evidence_leave(const struct case_frame *f, zend_execute_data *e, ns elapsed
     if ((g == Spawn || g == Wait || g == Poll) && !resetting())
         slowest_site(e, &ev->process.site, elapsed, 0);
     /* Waiting for a response happens between transport calls: a wait inside one is already its time. */
-    if (g == HttpWait && !ACTIVE(OutboundHttp))
-        *(zend_string_equals_literal(e->func->common.function_name, "curl_multi_select") ? &ev->http.multi_wait
-                                                                                       : &ev->http.stream_wait) += elapsed;
+    if (g == HttpWait && !ACTIVE(OutboundHttp)) {
+        if (zend_string_equals_literal(e->func->common.function_name, "curl_multi_select"))
+            ev->http.multi_wait += elapsed;
+        else {
+            /* Any client can own these streams, so the wait keeps its own caller. */
+            ev->http.stream_wait += elapsed;
+            slowest_site(e, &stream_site, elapsed, 0);
+        }
+    }
+    /* Destructors that a collection runs keep their own layers. */
+    if (g == GC && e) {
+        ++ev->requested_gc.calls;
+        ev->requested_gc.time += f->self;
+    }
     if (f->site >= 0) {
         struct timed_sites *t = g == Sleep ? &sleep_sites : g == GC ? &gc_sites : &lazy_sites;
         ++t->rows[f->site].calls;
-        /* Destructors that a collection runs keep their own layers. */
         t->rows[f->site].time += g == GC ? f->self : elapsed;
     }
     if ((g == Factory || g == Foundry) && f->factory >= 0)

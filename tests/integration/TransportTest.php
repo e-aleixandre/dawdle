@@ -87,6 +87,18 @@ final class TransportTest extends TestCase
         self::assertSame('ok', $client->request('GET', $this->loopback(slowBody: true))->getContent());
     }
 
+    /** An idle cURL handle in the same test did not wait for the stream. */
+    public function testStreamAfterCurl(): void
+    {
+        $multi = curl_multi_init();
+        curl_multi_exec($multi, $running); // site: idle curl
+        $stream = fopen($this->loopback(slowBody: true), 'r');
+        $read = [$stream];
+        $write = $except = null;
+        self::assertSame(1, stream_select($read, $write, $except, 5)); // site: stream wait
+        self::assertSame('ok', stream_get_contents($stream));
+    }
+
     /** The same function on a child's pipe is a process wait. */
     public function testChildOutput(): void
     {

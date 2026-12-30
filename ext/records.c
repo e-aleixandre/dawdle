@@ -73,12 +73,18 @@ static void measurement_rows(void)
     }
 }
 
-/* Who asked for garbage collection, one row per caller. */
+/* The collections that code asked for: all of them, then one row per caller. */
 static void gc_rows(void)
 {
     unsigned calls;
     ns time;
     const struct site *caller;
+    if (!probe_evidence.requested_gc.calls)
+        return;
+    trace_tag('Q');
+    trace_number(probe_evidence.requested_gc.calls);
+    trace_number((uint64_t)probe_evidence.requested_gc.time);
+    trace_end_line();
     for (unsigned i = 0; (caller = evidence_gc_caller(i, &calls, &time)); ++i) {
         trace_tag('Q');
         trace_number(calls);
@@ -167,7 +173,6 @@ static void boundary_fields(int g)
         trace_number(ev->redis_sweeps);
     if (g == OutboundHttp) {
         trace_number((uint64_t)ev->http.multi_wait);
-        trace_number((uint64_t)ev->http.stream_wait);
         trace_number(ev->http.retry_sleeps);
         trace_number((uint64_t)ev->http.retry_sleep);
     }
@@ -211,6 +216,10 @@ void record_case(ns elapsed)
         group_row(g, &c->time);
         if (is_boundary(g))
             boundary_fields(g);
+        if (g == HttpWait) {
+            site_fields(evidence_stream_site());
+            trace_number((uint64_t)probe_evidence.http.stream_wait);
+        }
         trace_end_line();
     }
     for (unsigned i = 0; i < probe_scans.count; i++) {
