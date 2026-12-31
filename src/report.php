@@ -12,7 +12,7 @@ require __DIR__ . '/findings.php';
 require __DIR__ . '/evidence.php';
 require __DIR__ . '/suite.php';
 
-const VERSION = '0.9.0';
+const VERSION = '0.10.0';
 
 const SCHEMA = 'dawdle/2';
 

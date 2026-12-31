@@ -14,7 +14,7 @@ To aggregate CI shards into another `dawdle/2` report, use [`dawdle merge`](merg
 ```json
 {
   "schema": "dawdle/2",
-  "dawdle_version": "0.9.0",
+  "dawdle_version": "0.10.0",
   "php": "8.3.6",
   "runner_exit": 0,
   "runner_ns": 38000000000,

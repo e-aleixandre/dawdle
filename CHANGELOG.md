@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.10.0] - 2026-12-31
+
 - Reports measure CPU time beside elapsed time: `cpu_ns` for the PHP process with its threads, and `child_cpu_ns` for the child processes it waited for, in `totals`, each file and each `slowest` case. The terminal shows it for the suite and its slowest tests. The CPU of a database server is not visible, and there is none by layer or finding: [what it includes](docs/report.md#cpu-time).
 - `dawdle diff` compares CPU time, and when case time and CPU change in different ways a note gives both changes (`cpu_note`): a change that saves CPU can take longer on a busier machine. `regressions`, the thresholds and the exit status are unchanged: they look at case time and SQL only.
 - `dawdle merge` adds up CPU time. If a shard did not measure it, the merged report leaves it out with a warning; `diff` warns when only one report has it. When you upgrade, start with the job that runs `merge`: earlier versions add up a partial CPU without a warning. Reports without CPU time are still valid.
@@ -155,6 +157,7 @@
 - Export the `dawdle/1` JSON report, including runner time, per-file totals, bounded findings and explicitly excluded cases.
 - Choose the PHP binary and build a checked module in a private cache, without global PHP configuration.
 
+[0.10.0]: https://github.com/e-aleixandre/dawdle/compare/v0.9.0...v0.10.0
 [0.9.0]: https://github.com/e-aleixandre/dawdle/compare/v0.8.0...v0.9.0
 [0.8.0]: https://github.com/e-aleixandre/dawdle/compare/v0.7.0...v0.8.0
 [0.7.0]: https://github.com/e-aleixandre/dawdle/compare/v0.6.1...v0.7.0

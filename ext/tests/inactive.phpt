@@ -10,4 +10,4 @@ var_dump(phpversion('dawdle'));
 ?>
 --EXPECT--
 bool(true)
-string(5) "0.9.0"
+string(6) "0.10.0"
