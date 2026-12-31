@@ -107,6 +107,7 @@ orm_family() {
 
     # The test waits longer while its child processes use far more CPU: the comparison must not call that waiting less.
     # A loaded host can slow the children until time grows like CPU, so tests/diff.php checks when the note appears.
+    # Three 300 ms children must reach at least 900 ms in head regardless of how much PHP startup costs in base.
     for side in '900 0 before' '1200 300 after'; do
         set -- $side
         WAIT_MS=$1 CHILD_MS=$2 vendor/bin/dawdle --out "$out/children-$3.json" vendor/bin/phpunit --no-configuration \
@@ -118,7 +119,8 @@ orm_family() {
         $note = $d["cpu_note"] ?? "Tests took 1% more time and used 1% more CPU (PHP + children).";
         $ok = preg_match("~^Tests took [\\d.]+% more time and used [\\d.]+% more CPU \\(PHP \\+ children\\)\\.~", $note)
             && !preg_match("~waited|regression|improvement~", $note) && $d["layers_ns"]["sleep"]["delta"] > 0
-            && $d["totals"]["child_cpu_ns"]["delta"] > 800_000_000;
+            && $d["totals"]["child_cpu_ns"]["head"] >= 900_000_000
+            && $d["totals"]["child_cpu_ns"]["delta"] > 0;
         if (!$ok) {
             fwrite(STDERR, "FAIL: children that compute while the test waits: " . json_encode([$note, $d["totals"], $d["layers_ns"]["sleep"]]) . "\n");
         }
